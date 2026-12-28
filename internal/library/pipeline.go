@@ -433,14 +433,30 @@ func (s *Service) gather(ctx context.Context, t *tools, ask func(adapter.Indexer
 	var found []*candidate
 	var failure error
 	worked := false
-	for _, ix := range t.indexers {
-		svc, ok := ix.Service.(adapter.IndexerService)
-		if !ok {
+	// Each can take a while, so they all search at the same time.
+	type answer struct {
+		svc adapter.IndexerService
+		rs  []adapter.Release
+		err error
+	}
+	answers := make([]answer, len(t.indexers))
+	var asked sync.WaitGroup
+	for n, ix := range t.indexers {
+		if svc, ok := ix.Service.(adapter.IndexerService); ok {
+			asked.Go(func() {
+				rs, err := ask(svc)
+				answers[n] = answer{svc, rs, err}
+			})
+		}
+	}
+	asked.Wait()
+	for _, a := range answers {
+		svc, rs := a.svc, a.rs
+		if svc == nil {
 			continue
 		}
-		rs, err := ask(svc)
-		if err != nil {
-			failure = err
+		if a.err != nil {
+			failure = a.err
 			continue
 		}
 		worked = true

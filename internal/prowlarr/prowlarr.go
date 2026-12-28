@@ -3,8 +3,6 @@ package prowlarr
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
@@ -26,11 +24,7 @@ func Register(r *adapter.Registry) {
 		New: func(v adapter.Values) (adapter.Service, error) {
 			key := v["api_key"]
 			c := remote.New("Prowlarr", v["url"], true, func(r *http.Request) { r.Header.Set("X-Api-Key", key) })
-			slow := *c.HTTP
-			slow.Timeout = 100 * time.Second // it waits for its slowest indexer
-			s := *c
-			s.HTTP = &slow
-			return &client{c, &s}, nil
+			return &client{c, c.Slow()}, nil // it waits for its slowest indexer
 		}})
 }
 
@@ -104,16 +98,11 @@ func (p *client) Check(ctx context.Context) adapter.Health {
 }
 
 func (p *client) SearchMovie(ctx context.Context, m *adapter.Movie, usenet bool) ([]adapter.Release, error) {
-	return p.search(ctx, fmt.Sprintf("%s %d", plain(m.Title), m.Year), "2000", usenet)
+	return p.search(ctx, fmt.Sprintf("%s %d", release.Words(m.Title), m.Year), "2000", usenet)
 }
 
 func (p *client) SearchTV(ctx context.Context, words string, usenet bool) ([]adapter.Release, error) {
-	return p.search(ctx, plain(words), "5000", usenet)
-}
-
-// plain keeps only words, which indexers handle best.
-func plain(s string) string {
-	return strings.Join(strings.FieldsFunc(strings.NewReplacer("'", "", "’", "", "&", " ").Replace(s), func(r rune) bool { return strings.ContainsRune(" :;,.!?-–—/\\()[]\"*", r) }), " ")
+	return p.search(ctx, release.Words(words), "5000", usenet)
 }
 
 func (p *client) search(ctx context.Context, words, category string, usenet bool) ([]adapter.Release, error) {
@@ -145,12 +134,7 @@ func (p *client) search(ctx context.Context, words, category string, usenet bool
 	out := []adapter.Release{}
 	for _, r := range all {
 		if r.Protocol == "usenet" && usenet && r.Title != "" && r.Download != "" {
-			id := r.GUID
-			if id == "" {
-				id = fmt.Sprint(r.Title, " ", r.Size)
-			}
-			sum := sha256.Sum256([]byte(r.Indexer + "\n" + id)) // hashed, because it can contain a key
-			out = append(out, adapter.Release{Title: r.Title, Link: r.Download, Indexer: r.Indexer, Size: r.Size, TMDB: r.TMDB, IMDB: r.IMDB, TVDB: r.TVDB, Usenet: true, Source: hex.EncodeToString(sum[:])})
+			out = append(out, adapter.Release{Title: r.Title, Link: r.Download, Indexer: r.Indexer, Size: r.Size, TMDB: r.TMDB, IMDB: r.IMDB, TVDB: r.TVDB, Usenet: true, Source: release.Source(r.Indexer, r.GUID, r.Title, r.Size)})
 		}
 		if r.Protocol != "torrent" || r.Title == "" {
 			continue
@@ -191,14 +175,6 @@ func (p *client) Resolve(ctx context.Context, r *adapter.Release) error {
 	if err != nil {
 		return err
 	}
-	if res.StatusCode >= 300 && res.StatusCode < 400 {
-		if r.Hash = release.MagnetHash(res.Header.Get("Location")); r.Hash != "" {
-			return nil
-		}
-	}
-	if res.StatusCode != 200 {
-		return errors.New("the indexer didn't provide the torrent")
-	}
-	r.Hash, err = release.TorrentHash(b)
+	r.Hash, err = release.ReplyHash(res, b)
 	return err
 }

@@ -2,7 +2,7 @@
 
 Finds, links and looks after movies and TV that are already cached on your debrid services.
 
-**Status: early development.** Today it handles movies and TV shows that are cached on TorBox, Real-Debrid or AllDebrid: it searches Prowlarr, scores the results, links the best one through your mount and tells your media server. It checks files regularly, replaces broken ones and keeps backup copies. People can request titles, and you can be notified by email, chat or push. It never starts a download on purpose: only releases that are already cached are used.
+**Status: early development.** Today it handles movies and TV shows that are cached on TorBox, Real-Debrid or AllDebrid: it searches your indexers, scores the results, links the best one through your mount and tells your media server. It checks files regularly, replaces broken ones and keeps backup copies. People can request titles, and you can be notified by email, chat or push. It never starts a download on purpose: only releases that are already cached are used.
 
 Real-Debrid and AllDebrid can't say what they have cached, so Cachearr tries the best few releases there and leaves the rest for later searches. A mount does the adding (see [Services](#services)). With Decypharr, each debrid service must also be set up there, and its name entered in Cachearr's Decypharr settings. Both are for personal use and don't allow dedicated, VPS or cloud servers.
 
@@ -53,7 +53,7 @@ docker compose -f compose.stack.example.yaml up -d --build
 
 Links won't play if these paths differ from Cachearr's, because each link stores the full path of its file.
 
-**4. Set up Cachearr.** Open `http://your-server:8484` and create the first admin account. Do this right away: until then, anyone who can reach the page can create it. In **Services**, connect a debrid service, TMDB, Prowlarr, a mount and your media server. TMDB keys are free from your TMDB account settings. Then add a movie. The folders are already filled in.
+**4. Set up Cachearr.** Open `http://your-server:8484` and create the first admin account. Do this right away: until then, anyone who can reach the page can create it. In **Services**, connect a debrid service, TMDB, an indexer, a mount and your media server. TMDB keys are free from your TMDB account settings. Then add a movie. The folders are already filled in.
 
 Everything is kept in `data`. Back up the whole folder. `secret.key` unlocks your saved API keys, and without it they have to be entered again.
 
@@ -75,16 +75,19 @@ Behind a reverse proxy, use HTTPS and pass on `X-Forwarded-Proto`. Serving Cache
 | Kind | Choices |
 |---|---|
 | Debrid | TorBox, Real-Debrid, AllDebrid |
+| Indexers | Prowlarr, Jackett, NZBHydra2, Rats Search |
 | Mount | Decypharr, rdt-client, TorBox WebDAV |
 | Media server | Silo, Plex, Emby, Jellyfin |
 | Notifications | Email, Discord, Slack, Telegram, Pushover, ntfy, Gotify, Apprise, webhooks |
 
+- **Indexers:** one is enough. If you add several, Cachearr searches them all at the same time and lists each torrent once. One that's down doesn't stop the rest. If Prowlarr already has your indexers, adding Jackett or NZBHydra2 with the same ones only makes more requests.
+- **[Rats Search](https://github.com/librats/rats-search)** collects torrents by joining the BitTorrent network itself, so others there see the address it runs from. Think about running it behind a VPN. It has no sign-in, and anyone who can reach its port can change or delete what it holds, so don't publish the port. It also shares its collection with others unless you turn off `databaseSharing`.
 - **Mounts** must be visible to Cachearr and your media server at the same path. Add a volume for each one you use beside Decypharr's, such as `/srv/torbox:/media/torbox`.
 - **Limits:** each debrid service can have a number of GB that Cachearr may add in 30 days (no limit unless you set one). TorBox also has a largest download, 200 GB unless you change it. A release over one service's limit can still come from another.
-- **Usenet** is off until you turn it on in the TorBox settings. It needs TorBox Pro, the TorBox WebDAV mount and a Usenet indexer in Prowlarr. Only releases TorBox already has are used.
+- **Usenet** is off until you turn it on in the TorBox settings. It needs TorBox Pro, the TorBox WebDAV mount and a Usenet indexer in Prowlarr or NZBHydra2. Only releases TorBox already has are used.
 - **Plex** should have "Empty trash automatically after every scan" turned off, or a mount that's briefly down can cost you watch history. Cachearr warns you if it's on.
 
-So far, only Silo and Decypharr have been used with real servers. The other media servers, rdt-client, TorBox WebDAV and the notification services are tested against stand-ins.
+So far, only Silo, Decypharr and the indexers have been used with real servers. The other media servers, rdt-client, TorBox WebDAV and the notification services are tested against stand-ins.
 
 ## Requests
 

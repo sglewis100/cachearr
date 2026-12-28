@@ -24,12 +24,15 @@ import (
 	"cachearr/internal/debrid"
 	"cachearr/internal/decypharr"
 	"cachearr/internal/integrations"
+	"cachearr/internal/jackett"
 	"cachearr/internal/jobs"
 	"cachearr/internal/library"
 	"cachearr/internal/live"
 	"cachearr/internal/mediaserver"
 	"cachearr/internal/notify"
+	"cachearr/internal/nzbhydra"
 	"cachearr/internal/prowlarr"
+	"cachearr/internal/ratssearch"
 	"cachearr/internal/rdtclient"
 	"cachearr/internal/requests"
 	"cachearr/internal/secret"
@@ -146,6 +149,9 @@ func run(ctx context.Context, log *slog.Logger, addr, data string) error {
 	debrid.RegisterMount(reg, fakes)
 	tmdb.Register(reg, fakes["tmdb"])
 	prowlarr.Register(reg)
+	jackett.Register(reg)
+	nzbhydra.Register(reg)
+	ratssearch.Register(reg)
 	decypharr.Register(reg)
 	silo.Register(reg)
 	rdtclient.Register(reg)

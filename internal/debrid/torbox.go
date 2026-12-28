@@ -21,7 +21,7 @@ const maxSize = "200" // GB, what TorBox's smaller paid plans allow
 
 var torboxOptions = []adapter.Field{
 	{Key: "max_size", Label: "Max file size (GB)", Type: adapter.Number, Default: maxSize, Help: "Counts everything in a download, so a season pack counts as a whole. TorBox allows 200 GB on Essential and Standard, and 1,000 GB on Pro. Leave it empty for no limit."},
-	{Key: "usenet", Label: "Usenet downloads", Type: adapter.Bool, Default: "false", Help: "Needs TorBox Pro, the TorBox WebDAV mount and a Usenet indexer in Prowlarr."},
+	{Key: "usenet", Label: "Usenet downloads", Type: adapter.Bool, Default: "false", Help: "Needs TorBox Pro, the TorBox WebDAV mount and a Usenet indexer in Prowlarr or NZBHydra2."},
 }
 
 func newTorBox(s service, v adapter.Values) *torbox {

@@ -307,7 +307,7 @@ func missing(c Settings, got map[adapter.Kind]int, served bool) string {
 	case got[adapter.Metadata] == 0:
 		return "Add TMDB under Services."
 	case got[adapter.Indexer] == 0:
-		return "Add Prowlarr under Services."
+		return "Add an indexer, such as Prowlarr, under Services."
 	case got[adapter.Debrid] == 0:
 		return "Add a debrid service under Services."
 	case got[adapter.Mount] == 0:

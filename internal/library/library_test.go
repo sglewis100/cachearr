@@ -20,6 +20,7 @@ import (
 	"cachearr/internal/jobs"
 	"cachearr/internal/live"
 	"cachearr/internal/prowlarr"
+	"cachearr/internal/ratssearch"
 	"cachearr/internal/release"
 	"cachearr/internal/secret"
 	"cachearr/internal/silo"
@@ -55,6 +56,7 @@ func newHome(t *testing.T, releases ...fake.Release) *home {
 	debrid.RegisterMount(reg, map[string]string{"torbox": srv.URL})
 	tmdb.Register(reg, srv.URL)
 	prowlarr.Register(reg)
+	ratssearch.Register(reg)
 	decypharr.Register(reg)
 	silo.Register(reg)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
