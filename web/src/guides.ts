@@ -26,6 +26,7 @@ export const seen = `      - \${LIBRARY}:/library:ro
 const writes = seen.replace("/library:ro", "/library");
 
 const simple = (name: string, image: string, port: number) => `  ${name}:
+    container_name: ${name}
     image: ${image}
 ${who}
     volumes:
@@ -34,6 +35,7 @@ ${who}
       - "${port}:${port}"
     restart: unless-stopped`;
 const viewer = (name: string, image: string, port: number, extra = "") => `  ${name}:
+    container_name: ${name}
     image: ${image}
 ${who.replace(" }", extra + " }")}
     volumes:
@@ -64,6 +66,7 @@ export const guides: Record<string, Guide> = {
   decypharr: {
     name: "Decypharr", links: [["Documentation", "https://sirrobot01.github.io/decypharr"]],
     docker: `  decypharr:
+    container_name: decypharr
     image: cy01/blackhole:latest
 ${who}
     volumes:
@@ -85,6 +88,7 @@ ${fuse}
   rdtclient: {
     name: "rdt-client", links: [["Documentation", "https://github.com/rogerfar/rdt-client"], ["Zurg, for mounting Real-Debrid", "https://github.com/debridmediamanager/zurg-testing"]],
     docker: `  rdtclient:
+    container_name: rdtclient
     image: rogerfar/rdtclient:latest
 ${who}
     volumes:
@@ -108,6 +112,7 @@ ${who}
       "Run `docker compose run --rm torbox-webdav config`. Add a new remote named `torbox`, of the type `webdav`, with the address `https://webdav.torbox.app` and the vendor `other`. The username is `torbox` and the password is your API key.",
     ],
     docker: `  torbox-webdav:
+    container_name: torbox-webdav
     image: rclone/rclone:latest
     command: >
       mount torbox: /mounts/torbox-webdav --read-only --allow-other
@@ -142,6 +147,7 @@ ${fuse}
   ratssearch: {
     name: "Rats Search", links: [["Documentation", "https://github.com/librats/rats-search"]],
     docker: `  rats-search: # has no sign-in, so its port isn't published
+    container_name: rats-search
     build: https://github.com/librats/rats-search.git
     volumes:
       - \${CONFIG:?}/rats-search:/data
@@ -152,6 +158,7 @@ ${fuse}
   byparr: {
     name: "Byparr", links: [["Documentation", "https://github.com/ThePhaseless/Byparr"]],
     docker: `  byparr: # has no sign-in, so its port isn't published
+    container_name: byparr
     image: ghcr.io/thephaseless/byparr:latest
     environment: { TZ: "\${TZ:-Etc/UTC}" }
     shm_size: 1gb
@@ -198,6 +205,7 @@ ${fuse}
   silo: {
     name: "Silo", links: [["Documentation", "https://github.com/Silo-Server/silo-server"]],
     docker: `  silo:
+    container_name: silo
     image: ghcr.io/silo-server/silo-server:latest
     stop_grace_period: 2m
     environment:
@@ -221,6 +229,7 @@ ${seen}
   bazarr: {
     name: "Bazarr", links: [["Documentation", "https://wiki.bazarr.media"]],
     docker: `  bazarr:
+    container_name: bazarr
     image: lscr.io/linuxserver/bazarr:latest
 ${who}
     volumes:
@@ -235,6 +244,7 @@ ${writes}
   ntfy: {
     name: "ntfy", links: [["Documentation", "https://docs.ntfy.sh"]],
     docker: `  ntfy:
+    container_name: ntfy
     image: binwiederhier/ntfy:latest
     command: serve
     user: "\${PUID:-1000}:\${PGID:-1000}"
@@ -250,6 +260,7 @@ ${writes}
   apprise: {
     name: "Apprise", links: [["Documentation", "https://github.com/caronc/apprise-api"]],
     docker: `  apprise:
+    container_name: apprise
     image: caronc/apprise:latest
     environment: { PUID: "\${PUID:-1000}", PGID: "\${PGID:-1000}", TZ: "\${TZ:-Etc/UTC}", APPRISE_STATEFUL_MODE: simple }
     volumes:

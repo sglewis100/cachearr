@@ -48,6 +48,7 @@ snippet() {
   case "$1" in
   decypharr) cat <<'YAML'
   decypharr:
+    container_name: decypharr
     image: cy01/blackhole:latest
     environment: { PUID: "${PUID:-1000}", PGID: "${PGID:-1000}", TZ: "${TZ:-Etc/UTC}" }
     volumes:
@@ -66,6 +67,7 @@ YAML
     ;;
   rdtclient) cat <<'YAML'
   rdtclient:
+    container_name: rdtclient
     image: rogerfar/rdtclient:latest
     environment: { PUID: "${PUID:-1000}", PGID: "${PGID:-1000}", TZ: "${TZ:-Etc/UTC}" }
     volumes:
@@ -78,6 +80,7 @@ YAML
     ;;
   torbox_mount) cat <<'YAML'
   torbox-webdav:
+    container_name: torbox-webdav
     image: rclone/rclone:latest
     command: >
       mount torbox: /mounts/torbox-webdav --read-only --allow-other
@@ -97,6 +100,7 @@ YAML
     ;;
   prowlarr) cat <<'YAML'
   prowlarr:
+    container_name: prowlarr
     image: lscr.io/linuxserver/prowlarr:latest
     environment: { PUID: "${PUID:-1000}", PGID: "${PGID:-1000}", TZ: "${TZ:-Etc/UTC}" }
     volumes:
@@ -108,6 +112,7 @@ YAML
     ;;
   jackett) cat <<'YAML'
   jackett:
+    container_name: jackett
     image: lscr.io/linuxserver/jackett:latest
     environment: { PUID: "${PUID:-1000}", PGID: "${PGID:-1000}", TZ: "${TZ:-Etc/UTC}" }
     volumes:
@@ -119,6 +124,7 @@ YAML
     ;;
   nzbhydra2) cat <<'YAML'
   nzbhydra2:
+    container_name: nzbhydra2
     image: lscr.io/linuxserver/nzbhydra2:latest
     environment: { PUID: "${PUID:-1000}", PGID: "${PGID:-1000}", TZ: "${TZ:-Etc/UTC}" }
     volumes:
@@ -130,6 +136,7 @@ YAML
     ;;
   ratssearch) cat <<'YAML'
   rats-search: # has no sign-in, so its port isn't published
+    container_name: rats-search
     build: https://github.com/librats/rats-search.git
     volumes:
       - ${CONFIG:?}/rats-search:/data
@@ -138,6 +145,7 @@ YAML
     ;;
   byparr) cat <<'YAML'
   byparr: # has no sign-in, so its port isn't published
+    container_name: byparr
     image: ghcr.io/thephaseless/byparr:latest
     environment: { TZ: "${TZ:-Etc/UTC}" }
     shm_size: 1gb
@@ -148,6 +156,7 @@ YAML
     ;;
   plex) cat <<'YAML'
   plex:
+    container_name: plex
     image: lscr.io/linuxserver/plex:latest
     environment: { PUID: "${PUID:-1000}", PGID: "${PGID:-1000}", TZ: "${TZ:-Etc/UTC}", VERSION: docker, PLEX_CLAIM: "${PLEX_CLAIM:-}" }
     volumes:
@@ -161,6 +170,7 @@ YAML
     ;;
   emby) cat <<'YAML'
   emby:
+    container_name: emby
     image: lscr.io/linuxserver/emby:latest
     environment: { PUID: "${PUID:-1000}", PGID: "${PGID:-1000}", TZ: "${TZ:-Etc/UTC}" }
     volumes:
@@ -174,6 +184,7 @@ YAML
     ;;
   jellyfin) cat <<'YAML'
   jellyfin:
+    container_name: jellyfin
     image: lscr.io/linuxserver/jellyfin:latest
     environment: { PUID: "${PUID:-1000}", PGID: "${PGID:-1000}", TZ: "${TZ:-Etc/UTC}" }
     volumes:
@@ -187,6 +198,7 @@ YAML
     ;;
   silo) cat <<'YAML'
   silo:
+    container_name: silo
     image: ghcr.io/silo-server/silo-server:latest
     stop_grace_period: 2m
     environment:
@@ -208,6 +220,7 @@ YAML
     ;;
   bazarr) cat <<'YAML'
   bazarr:
+    container_name: bazarr
     image: lscr.io/linuxserver/bazarr:latest
     environment: { PUID: "${PUID:-1000}", PGID: "${PGID:-1000}", TZ: "${TZ:-Etc/UTC}" }
     volumes:
@@ -221,6 +234,7 @@ YAML
     ;;
   ntfy) cat <<'YAML'
   ntfy:
+    container_name: ntfy
     image: binwiederhier/ntfy:latest
     command: serve
     user: "${PUID:-1000}:${PGID:-1000}"
@@ -234,6 +248,7 @@ YAML
     ;;
   apprise) cat <<'YAML'
   apprise:
+    container_name: apprise
     image: caronc/apprise:latest
     environment: { PUID: "${PUID:-1000}", PGID: "${PGID:-1000}", TZ: "${TZ:-Etc/UTC}", APPRISE_STATEFUL_MODE: simple }
     volumes:
@@ -526,11 +541,12 @@ while IFS='|' read -r type c; do
   addresses="$addresses$(field "$type" 2) ($c)|${address:-not reachable yet: publish its port $(field "$type" 4), or put it on a Docker network with a name}"$'\n'
 done <<<"$have"
 
-# On a shared network, two containers with one name would answer in turn. So a name that's in use gets a number.
-used=" $(printf '%s\n' "$containers" | awk -F'|' -v d="$dir" '$5 != d {print $1; print $3}' | sort -u | tr '\n' ' ') "
+# A container's name has to be the only one on the server. And on a shared network, two services with one name would
+# answer in turn. So a name that's in use gets a number.
+used=" $(printf '%s\n' "$containers" | awk -F'|' -v d="$dir" -v j="$joined" '$5 != d {print $1; if (j != "") print $3}' | sort -u | tr '\n' ' ') "
 free_name() {
   local name=$1 k=2
-  if [ -n "$joined" ]; then while [[ $used == *" $name "* ]]; do name=$1-$k; k=$((k + 1)); done; fi
+  while [[ $used == *" $name "* ]]; do name=$1-$k; k=$((k + 1)); done
   printf '%s' "$name"
 }
 me=$(free_name cachearr)
@@ -556,6 +572,7 @@ folders=$my_config # to create in $CONFIG
   say "# Docker Compose reads both, and the script leaves that one alone."
   say "services:"
   say "  $me:"
+  say "    container_name: $me"
   cat <<'YAML'
     image: ghcr.io/sglewis100/cachearr:latest
     user: "${PUID:-1000}:${PGID:-1000}"
@@ -601,7 +618,7 @@ add() { # add type service "Name"
   svc=$(free_name "$2")
   cfg=$(config_name "$svc")
   old=$(field "$type" 3) inside=$(field "$type" 4) usual=$(field "$type" 5)
-  text=$(snippet "$type" | sed "s#^  $old:#  $svc:#; s#- \${CONFIG:?}/$old\([:/]\)#- \${CONFIG:?}/$cfg\1#")
+  text=$(snippet "$type" | sed "s#^  $old:#  $svc:#; s#^    container_name: .*#    container_name: $svc#; s#- \${CONFIG:?}/$old\([:/]\)#- \${CONFIG:?}/$cfg\1#")
   if [ "$usual" != 0 ]; then
     choose_port "$name" "$usual"
     text=$(printf '%s\n' "$text" | sed "s#- \"$usual:#- \"$port:#")

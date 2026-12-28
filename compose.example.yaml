@@ -2,6 +2,7 @@
 # Starting from nothing? Use compose.stack.example.yaml.
 services:
   cachearr:
+    container_name: cachearr
     image: ghcr.io/sglewis100/cachearr:latest
     user: "${PUID:-1000}:${PGID:-1000}"
     environment:

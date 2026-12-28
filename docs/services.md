@@ -41,6 +41,7 @@ One Decypharr can hold several debrid services. With one for each, a backup copy
 
 ```yaml
   decypharr:
+    container_name: decypharr
     image: cy01/blackhole:latest
     environment: { PUID: "${PUID:-1000}", PGID: "${PGID:-1000}", TZ: "${TZ:-Etc/UTC}" }
     volumes:
@@ -71,6 +72,7 @@ Decypharr does both jobs in one, and is far faster with TorBox. Choose rdt-clien
 
 ```yaml
   rdtclient:
+    container_name: rdtclient
     image: rogerfar/rdtclient:latest
     environment: { PUID: "${PUID:-1000}", PGID: "${PGID:-1000}", TZ: "${TZ:-Etc/UTC}" }
     volumes:
@@ -94,6 +96,7 @@ TorBox takes several minutes to show new releases this way, and files read sever
 
 ```yaml
   torbox-webdav:
+    container_name: torbox-webdav
     image: rclone/rclone:latest
     command: >
       mount torbox: /mounts/torbox-webdav --read-only --allow-other
@@ -131,6 +134,7 @@ The best choice for most people. It covers torrent and Usenet indexers.
 
 ```yaml
   prowlarr:
+    container_name: prowlarr
     image: lscr.io/linuxserver/prowlarr:latest
     environment: { PUID: "${PUID:-1000}", PGID: "${PGID:-1000}", TZ: "${TZ:-Etc/UTC}" }
     volumes:
@@ -152,6 +156,7 @@ Torrents only. If the same indexers are already in Prowlarr, adding them here on
 
 ```yaml
   jackett:
+    container_name: jackett
     image: lscr.io/linuxserver/jackett:latest
     environment: { PUID: "${PUID:-1000}", PGID: "${PGID:-1000}", TZ: "${TZ:-Etc/UTC}" }
     volumes:
@@ -173,6 +178,7 @@ Mostly for Usenet, which needs TorBox Pro and the TorBox WebDAV mount.
 
 ```yaml
   nzbhydra2:
+    container_name: nzbhydra2
     image: lscr.io/linuxserver/nzbhydra2:latest
     environment: { PUID: "${PUID:-1000}", PGID: "${PGID:-1000}", TZ: "${TZ:-Etc/UTC}" }
     volumes:
@@ -194,6 +200,7 @@ It joins the BitTorrent network itself, so others there see your address. Think 
 
 ```yaml
   rats-search: # has no sign-in, so its port isn't published
+    container_name: rats-search
     build: https://github.com/librats/rats-search.git
     volumes:
       - ${CONFIG:?}/rats-search:/data
@@ -212,6 +219,7 @@ Some indexers are behind Cloudflare, which Prowlarr and Jackett can't get past a
 
 ```yaml
   byparr: # has no sign-in, so its port isn't published
+    container_name: byparr
     image: ghcr.io/thephaseless/byparr:latest
     environment: { TZ: "${TZ:-Etc/UTC}" }
     shm_size: 1gb
@@ -242,6 +250,7 @@ Some indexers are behind Cloudflare, which Prowlarr and Jackett can't get past a
 
 ```yaml
   plex:
+    container_name: plex
     image: lscr.io/linuxserver/plex:latest
     environment: { PUID: "${PUID:-1000}", PGID: "${PGID:-1000}", TZ: "${TZ:-Etc/UTC}", VERSION: docker, PLEX_CLAIM: "${PLEX_CLAIM:-}" }
     volumes:
@@ -284,6 +293,7 @@ Then:
 
 ```yaml
   emby:
+    container_name: emby
     image: lscr.io/linuxserver/emby:latest
     environment: { PUID: "${PUID:-1000}", PGID: "${PGID:-1000}", TZ: "${TZ:-Etc/UTC}" }
     volumes:
@@ -317,6 +327,7 @@ Already running it? Add these to its `volumes`:
 
 ```yaml
   jellyfin:
+    container_name: jellyfin
     image: lscr.io/linuxserver/jellyfin:latest
     environment: { PUID: "${PUID:-1000}", PGID: "${PGID:-1000}", TZ: "${TZ:-Etc/UTC}" }
     volumes:
@@ -351,6 +362,7 @@ Already running it? Add these to its `volumes`:
 
 ```yaml
   silo:
+    container_name: silo
     image: ghcr.io/silo-server/silo-server:latest
     stop_grace_period: 2m
     environment:
@@ -402,6 +414,7 @@ Optional. It finds subtitles and saves them beside each video, so it needs to wr
 
 ```yaml
   bazarr:
+    container_name: bazarr
     image: lscr.io/linuxserver/bazarr:latest
     environment: { PUID: "${PUID:-1000}", PGID: "${PGID:-1000}", TZ: "${TZ:-Etc/UTC}" }
     volumes:
@@ -431,6 +444,7 @@ Sends notifications to your phone. You can use the free ntfy.sh instead of runni
 
 ```yaml
   ntfy:
+    container_name: ntfy
     image: binwiederhier/ntfy:latest
     command: serve
     user: "${PUID:-1000}:${PGID:-1000}"
@@ -453,6 +467,7 @@ Passes notifications on to over a hundred other services.
 
 ```yaml
   apprise:
+    container_name: apprise
     image: caronc/apprise:latest
     environment: { PUID: "${PUID:-1000}", PGID: "${PGID:-1000}", TZ: "${TZ:-Etc/UTC}", APPRISE_STATEFUL_MODE: simple }
     volumes:

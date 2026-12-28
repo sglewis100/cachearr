@@ -1,7 +1,7 @@
 # A Decypharr of its own for Real-Debrid and for AllDebrid, beside the one you already have.
 # Leave out the one you don't need. Each has its own settings folder, mount folder and port.
 #
-#   mkdir -p decypharr-realdebrid decypharr-alldebrid
+#   mkdir -p /srv/config/decypharr-realdebrid /srv/config/decypharr-alldebrid
 #   docker compose -f compose.decypharr.example.yaml up -d
 #
 # In each one's settings: add only its own debrid service, set the mount path given below, and leave
