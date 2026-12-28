@@ -51,7 +51,7 @@ func TestChannels(t *testing.T) {
 		io.WriteString(w, reply)
 	}))
 	defer srv.Close()
-	fakes := map[string]string{"discord": srv.URL, "slack": srv.URL, "telegram": srv.URL, "pushover": srv.URL}
+	fakes := map[string]string{"discord": srv.URL, "slack": srv.URL, "telegram": srv.URL}
 	for _, c := range []struct {
 		typ        string
 		v          adapter.Values
@@ -62,7 +62,6 @@ func TestChannels(t *testing.T) {
 		{"slack", adapter.Values{"webhook": srv.URL + "/services/a"}, "/services/a", `Sintel \u0026lt;is\u0026gt; ready`, ""},
 		{"webhook", adapter.Values{"webhook": srv.URL + "/hook", "authorization": "Bearer abc"}, "/hook", `"events":["ready"]`, "Bearer abc"},
 		{"telegram", adapter.Values{"token": "12:ab", "chat": "-5"}, "/bot12:ab/sendMessage", `"chat_id":"-5"`, ""},
-		{"pushover", adapter.Values{"token": "tok", "user": "usr"}, "/1/messages.json", "Go & watch", ""},
 		{"ntfy", adapter.Values{"url": srv.URL, "topic": "my-topic", "token": "t"}, "/", `"topic":"my-topic"`, "Bearer t"},
 		{"gotify", adapter.Values{"url": srv.URL, "token": "g"}, "/message", `"title":"Sintel`, "g"},
 		{"apprise", adapter.Values{"url": srv.URL, "key": "home", "tag": "tv"}, "/notify/home", `"tag":"tv"`, ""},

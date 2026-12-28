@@ -54,12 +54,6 @@ func Register(r *adapter.Registry, fakes map[string]string) {
 	}, func(v adapter.Values) adapter.Service {
 		return &telegram{remote.New("Telegram", base("telegram", "https://api.telegram.org")+"/bot"+url.PathEscape(v["token"]), false, nil), v["chat"]}
 	})
-	add("pushover", "Pushover", "Sends push messages to phones with Pushover.", []adapter.Field{
-		{Key: "token", Label: "Application token", Type: adapter.Secret, Required: true, Help: "Create an application on Pushover's site and copy its token.", Link: "https://pushover.net/apps/build"},
-		{Key: "user", Label: "User or group key", Type: adapter.Secret, Required: true, Help: "Shown on Pushover's front page once you're signed in."},
-	}, func(v adapter.Values) adapter.Service {
-		return &pushover{remote.New("Pushover", base("pushover", "https://api.pushover.net"), false, nil), v["token"], v["user"]}
-	})
 	add("ntfy", "ntfy", "Sends push messages through ntfy.sh or your own ntfy server.", []adapter.Field{
 		{Key: "url", Label: "Address", Type: adapter.URL, Required: true, Default: "https://ntfy.sh"},
 		{Key: "topic", Label: "Topic", Type: adapter.Secret, Required: true, Help: "On ntfy.sh, anyone who knows the topic can read it, so make it hard to guess."},
@@ -266,50 +260,6 @@ func plain(m adapter.Message) string {
 		out = cut(out, 3500) + "\n\n" + m.Link
 	}
 	return out
-}
-
-type pushover struct {
-	c           *remote.Client
-	token, user string
-}
-
-func (p *pushover) call(ctx context.Context, path string, f remote.Form) (adapter.Health, bool) {
-	f["token"], f["user"] = p.token, p.user
-	var r struct {
-		Status int `json:"status"`
-	}
-	status, err := p.c.JSON(ctx, "POST", path, f, &r)
-	if status == 400 {
-		return remote.Failed("Pushover didn't accept the token or the key.", "Copy both again from Pushover's site."), true
-	}
-	if h, bad := p.c.Problem(status, err); bad {
-		return h, true
-	}
-	if status != 200 || r.Status != 1 {
-		return remote.Failed(fmt.Sprintf("Pushover refused the request (error %d).", status), "Check the token and the key."), true
-	}
-	return adapter.Health{}, false
-}
-
-func (p *pushover) Check(ctx context.Context) adapter.Health {
-	if h, bad := p.call(ctx, "/1/users/validate.json", remote.Form{}); bad {
-		return h
-	}
-	return connected()
-}
-
-func (p *pushover) Send(ctx context.Context, m adapter.Message) error {
-	f := remote.Form{"title": cut(m.Title, 250), "message": cut(m.Text, 1000)}
-	if m.Text == "" {
-		f["message"] = cut(m.Title, 1000)
-	}
-	if m.Link != "" && len(m.Link) <= 512 {
-		f["url"], f["url_title"] = m.Link, "Open Cachearr"
-	}
-	if h, bad := p.call(ctx, "/1/messages.json", f); bad {
-		return &remote.Outage{Message: h.Message}
-	}
-	return nil
 }
 
 type ntfy struct {

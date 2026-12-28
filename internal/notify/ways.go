@@ -16,7 +16,7 @@ import (
 // People add their own services here, whatever their role. So that nobody can point Cachearr at
 // other machines on its network, these only ever reach the service's own site, or a server an
 // admin connected. That's why webhooks and Apprise aren't offered.
-var ownTypes = []string{"discord", "slack", "telegram", "pushover", "ntfy", "gotify"}
+var ownTypes = []string{"discord", "slack", "telegram", "ntfy", "gotify"}
 
 const email = "email"
 
@@ -96,8 +96,6 @@ func (s *Service) offers(ctx context.Context) ([]Offer, error) {
 				}
 			case f.Key == "token" && len(o.shared) > 0 && typ == "telegram":
 				f.Required, f.Help = false, "Leave this empty to get messages from the bot this server already uses."
-			case f.Key == "token" && len(o.shared) > 0 && typ == "pushover":
-				f.Required, f.Help, f.Link = false, "Leave this empty to use the application this server already uses.", ""
 			}
 			o.Fields = append(o.Fields, f)
 		}
@@ -138,7 +136,7 @@ func (o Offer) open(v adapter.Values) (adapter.NotifierService, error) {
 			return nil, &Failure{"The " + o.Name + " server this used is no longer connected. Choose another one."}
 		}
 		full["url"] = o.shared[n].Values["url"]
-	case "telegram", "pushover":
+	case "telegram":
 		if full["token"] == "" {
 			if len(o.shared) == 0 {
 				return nil, &Failure{"This server's own " + o.Name + " is no longer connected, so this needs a token of its own."}
