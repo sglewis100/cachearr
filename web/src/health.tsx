@@ -83,7 +83,7 @@ function Copies({ files, me, reload }: { files: Files; me: User; reload: () => P
       {!off && b.possible && <>
         <div className="search-line">
           {can(me, "system.manage") && b.missing > 0 && <button disabled={act.busy || !!b.now} onClick={() => act.run(async () => { await api("POST", "/api/files/backups"); await reload(); })}>Look now</button>}
-          <p role="status">{b.now ? <><span className="spinner" aria-hidden="true" />Looking for backups of {b.now}.</> : b.missing === 0 ? "Everything has its backups." : files.paused ? "Waiting until repairs start again." : b.next * 1000 > Date.now() ? `Next search: ${moment(b.next)}.` : "The next search starts within 10 minutes. Each one covers up to two titles or seasons."}</p>
+          <p role="status">{b.now ? <><span className="spinner" aria-hidden="true" />Looking for backups of {b.now}.</> : b.missing === 0 ? "Everything has its backups." : files.paused ? "Waiting until repairs start again." : b.next * 1000 > Date.now() ? `Next search: ${moment(b.next)}.` : "The next search starts within 10 minutes. Each one covers up to ten titles or seasons."}</p>
         </div>
         {act.error && <Problem>{act.error}</Problem>}
         {b.trouble.length > 0 && <p className="muted">From the latest searches: {b.trouble.join(" ")}</p>}

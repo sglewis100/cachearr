@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -25,8 +26,9 @@ import (
 // breaks, one of them takes its place without a search.
 const (
 	jobBackups = "library.backups"
-	perTurn    = 2 // titles or seasons looked at in one go, to go easy on the indexers and accounts
-	atOnce     = 4 // episodes looked for one by one in a turn
+	perTurn    = 10 // titles or seasons searched for in one go, to go easy on the indexers
+	perTitle   = 40 // releases that may turn out not to be there, for one title in one go
+	atOnce     = 4  // episodes looked for one by one in a turn
 
 	noBackups  = "none"
 	oneBackup  = "one"
@@ -299,26 +301,24 @@ func (s *Service) fillBackups(ctx context.Context) error {
 		}
 	}
 	for _, u := range units {
-		if turns == perTurn || ctx.Err() != nil {
+		if ctx.Err() != nil {
 			break
 		}
-		if asked, err := s.fillSame(ctx, t, u, services); err != nil {
+		if err := s.fillSame(ctx, t, u, services); err != nil {
 			return err
-		} else if asked {
-			turns++
 		}
 	}
 	return nil
 }
 
 // fillSame tries, once, to get the linked release itself where the backup is a different one. That happens
-// when services shared a mount before. It returns false if there was nothing to try.
-func (s *Service) fillSame(ctx context.Context, t *tools, u *unit, services []integrations.Ready) (bool, error) {
+// when services shared a mount before.
+func (s *Service) fillSame(ctx context.Context, t *tools, u *unit, services []integrations.Ready) error {
 	todo := map[string][]string{}
 	for _, d := range services {
 		taken, err := s.taken(ctx, t, d.Type)
 		if err != nil {
-			return false, err
+			return err
 		}
 		for _, x := range u.slots {
 			if x.serviceID == d.ID || !x.have[d.ID] || x.same[d.ID] || taken[x.hash] || slices.Contains(todo[d.ID], x.hash) || release.IsNZB(x.hash) || t.reach(d.Type, x.hash) == nil {
@@ -326,7 +326,7 @@ func (s *Service) fillSame(ctx context.Context, t *tools, u *unit, services []in
 			}
 			var n int
 			if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM same_tried WHERE service_id=? AND hash=?", d.ID, x.hash).Scan(&n); err != nil {
-				return false, err
+				return err
 			}
 			if n == 0 {
 				todo[d.ID] = append(todo[d.ID], x.hash)
@@ -334,24 +334,24 @@ func (s *Service) fillSame(ctx context.Context, t *tools, u *unit, services []in
 		}
 	}
 	if len(todo) == 0 {
-		return false, nil
+		return nil
 	}
 	inner, done, ok := s.claimIdle(ctx, u.id)
 	if !ok {
-		return false, nil
+		return nil
 	}
 	defer done()
 	s.seeking(u.name)
 	s.hub.Publish(HealthTopic)
 	if err := s.prepare(inner, t, u, services, allBackups); errors.Is(err, ErrNotFound) || inner.Err() != nil {
-		return true, nil
+		return nil
 	} else if err != nil {
-		return true, err
+		return err
 	}
 	u.found, u.asked = nil, true // no search: only the release itself
-	for _, d := range services {
+	return s.perMount(inner, t, u, services, allBackups, func(u *unit, d integrations.Ready) error {
 		if len(todo[d.ID]) == 0 {
-			continue
+			return nil
 		}
 		for _, x := range u.slots {
 			x.poor = map[string]int{}
@@ -361,20 +361,73 @@ func (s *Service) fillSame(ctx context.Context, t *tools, u *unit, services []in
 		}
 		_, err := s.fillOn(inner, t, u, d, allBackups)
 		var out *remote.Outage
-		if inner.Err() != nil {
-			return true, nil
-		} else if errors.As(err, &out) { // next time
-			continue
+		if inner.Err() != nil || errors.As(err, &out) { // next time
+			return nil
 		} else if err != nil {
-			return true, err
+			return err
 		}
 		for _, h := range todo[d.ID] {
 			if _, err := s.db.ExecContext(ctx, "INSERT OR REPLACE INTO same_tried VALUES(?,?,?)", d.ID, h, s.Now().Unix()); err != nil {
-				return true, err
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// perMount does something for each service: one after the other where they share a mount, because a release
+// has only one path there, and otherwise all at the same time. Each gets its own copy of the unit.
+func (s *Service) perMount(ctx context.Context, t *tools, u *unit, services []integrations.Ready, mode string, do func(*unit, integrations.Ready) error) error {
+	groups := map[adapter.Mounter][]integrations.Ready{}
+	for _, d := range services {
+		var m adapter.Mounter
+		if mode == allBackups { // with just one backup, the first service to have one settles it
+			m = t.mountFor(d.Type)
+		}
+		groups[m] = append(groups[m], d)
+	}
+	ask := sync.OnceValues(func() ([]*candidate, error) { return u.ask(ctx) })
+	parts := map[adapter.Mounter]*unit{}
+	for m := range groups {
+		p := *u
+		p.ask = func(context.Context) ([]*candidate, error) { return ask() }
+		p.slots = nil
+		for _, x := range u.slots {
+			c := *x
+			c.have, c.same, c.score, c.poor = maps.Clone(x.have), maps.Clone(x.same), maps.Clone(x.score), maps.Clone(x.poor)
+			p.slots = append(p.slots, &c)
+		}
+		parts[m] = &p
+	}
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var fail error
+	for m, list := range groups {
+		wg.Go(func() {
+			for _, d := range list {
+				if err := do(parts[m], d); err != nil {
+					mu.Lock()
+					fail = errors.Join(fail, err)
+					mu.Unlock()
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
+	for m, list := range groups {
+		for n, x := range parts[m].slots {
+			for _, d := range list {
+				if x.have[d.ID] {
+					u.slots[n].have[d.ID], u.slots[n].same[d.ID], u.slots[n].score[d.ID] = true, x.same[d.ID], x.score[d.ID]
+				}
+				if _, poor := x.poor[d.ID]; !poor {
+					delete(u.slots[n].poor, d.ID)
+				}
 			}
 		}
 	}
-	return true, nil
+	return fail
 }
 
 func (s *Service) seeking(name string) {
@@ -388,20 +441,22 @@ func (s *Service) fillUnit(ctx context.Context, t *tools, u *unit, services []in
 	err := s.prepare(ctx, t, u, services, mode)
 	var trouble *remote.Outage
 	left := false
-	for _, d := range services {
-		if err != nil {
-			break
-		}
-		if len(u.lacking(d.ID, mode)) == 0 {
-			continue
-		}
-		var some bool
-		some, err = s.fillOn(ctx, t, u, d, mode)
-		left = left || some
-		var out *remote.Outage
-		if errors.As(err, &out) { // the other services may still do
-			trouble, err = out, nil
-		}
+	if err == nil {
+		var mu sync.Mutex
+		err = s.perMount(ctx, t, u, services, mode, func(u *unit, d integrations.Ready) error {
+			if len(u.lacking(d.ID, mode)) == 0 {
+				return nil
+			}
+			some, err := s.fillOn(ctx, t, u, d, mode)
+			mu.Lock()
+			defer mu.Unlock()
+			left = left || some
+			var out *remote.Outage
+			if errors.As(err, &out) { // the other services may still do
+				trouble, err = out, nil
+			}
+			return err
+		})
 	}
 	interrupted := ctx.Err() != nil
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
@@ -423,7 +478,7 @@ func (s *Service) fillUnit(ctx context.Context, t *tools, u *unit, services []in
 	case trouble != nil:
 		note, wait = trouble.Message, time.Hour
 	case left && misses < 8 || u.more:
-		note, misses, wait = "Not everything has been tried yet.", misses+1, time.Hour
+		note, misses, wait = "Not everything has been tried yet.", misses+1, round
 	default:
 		misses++
 		note, wait = "Nothing suitable is cached there yet.", time.Duration(min(misses, 7))*24*time.Hour
@@ -661,7 +716,7 @@ func (s *Service) fillFrom(ctx context.Context, t, only *tools, u *unit, d integ
 			if c.tried || !c.ready() || c.v.Rejected != "" || n == 0 {
 				continue
 			}
-			if c.service == nil && misses >= only.budget() {
+			if c.service == nil && misses >= perTitle {
 				left = true
 				continue
 			}

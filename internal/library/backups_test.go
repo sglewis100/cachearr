@@ -396,10 +396,10 @@ func TestBackupSearchesSlowDown(t *testing.T) {
 		h.fill()
 		var next int64
 		h.db.QueryRow("SELECT next_at FROM backup_searches WHERE title_id=?", d.ID).Scan(&next)
-		waits = append(waits, (next-h.Now().Unix())/3600)
+		waits = append(waits, (next-h.Now().Unix()+5)/60)
 		h.later(time.Duration(next-h.Now().Unix()+60) * time.Second)
 	}
-	if waits[0] != 1 || waits[5] < 24*5-1 || !slices.Contains(h.w.Asked, "Open Show S01E04") {
+	if waits[0] != 10 || waits[5] < 24*60*5-60 || !slices.Contains(h.w.Asked, "Open Show S01E04") {
 		t.Error(waits, h.w.Asked)
 	}
 }

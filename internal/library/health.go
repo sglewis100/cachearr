@@ -33,7 +33,7 @@ const (
 	wrong   = "wrong" // it plays, but a person said it's the wrong thing
 
 	round       = 10 * time.Minute // between rounds, and before a failure is believed
-	perRound    = 10               // routine reads in one round
+	readFor     = 3 * time.Minute  // how long one round goes on reading files that seem fine
 	brakeFiles  = 20               // failures within an hour that stop all repairs
 	torboxKeeps = 30 * 24 * time.Hour
 	keepAlive   = 21 * 24 * time.Hour // a read this often keeps an item from running out there
@@ -346,7 +346,7 @@ func (p *patrol) findTrouble(ctx context.Context, f *linked) string {
 		}
 	}
 	// Those read longest ago come first, since the mount may still remember recent ones.
-	others := p.all()
+	others := slices.DeleteFunc(p.all(), func(o *linked) bool { return o.serviceID != f.serviceID })
 	slices.SortStableFunc(others, func(a, b *linked) int { return int(a.okAt - b.okAt) })
 	seen, failed := map[string]bool{f.hash: true}, 0
 	for _, o := range others {
@@ -577,45 +577,73 @@ func (s *Service) inspect(ctx context.Context) error {
 	}
 	if n := slices.IndexFunc(due, func(f *linked) bool { return f.health == "" }); n >= 0 {
 		slices.SortStableFunc(due[n:], func(a, b *linked) int { return nth[a] - nth[b] })
-		due = due[:min(len(due), n+min(perRound, max(0, most-today)))]
+		room := most - today
+		kept := due[:n:n]
+		for _, f := range due[n:] {
+			// Linked files that were never read since, and the rest of a broken release, don't wait for another day.
+			if f.lookedAt > 0 && f.dueAt >= 0 || f.spare > 0 {
+				if room--; room < 0 {
+					continue
+				}
+			}
+			kept = append(kept, f)
+		}
+		due = kept
 	}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
-	var sure []*linked
+	var sure, fresh []*linked
 	var fail error
-	trouble, slots := "", make(chan struct{}, 3)
+	trouble, start := "", time.Now()
+	byService := map[string][]*linked{}
 	for _, f := range due {
+		byService[f.serviceID] = append(byService[f.serviceID], f)
+	}
+	for id, list := range byService { // one file at a time on each service
 		wg.Go(func() {
-			slots <- struct{}{}
-			defer func() { <-slots }()
-			if ctx.Err() != nil {
-				return
-			}
-			yes, err := p.look(ctx, f, false)
-			mu.Lock()
-			defer mu.Unlock()
-			var out *remote.Outage
-			if errors.As(err, &out) {
-				trouble = out.Message
-			} else if err != nil && ctx.Err() == nil {
-				fail = errors.Join(fail, err)
-			}
-			if yes {
-				sure = append(sure, f)
+			done := map[*linked]bool{}
+			for len(list) > 0 {
+				f := list[0]
+				list = list[1:]
+				was := f.health
+				if done[f] || was == "" && time.Since(start) > readFor {
+					continue
+				}
+				if ctx.Err() != nil {
+					return
+				}
+				done[f] = true
+				yes, err := p.look(ctx, f, false)
+				var rest []*linked
+				if was == "" && f.health == suspect { // a release usually breaks as a whole, so the rest of it comes next
+					for _, o := range everything {
+						if o.serviceID == id && o.hash == f.hash && o.health == "" && !done[o] {
+							o.dueAt = -1
+							err = errors.Join(err, s.mark(ctx, s.db, o))
+							rest = append(rest, o)
+						}
+					}
+				}
+				list = append(rest, list...)
+				mu.Lock()
+				var out *remote.Outage
+				if errors.As(err, &out) {
+					trouble = out.Message
+				} else if err != nil && ctx.Err() == nil {
+					fail = errors.Join(fail, err)
+				}
+				if yes {
+					sure = append(sure, f)
+				} else if was == "" && f.health == suspect {
+					fresh = append(fresh, f)
+				}
+				mu.Unlock()
 			}
 		})
 	}
 	wg.Wait()
-	for _, f := range due {
-		if nth[f] == 0 || f.health != suspect {
-			continue
-		}
-		for _, o := range everything { // the rest of its release comes next
-			if o.health == "" && o.dueAt >= 0 && o.hash == f.hash && o.serviceID == f.serviceID {
-				o.dueAt = -1
-				fail = errors.Join(fail, s.mark(ctx, s.db, o))
-			}
-		}
+	if trouble == "" && p.trouble == "" {
+		sure = append(sure, p.replaceable(ctx, fresh)...)
 	}
 	s.felt(cmp.Or(trouble, p.trouble))
 	if fail != nil || ctx.Err() != nil {
@@ -632,6 +660,52 @@ func (s *Service) inspect(ctx context.Context) error {
 		}
 	}
 	return p.repair(ctx)
+}
+
+// replaceable picks the files that failed just now but needn't be read again later to be sure: others on the
+// same service can be read, and a backup that plays is ready. When several releases fail at once, that's
+// more likely an outage, so none are picked.
+func (p *patrol) replaceable(ctx context.Context, fresh []*linked) (out []*linked) {
+	groups := map[string][]*linked{}
+	for _, f := range fresh {
+		if f.spare == 0 {
+			key := f.serviceID + " " + f.hash
+			groups[key] = append(groups[key], f)
+		}
+	}
+	if len(groups) > 2 {
+		return nil
+	}
+	for _, list := range groups {
+		f, ref := list[0], release.Ref{}
+		if f.show {
+			ref = f.refs[0]
+		}
+		if !p.othersRead(ctx, f) {
+			continue
+		}
+		if b, err := p.takeOver(ctx, f.id, ref, f.hash); b != nil && err == nil {
+			out = append(out, list...)
+		}
+	}
+	return out
+}
+
+// othersRead reports whether another release on the same service can be read right now.
+func (p *patrol) othersRead(ctx context.Context, f *linked) bool {
+	seen := map[string]bool{f.hash: true}
+	for _, o := range p.all() {
+		if o.serviceID != f.serviceID || o.health != "" || seen[o.hash] || p.gone(o) {
+			continue
+		}
+		if seen[o.hash] = true; files.Prove(ctx, o.target) == nil {
+			return true
+		}
+		if len(seen) > 3 {
+			break
+		}
+	}
+	return false
 }
 
 // braked decides whether so much has failed that something bigger must be wrong.

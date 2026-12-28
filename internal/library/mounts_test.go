@@ -285,3 +285,32 @@ func TestPackIsNoticedEarly(t *testing.T) {
 		t.Error(bad, "of 4 noticed")
 	}
 }
+
+// With a working backup at hand, a broken file is replaced right away, unless so much fails that it's an outage.
+func TestReplacedWithoutWaiting(t *testing.T) {
+	main, other, spare := film("2160p.WEB-DL.H265-MAIN", "a", true, false), pack("Open.Show.S01.1080p.WEB-DL.H264-GOOD", "b", true, episodeFiles(1, 1, 2, 3, 4)...), film("1080p.WEB-DL.H264-SPARE", "c", false, true)
+	for _, outage := range []bool{false, true} {
+		h := newHome(t, main, other, spare)
+		h.realDebrid(false)
+		id := h.add(bunny).ID
+		h.look(id, "", false)
+		d := h.addShow("first")
+		h.hunt(d.ID, 1, 0, "")
+		h.fill()
+		junk := make([]byte, 1<<17)
+		os.WriteFile(filepath.Join(h.folderOf(main.Title), main.Title+".mkv"), junk, 0o644)
+		if outage {
+			for _, f := range other.Files {
+				os.WriteFile(filepath.Join(h.folderOf(other.Title), f), junk, 0o644)
+			}
+		}
+		h.db.Exec("UPDATE copies SET check_at=0")
+		h.round()
+		if got := h.details(id).Copy.Health; !outage && got != broken || outage && got == broken {
+			t.Errorf("outage %v: %q", outage, got)
+		}
+		if n := h.queued(jobSearch); !outage && n == 0 {
+			t.Error("nothing queued")
+		}
+	}
+}

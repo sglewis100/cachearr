@@ -1,16 +1,19 @@
 package library
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
 	"cachearr/internal/adapter"
 	"cachearr/internal/events"
+	"cachearr/internal/integrations"
 	"cachearr/internal/jobs"
 	"cachearr/internal/release"
 	"cachearr/internal/remote"
@@ -375,19 +378,22 @@ func (s *Service) upgradeSpares(ctx context.Context, x *better) error {
 		return err
 	}
 	var trouble error
-	for _, d := range services {
+	var mu sync.Mutex
+	err = s.perMount(ctx, t, u, services, set.Backups, func(u *unit, d integrations.Ready) error {
 		if len(u.lacking(d.ID, set.Backups)) == 0 {
-			continue
+			return nil
 		}
 		_, err := s.fillOn(ctx, t, u, d, set.Backups)
 		var out *remote.Outage
 		if errors.As(err, &out) { // the other services may still do
+			mu.Lock()
 			trouble = err
-		} else if err != nil {
-			return err
+			mu.Unlock()
+			return nil
 		}
-	}
-	return trouble
+		return err
+	})
+	return cmp.Or(err, trouble)
 }
 
 func (s *Service) profileOf(ctx context.Context, x *better) (release.Profile, error) {
