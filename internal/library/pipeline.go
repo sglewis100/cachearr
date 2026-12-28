@@ -37,6 +37,9 @@ type candidate struct {
 	score   int
 	refs    []release.Ref // the episodes in it, for shows
 	tried   bool
+
+	from    adapter.IndexerService // for a Usenet release, who has its file
+	unasked bool                   // a Usenet release that wasn't looked up
 }
 
 // tools are the services one search needs.
@@ -48,6 +51,8 @@ type tools struct {
 	blind    []integrations.Ready // those that can't
 	wanted   string               // the episodes being looked for, for releases set aside for some episodes only
 	failure  error                // why none of the first kind could be asked
+	pick     string               // the hash of the one release a person asked for
+	grabbed  int                  // NZB files downloaded so far
 }
 
 func (s *Service) tools(ctx context.Context) (*tools, error) {
@@ -80,7 +85,7 @@ func (s *Service) toolsFor(ctx context.Context, lacking func(context.Context) (s
 	}
 	all, err := s.conn.Ready(ctx, adapter.Debrid)
 	for _, d := range all {
-		if t.mountFor(d.Type) == nil {
+		if t.mountFor(d.Type) == nil && t.usenetOn(d.Type) == nil {
 			continue
 		}
 		if _, ok := d.Service.(adapter.CacheChecker); ok {
@@ -195,6 +200,7 @@ func (s *Service) run(ctx context.Context, m *Movie, q request) error {
 	if err != nil {
 		return err
 	}
+	t.pick = q.Hash
 	profile, _, err := s.findProfile(ctx, m.Profile)
 	if err != nil {
 		return err
@@ -212,6 +218,15 @@ func (s *Service) run(ctx context.Context, m *Movie, q request) error {
 		return why
 	}); err != nil {
 		return err
+	}
+	wrongs, err := s.wrongs(ctx, m.ID)
+	if err != nil {
+		return err
+	}
+	for _, c := range list { // now that every hash is known
+		if wrongs[release.Ref{}][c.r.Hash] && c.v.Rejected == "" {
+			c.v.Rejected = reported
+		}
 	}
 	sortCandidates(list)
 	// Only a search that got this far counts as one, whatever comes of it.
@@ -281,6 +296,10 @@ func (s *Service) run(ctx context.Context, m *Movie, q request) error {
 				misses++
 				continue // the same release may be left to try elsewhere
 			}
+		}
+		if late(err, &trouble) {
+			n++
+			continue
 		}
 		n, fails, failed = n+1, fails+1, failed+1
 		if err := s.failed(ctx, c, err, m.ID, m.Info.Title); err != nil {
@@ -375,20 +394,12 @@ func (s *Service) pause(m *Movie) time.Duration {
 }
 
 func (s *Service) find(ctx context.Context, t *tools, m *Movie, p release.Profile) ([]*candidate, error) {
-	wrongs, err := s.wrongs(ctx, m.ID)
-	if err != nil {
-		return nil, err
-	}
-	list, err := s.gather(ctx, t, func(x adapter.IndexerService) ([]adapter.Release, error) { return x.SearchMovie(ctx, &m.Info) },
+	return s.gather(ctx, t, func(x adapter.IndexerService) ([]adapter.Release, error) {
+		return x.SearchMovie(ctx, &m.Info, t.usenet())
+	},
 		func(r adapter.Release) *candidate {
 			return &candidate{r: r, v: release.Judge(r, &m.Info, p, []string{"en"})}
 		})
-	for _, c := range list { // now that every hash is known
-		if wrongs[release.Ref{}][c.r.Hash] && c.v.Rejected == "" {
-			c.v.Rejected = reported
-		}
-	}
-	return list, err
 }
 
 // gather asks every indexer and judges what they offer.
@@ -409,7 +420,9 @@ func (s *Service) gather(ctx context.Context, t *tools, ask func(adapter.Indexer
 		worked = true
 		var mine []*candidate
 		for _, r := range rs {
-			mine = append(mine, judge(r))
+			c := judge(r)
+			c.from = svc
+			mine = append(mine, c)
 		}
 		slices.SortStableFunc(mine, func(a, b *candidate) int { return b.v.Score() - a.v.Score() })
 		// Ask for the hash only where it's missing and the release is otherwise wanted,
@@ -417,7 +430,7 @@ func (s *Service) gather(ctx context.Context, t *tools, ask func(adapter.Indexer
 		var wg sync.WaitGroup
 		slots, left := make(chan struct{}, 5), 40
 		for _, c := range mine {
-			if c.r.Hash != "" || c.v.Rejected != "" && !c.v.Blocked || left == 0 {
+			if c.r.Usenet || c.r.Hash != "" || c.v.Rejected != "" && !c.v.Blocked || left == 0 {
 				continue
 			}
 			left--
@@ -439,7 +452,7 @@ func (s *Service) gather(ctx context.Context, t *tools, ask func(adapter.Indexer
 	// The same torrent often comes from several indexers.
 	seen := map[string]bool{}
 	return slices.DeleteFunc(found, func(c *candidate) bool {
-		if c.v.Rejected == "" && c.r.Hash == "" {
+		if c.v.Rejected == "" && c.r.Hash == "" && !c.r.Usenet {
 			c.v.Rejected = "The indexer didn't provide its details."
 		}
 		dup := c.r.Hash != "" && seen[c.r.Hash]
@@ -456,19 +469,45 @@ func (s *Service) checkCache(ctx context.Context, t *tools, list []*candidate, f
 	var hashes []string
 	for _, c := range list {
 		c.score = c.v.Score()
-		if c.r.Hash != "" {
+		if c.r.Hash != "" && !c.r.Usenet && !release.IsNZB(c.r.Hash) {
 			hashes = append(hashes, c.r.Hash)
 		}
 	}
-	if len(hashes) == 0 {
+	if len(hashes) == 0 && !t.usenet() {
 		return nil
 	}
 	count := map[*candidate]int{}
 	why := map[*candidate]string{} // what's wrong with it where it is cached
 	checked := 0
 	var failure error
+	mark := func(c *candidate, d *integrations.Ready, x adapter.Cached, avoid map[string]avoided) {
+		no, bad := avoid[c.r.Hash]
+		if bad && no.forever {
+			why[c] = no.why
+			return
+		}
+		if c.service == nil {
+			c.service = d
+		}
+		switch {
+		case c.v.Rejected != "":
+		case bad:
+			why[c] = no.why
+		default:
+			if len(x.Files) > 0 {
+				c.v.Rejected = fits(c, x.Files)
+			}
+			if c.v.Rejected == "" {
+				count[c]++
+			}
+		}
+	}
 	for n := range t.debrids {
 		d := &t.debrids[n]
+		if t.mountFor(d.Type) == nil || len(hashes) == 0 { // for Usenet only
+			checked++
+			continue
+		}
 		have, err := d.Service.(adapter.CacheChecker).Cached(ctx, hashes)
 		if err != nil {
 			failure = err
@@ -480,31 +519,15 @@ func (s *Service) checkCache(ctx context.Context, t *tools, list []*candidate, f
 			return err
 		}
 		for _, c := range list {
-			x, ok := have[c.r.Hash]
-			if !ok {
-				continue
-			}
-			no, bad := avoid[c.r.Hash]
-			if bad && no.forever {
-				why[c] = no.why
-				continue
-			}
-			if c.service == nil {
-				c.service = d
-			}
-			switch {
-			case c.v.Rejected != "":
-			case bad:
-				why[c] = no.why
-			default:
-				if len(x.Files) > 0 {
-					c.v.Rejected = fits(c, x.Files)
-				}
-				if c.v.Rejected == "" {
-					count[c]++
-				}
+			if x, ok := have[c.r.Hash]; ok {
+				mark(c, d, x, avoid)
 			}
 		}
+	}
+	if err := s.checkUsenet(ctx, t, list, func(c *candidate, d *integrations.Ready, x *adapter.Cached, avoid map[string]avoided) {
+		mark(c, d, *x, avoid)
+	}); err != nil {
+		return err
 	}
 	if checked == 0 && failure != nil {
 		if len(t.blind) == 0 {
@@ -519,7 +542,7 @@ func (s *Service) checkCache(ctx context.Context, t *tools, list []*candidate, f
 			return err
 		}
 		for _, c := range list {
-			if c.r.Hash == "" || count[c] > 0 {
+			if c.r.Hash == "" || release.IsNZB(c.r.Hash) || count[c] > 0 {
 				continue
 			}
 			if no, bad := avoid[c.r.Hash]; !bad {
@@ -548,7 +571,9 @@ func (s *Service) checkCache(ctx context.Context, t *tools, list []*candidate, f
 			continue
 		}
 		p := release.Point{Label: "Availability", Value: "Not cached", Got: uncached, Max: 7}
-		if len(c.untried) > 0 {
+		if c.unasked {
+			p.Value, p.Got = "Usenet, not looked up yet", 0
+		} else if len(c.untried) > 0 {
 			p.Value, p.Got = "Not tried on "+names(c.untried)+" yet", 0
 		} else if checked < len(t.debrids) { // it may be cached on the service that didn't answer
 			p.Value, p.Got = "Couldn't check every service", 0
@@ -747,7 +772,14 @@ func (s *Service) place(ctx context.Context, t *tools, m *Movie, c *candidate, t
 
 // obtain adds a release if it isn't there yet, and lists its files once they show up.
 func (s *Service) obtain(ctx context.Context, t *tools, c *candidate) (dir string, list []adapter.File, added bool, err error) {
-	mount := t.mountFor(c.service.Type)
+	mount := t.reach(c.service.Type, c.r.Hash)
+	if mount == nil {
+		err = &remote.Outage{Message: "No mount can add this release to " + c.service.Name + " any more."}
+		return
+	}
+	if m, ok := mount.(adapter.UsenetMount); ok && release.IsNZB(c.r.Hash) {
+		return s.obtainUsenet(ctx, m, c)
+	}
 	if dir, err = mount.Find(ctx, c.r.Hash, c.r.Title, true); err != nil {
 		return
 	}
@@ -775,7 +807,27 @@ func (s *Service) obtain(ctx context.Context, t *tools, c *candidate) (dir strin
 		c.availability("Cached on "+c.service.Name, cachedGain)
 		c.untried = nil
 	}
-	dir, list, err = s.appear(ctx, mount, c, dir)
+	dir, list, err = s.appear(ctx, mount, c, c.r.Hash, dir)
+	return
+}
+
+func (s *Service) obtainUsenet(ctx context.Context, mount adapter.UsenetMount, c *candidate) (dir string, list []adapter.File, added bool, err error) {
+	hash, err := s.theirs(ctx, c.r.Hash)
+	if err != nil {
+		return
+	}
+	if dir, err = mount.Find(ctx, hash, c.r.Title, true); err != nil {
+		return
+	}
+	if dir == "" {
+		if added, err = s.addUsenet(ctx, mount, c); err != nil {
+			return
+		}
+		if hash, err = s.theirs(ctx, c.r.Hash); err != nil {
+			return
+		}
+	}
+	dir, list, err = s.appear(ctx, mount, c, hash, dir)
 	return
 }
 
@@ -796,18 +848,23 @@ func prove(ctx context.Context, target string) error {
 // appear waits for the release to show up in the mount. While Decypharr is
 // starting it can forget something just added, so it's asked again twice before giving up. The
 // debrid service already has the release by then, so asking again adds no second copy.
-func (s *Service) appear(ctx context.Context, mount adapter.Mounter, c *candidate, dir string) (string, []adapter.File, error) {
-	deadline := time.Now().Add(s.Wait)
+func (s *Service) appear(ctx context.Context, mount adapter.Mounter, c *candidate, hash, dir string) (string, []adapter.File, error) {
+	wait, patience := s.Wait, time.Duration(0)
+	if p, ok := mount.(adapter.Patient); ok { // it's looked for again later rather than waited for
+		wait, patience = min(wait, 10*time.Second), p.Patience()
+	}
+	deadline := time.Now().Add(wait)
 	for n := 1; ; n++ {
 		if dir == "" {
 			var err error
-			if dir, err = mount.Find(ctx, c.r.Hash, c.r.Title, n%8 == 0); err != nil {
+			if dir, err = mount.Find(ctx, hash, c.r.Title, n%8 == 0); err != nil {
 				return "", nil, err
 			}
 		}
 		if dir != "" {
 			if list, err := files.Walk(ctx, dir); err == nil && len(list) > 0 {
-				return dir, list, nil
+				_, err := s.db.ExecContext(ctx, "DELETE FROM avoid WHERE service=? AND hash=? AND reason='Late' AND strikes=0", c.service.Type, c.r.Hash)
+				return dir, list, err
 			}
 			// Look it up again next time, because it may be listed and then forgotten.
 			dir = ""
@@ -823,15 +880,24 @@ func (s *Service) appear(ctx context.Context, mount adapter.Mounter, c *candidat
 			if err != nil {
 				return "", nil, err
 			}
-			if n, _ := r.RowsAffected(); n > 0 {
-				return "", nil, &remote.Outage{Message: "Decypharr added the release, but it isn't in the mount yet."}
+			first, _ := r.RowsAffected()
+			if patience > 0 {
+				var since int64
+				if err := s.db.QueryRowContext(ctx, "SELECT until FROM avoid WHERE service=? AND hash=?", c.service.Type, c.r.Hash).Scan(&since); err != nil {
+					return "", nil, err
+				}
+				if s.Now().Sub(time.Unix(since, 0)) < patience {
+					return "", nil, &remote.Outage{Message: c.service.Name + " has the release, but its mount takes up to 15 minutes to show new ones.", Late: true}
+				}
+			} else if first > 0 {
+				return "", nil, &remote.Outage{Message: "The release was added, but it isn't in the mount yet."}
 			}
 			return "", nil, &adapter.Refused{Message: "It was added but never appeared in the mount."}
 		}
 		select {
 		case <-ctx.Done():
 			return "", nil, ctx.Err()
-		case <-time.After(min(2*time.Second, s.Wait/5)):
+		case <-time.After(min(2*time.Second, wait/5)):
 		}
 	}
 }

@@ -52,6 +52,7 @@ func newHome(t *testing.T, releases ...fake.Release) *home {
 	t.Cleanup(func() { d.Close() })
 	reg := adapter.NewRegistry()
 	debrid.Register(reg, map[string]string{"torbox": srv.URL, "realdebrid": srv.URL, "alldebrid": srv.URL})
+	debrid.RegisterMount(reg, map[string]string{"torbox": srv.URL})
 	tmdb.Register(reg, srv.URL)
 	prowlarr.Register(reg)
 	decypharr.Register(reg)
@@ -266,7 +267,7 @@ func TestForgottenAddIsNotBlamedOnTheRelease(t *testing.T) {
 	}
 	h := newHome(t, r...)
 	d := h.look(h.add(bunny).ID, "", false)
-	if d.Copy != nil || d.Status != "wanted" || len(h.w.Added) != 1 || !strings.Contains(d.Note, "Decypharr added") {
+	if d.Copy != nil || d.Status != "wanted" || len(h.w.Added) != 1 || !strings.Contains(d.Note, "was added") {
 		t.Fatalf("%q %+v %v", d.Note, d.Copy, h.w.Added)
 	}
 	first := h.w.Added[0]

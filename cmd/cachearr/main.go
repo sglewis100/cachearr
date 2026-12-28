@@ -28,6 +28,7 @@ import (
 	"cachearr/internal/live"
 	"cachearr/internal/mediaserver"
 	"cachearr/internal/prowlarr"
+	"cachearr/internal/rdtclient"
 	"cachearr/internal/secret"
 	"cachearr/internal/silo"
 	"cachearr/internal/tmdb"
@@ -139,10 +140,12 @@ func run(ctx context.Context, log *slog.Logger, addr, data string) error {
 	}
 	reg := adapter.NewRegistry()
 	debrid.Register(reg, fakes)
+	debrid.RegisterMount(reg, fakes)
 	tmdb.Register(reg, fakes["tmdb"])
 	prowlarr.Register(reg)
 	decypharr.Register(reg)
 	silo.Register(reg)
+	rdtclient.Register(reg)
 	mediaserver.Register(reg)
 	hub := live.New()
 	queue := jobs.New(d, log)

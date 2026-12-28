@@ -219,7 +219,7 @@ func (s *Service) claimLow(ctx context.Context, id string) (context.Context, fun
 // places lists the debrid services that can hold copies, in the order the user put them.
 func (s *Service) places(ctx context.Context, t *tools) ([]integrations.Ready, error) {
 	all, err := s.conn.Ready(ctx, adapter.Debrid)
-	return slices.DeleteFunc(all, func(d integrations.Ready) bool { return t.mountFor(d.Type) == nil }), err
+	return slices.DeleteFunc(all, func(d integrations.Ready) bool { return t.mountFor(d.Type) == nil && t.usenetOn(d.Type) == nil }), err
 }
 
 // fillBackups looks for the next few missing backups.
@@ -382,7 +382,9 @@ func (s *Service) prepare(ctx context.Context, t *tools, u *unit, services []int
 			return nil
 		}
 		u.ask = func(ctx context.Context) ([]*candidate, error) {
-			return s.gather(ctx, t, func(x adapter.IndexerService) ([]adapter.Release, error) { return x.SearchMovie(ctx, &m.Info) }, u.judge)
+			return s.gather(ctx, t, func(x adapter.IndexerService) ([]adapter.Release, error) {
+				return x.SearchMovie(ctx, &m.Info, t.usenet())
+			}, u.judge)
 		}
 		return nil
 	}
@@ -438,13 +440,13 @@ func (s *Service) prepare(ctx context.Context, t *tools, u *unit, services []int
 		for _, name := range x.names() {
 			for _, w := range words {
 				list, err := s.gather(ctx, t, func(ix adapter.IndexerService) ([]adapter.Release, error) {
-					return ix.SearchTV(ctx, strings.TrimSpace(name+" "+w))
+					return ix.SearchTV(ctx, strings.TrimSpace(name+" "+w), t.usenet())
 				}, u.judge)
 				if err != nil {
 					return nil, err
 				}
 				for _, c := range list {
-					if c.r.Hash != "" && !slices.ContainsFunc(out, func(o *candidate) bool { return o.r.Hash == c.r.Hash }) {
+					if (c.r.Hash != "" || c.r.Usenet) && !slices.ContainsFunc(out, func(o *candidate) bool { return o.r.Source == c.r.Source && (c.r.Usenet || o.r.Hash == c.r.Hash) }) {
 						out = append(out, c)
 					}
 				}
@@ -499,7 +501,7 @@ func (s *Service) fillOn(ctx context.Context, t *tools, u *unit, d integrations.
 	}
 	var same []*candidate
 	for _, x := range u.lacking(d.ID, mode) {
-		if taken[x.hash] {
+		if taken[x.hash] || t.reach(d.Type, x.hash) == nil {
 			continue
 		}
 		n := slices.IndexFunc(same, func(c *candidate) bool { return c.r.Hash == x.hash })
@@ -527,12 +529,12 @@ func (s *Service) fillOn(ctx context.Context, t *tools, u *unit, d integrations.
 	}
 	var list []*candidate
 	for _, c := range u.found {
-		if c.r.Hash == "" || c.v.Rejected != "" || taken[c.r.Hash] || slices.ContainsFunc(same, func(o *candidate) bool { return o.r.Hash == c.r.Hash }) {
+		if c.r.Hash == "" && !c.r.Usenet || !c.r.Usenet && t.mountFor(d.Type) == nil || c.v.Rejected != "" || taken[c.r.Hash] || slices.ContainsFunc(same, func(o *candidate) bool { return c.r.Hash != "" && o.r.Hash == c.r.Hash }) {
 			continue
 		}
 		v := c.v
 		v.Points = slices.Clone(v.Points)
-		x := &candidate{r: c.r, v: v, refs: slices.Clone(c.refs)}
+		x := &candidate{r: c.r, v: v, refs: slices.Clone(c.refs), from: c.from}
 		if x.without(u.wrongs); x.v.Rejected == "" {
 			list = append(list, x)
 		}
@@ -594,6 +596,8 @@ func (s *Service) fillFrom(ctx context.Context, t, only *tools, u *unit, d integ
 			continue
 		case ctx.Err() != nil:
 			return left, ctx.Err()
+		case late(err, &trouble):
+			continue
 		case errors.Is(err, errElsewhere), errors.Is(err, errNoBetter):
 			continue
 		case guess:

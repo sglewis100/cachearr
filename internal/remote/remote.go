@@ -45,6 +45,13 @@ var ErrNotJSON = errors.New("reply was not JSON")
 // Form is a body sent as multipart fields.
 type Form map[string]string
 
+// Upload is a form with a file.
+type Upload struct {
+	Form Form
+	Name string
+	File []byte
+}
+
 // Raw sends a request and returns the reply, up to limit bytes.
 func (c *Client) Raw(ctx context.Context, method, path string, body any, limit int64) (*http.Response, []byte, error) {
 	var r io.Reader
@@ -54,6 +61,10 @@ func (c *Client) Raw(ctx context.Context, method, path string, body any, limit i
 	case Form:
 		var buf bytes.Buffer
 		ctype = writeForm(&buf, b)
+		r = &buf
+	case Upload:
+		var buf bytes.Buffer
+		ctype = writeUpload(&buf, b)
 		r = &buf
 	default:
 		x, err := json.Marshal(b)
@@ -149,17 +160,20 @@ func (c *Client) Problem(status int, err error) (adapter.Health, bool) {
 }
 
 // Outage means a service couldn't do its job, which says nothing about the title or release.
-type Outage struct{ Message string }
+type Outage struct {
+	Message string
+	Late    bool // it's on its way, so anything else can go on meanwhile
+}
 
 func (o *Outage) Error() string { return o.Message }
 
 // Need turns anything but a plain success into an Outage.
 func (c *Client) Need(status int, err error) error {
 	if h, bad := c.Problem(status, err); bad {
-		return &Outage{h.Message}
+		return &Outage{Message: h.Message}
 	}
 	if status < 200 || status > 299 {
-		return &Outage{fmt.Sprintf("%s refused the request (error %d).", c.Name, status)}
+		return &Outage{Message: fmt.Sprintf("%s refused the request (error %d).", c.Name, status)}
 	}
 	return nil
 }

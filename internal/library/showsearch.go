@@ -590,7 +590,7 @@ func (h *hunt) look(ctx context.Context, words ...string) error {
 	for _, w := range words {
 		for _, name := range names {
 			list, err := h.gather(ctx, h.t, func(x adapter.IndexerService) ([]adapter.Release, error) {
-				return x.SearchTV(ctx, strings.TrimSpace(name+" "+w))
+				return x.SearchTV(ctx, strings.TrimSpace(name+" "+w), h.t.usenet())
 			}, func(r adapter.Release) *candidate {
 				v, refs := h.series.Judge(r, h.profile, []string{"en"})
 				return &candidate{r: r, v: v, refs: refs}
@@ -603,6 +603,9 @@ func (h *hunt) look(ctx context.Context, words ...string) error {
 					c.without(h.wrongs)
 				}
 				same := func(o *candidate) bool {
+					if c.r.Usenet {
+						return o.r.Source == c.r.Source
+					}
 					return o.r.Hash == c.r.Hash && (c.r.Hash != "" || o.r.Title == c.r.Title)
 				}
 				if !slices.ContainsFunc(h.list, same) && !slices.ContainsFunc(fresh, same) {
@@ -611,7 +614,7 @@ func (h *hunt) look(ctx context.Context, words ...string) error {
 			}
 		}
 	}
-	h.t.wanted = h.missing()
+	h.t.wanted, h.t.pick = h.missing(), h.q.Hash
 	if err := h.checkCache(ctx, h.t, fresh, func(c *candidate, list []adapter.File) string {
 		found := h.series.Files(list, c.r.Title)
 		if len(found) == 0 {
@@ -686,6 +689,9 @@ func (h *hunt) assign(ctx context.Context) error {
 					misses++
 					continue
 				}
+			}
+			if late(err, &h.trouble) {
+				continue
 			}
 			if err := h.failed(ctx, best, err, h.x.ID, h.x.Info.Title); err != nil {
 				return err

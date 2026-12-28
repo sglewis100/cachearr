@@ -110,7 +110,12 @@ func New(db *sql.DB, conn *integrations.Service, q *jobs.Queue, hub *live.Hub, l
 	})
 	s.handleShows()
 	q.Handle(jobDue, func(ctx context.Context, _ json.RawMessage) error { return s.due(ctx) })
-	q.Handle(jobRefresh, func(ctx context.Context, _ json.RawMessage) error { return s.refresh(ctx) })
+	q.Handle(jobRefresh, func(ctx context.Context, _ json.RawMessage) error {
+		if err := s.tidyNZBs(ctx); err != nil {
+			s.log.Error("could not tidy old NZB files", "error", err)
+		}
+		return s.refresh(ctx)
+	})
 	q.Handle(jobHealth, func(ctx context.Context, _ json.RawMessage) error { return s.inspect(ctx) })
 	q.Every(round, jobs.Job{Type: jobHealth, Key: jobHealth})
 	q.Handle(jobUpgrades, func(ctx context.Context, _ json.RawMessage) error { return s.upgradeRound(ctx) })
@@ -271,7 +276,15 @@ func (s *Service) usable(ctx context.Context, dir string) string {
 		return "Cachearr couldn't check this folder. Try again."
 	}
 	for _, m := range mounts {
-		if x, ok := m.Service.(adapter.Mounter); ok && strings.HasPrefix(dir+"/", filepath.Dir(x.Root())+"/") {
+		x, ok := m.Service.(adapter.Mounter)
+		if !ok {
+			continue
+		}
+		root := x.Root()
+		if filepath.Base(root) == "__all__" { // Decypharr shows the same files in other folders beside it
+			root = filepath.Dir(root)
+		}
+		if strings.HasPrefix(dir+"/", root+"/") {
 			return "Choose a folder outside the debrid mount."
 		}
 	}
@@ -298,9 +311,9 @@ func missing(c Settings, got map[adapter.Kind]int, served bool) string {
 	case got[adapter.Debrid] == 0:
 		return "Add a debrid service under Services."
 	case got[adapter.Mount] == 0:
-		return "Add Decypharr under Services."
+		return "Add a mount, such as Decypharr, under Services."
 	case !served:
-		return "Open Decypharr under Services and enter the name of your debrid service."
+		return "Open your mount under Services and check that it uses your debrid service."
 	}
 	return ""
 }
@@ -338,7 +351,7 @@ func (s *Service) lacking(ctx context.Context, shows bool) (string, error) {
 			if m, ok := r.Service.(adapter.Mounter); ok {
 				mounts.mounts = append(mounts.mounts, m)
 			}
-			served = served || k == adapter.Debrid && mounts.mountFor(r.Type) != nil
+			served = served || k == adapter.Debrid && (mounts.mountFor(r.Type) != nil || mounts.usenetOn(r.Type) != nil)
 		}
 	}
 	return missing(c, got, served), nil

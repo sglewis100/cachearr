@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"math"
+	"time"
 )
 
 // Movie is what a metadata service knows about a movie. Dates are YYYY-MM-DD, or empty if unknown.
@@ -144,16 +145,39 @@ type Release struct {
 	TMDB    int
 	IMDB    int
 	TVDB    int
+	Usenet  bool
+	Source  string // for Usenet, what tells this offer apart from others
 }
 
 type IndexerService interface {
 	Service
-	SearchMovie(ctx context.Context, m *Movie) ([]Release, error)
+	SearchMovie(ctx context.Context, m *Movie, usenet bool) ([]Release, error)
 	// SearchTV looks for the words among TV releases.
-	SearchTV(ctx context.Context, words string) ([]Release, error)
+	SearchTV(ctx context.Context, words string, usenet bool) ([]Release, error)
 	// Resolve fills in the hash of a release that came without one.
 	Resolve(ctx context.Context, r *Release) error
+	// NZB downloads the file that describes a Usenet release. Indexers limit how often that can be done.
+	NZB(ctx context.Context, r *Release) ([]byte, error)
 }
+
+// UsenetChecker is a debrid service that can look for Usenet releases in its cache. A release may be
+// known there by any of the keys. It returns nil if it isn't cached.
+type UsenetChecker interface {
+	Service
+	CachedUsenet(ctx context.Context, keys []string) (*Cached, error)
+}
+
+// UsenetMount is a mount that can also add cached Usenet releases.
+type UsenetMount interface {
+	Mounter
+	ServesUsenet(service string) bool
+	// AddUsenet returns the hash the service gave it.
+	AddUsenet(ctx context.Context, title string, nzb []byte) (string, error)
+	Daily() int // how many files may be downloaded from indexers in a day
+}
+
+// Patient is a mount where new items can take this long to show up.
+type Patient interface{ Patience() time.Duration }
 
 type File struct {
 	Name string

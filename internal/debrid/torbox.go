@@ -2,10 +2,13 @@ package debrid
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"cachearr/internal/adapter"
+	"cachearr/internal/release"
 	"cachearr/internal/remote"
 )
 
@@ -47,30 +50,81 @@ func (t *torbox) Cached(ctx context.Context, hashes []string) (map[string]adapte
 	return out, nil
 }
 
-// Holds looks through the account's torrents. The list comes in pages of up to 1,000.
+// CachedUsenet asks about one release by everything it may be known by.
+func (t *torbox) CachedUsenet(ctx context.Context, keys []string) (*adapter.Cached, error) {
+	var r struct {
+		Success bool            `json:"success"`
+		Data    json.RawMessage `json:"data"`
+	}
+	if err := t.c.Need(t.c.JSON(ctx, "POST", "/v1/api/usenet/checkcached?format=list&list_files=true", map[string]any{"hashes": keys}, &r)); err != nil {
+		return nil, err
+	}
+	if !r.Success {
+		return nil, &remote.Outage{Message: "TorBox couldn't check its Usenet cache."}
+	}
+	var list []struct {
+		Size  int64 `json:"size"`
+		Files []struct {
+			Name string `json:"name"`
+			Size int64  `json:"size"`
+		} `json:"files"`
+	}
+	json.Unmarshal(r.Data, &list) // with nothing cached, it can be null or an empty object
+	for _, x := range list {
+		if x.Size <= 0 {
+			continue
+		}
+		c := &adapter.Cached{}
+		for _, f := range x.Files {
+			c.Files = append(c.Files, adapter.File{Name: f.Name, Size: f.Size})
+		}
+		return c, nil
+	}
+	return nil, nil
+}
+
+// Holds reports whether the account still has something.
 func (t *torbox) Holds(ctx context.Context, hash string) (bool, error) {
+	x, err := t.c.item(ctx, hash)
+	return x != nil, err
+}
+
+type item struct {
+	Hash  string   `json:"hash"`
+	Also  []string `json:"alternative_hashes"`
+	Name  string   `json:"name"`
+	Files []struct {
+		Name string `json:"name"`
+	} `json:"files"`
+}
+
+// item looks through the account's torrents or Usenet downloads. The list comes in pages of up to 1,000.
+func (c *client) item(ctx context.Context, hash string) (*item, error) {
 	const page = 1000
+	what := "torrents"
+	if release.IsNZB(hash) {
+		what, hash = "usenet", release.BareNZB(hash)
+	}
 	for from := 0; from < 100*page; from += page {
 		var r struct {
-			Success bool `json:"success"`
-			Data    []struct {
-				Hash string `json:"hash"`
-			} `json:"data"`
+			Success bool   `json:"success"`
+			Data    []item `json:"data"`
 		}
-		if err := t.c.Need(t.c.get(ctx, fmt.Sprintf("/v1/api/torrents/mylist?bypass_cache=true&limit=%d&offset=%d", page, from), &r)); err != nil {
-			return false, err
+		if err := c.Need(c.get(ctx, fmt.Sprintf("/v1/api/%s/mylist?bypass_cache=true&limit=%d&offset=%d", what, page, from), &r)); err != nil {
+			return nil, err
 		}
 		if !r.Success {
-			return false, &remote.Outage{Message: "TorBox couldn't list what's in the account."}
+			return nil, &remote.Outage{Message: "TorBox couldn't list what's in the account."}
 		}
-		for _, x := range r.Data {
-			if strings.EqualFold(x.Hash, hash) {
-				return true, nil
+		same := func(h string) bool { return strings.EqualFold(h, hash) }
+		for n := range r.Data {
+			if x := &r.Data[n]; same(x.Hash) || slices.ContainsFunc(x.Also, same) {
+				return x, nil
 			}
 		}
 		if len(r.Data) < page {
-			return false, nil
+			return nil, nil
 		}
 	}
-	return false, &remote.Outage{Message: "TorBox's list never ended."}
+	return nil, &remote.Outage{Message: "TorBox's list never ended."}
 }

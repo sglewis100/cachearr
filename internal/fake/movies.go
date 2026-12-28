@@ -2,12 +2,15 @@ package fake
 
 import (
 	"bytes"
+	"crypto/md5"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"image"
 	"image/color"
 	"image/png"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -33,11 +36,16 @@ type Release struct {
 	Lost     bool   // listed when first added, then forgotten, as Decypharr does while starting
 	Never    bool   // added, but never appears in the mount
 	Broken   bool   // appears, but isn't a video
+	Usenet   bool   // offered by a Usenet indexer, and cached on TorBox if Cached says so
 }
 
 // World imitates TMDB, Prowlarr, Decypharr and Silo, and keeps a folder as the mount.
 type World struct {
 	Mount string
+	Dav   string   // a mount of TorBox's own WebDAV
+	Hide  bool     // TorBox's WebDAV doesn't show new items yet
+	NZBs  int      // files downloaded
+	Held  []string // Usenet releases in the account
 
 	mu          sync.Mutex
 	Releases    []Release
@@ -275,8 +283,11 @@ func (w *World) Handler() http.Handler {
 			if tv && slices.ContainsFunc(words, func(s string) bool { return !slices.Contains(has, s) }) {
 				continue
 			}
-			e := obj{"title": x.Title, "size": x.Size, "indexer": "Fake indexer", "protocol": "torrent", "seeders": 100 - n, "downloadUrl": fmt.Sprintf("http://%s/1/download?apikey=good&link=%d", r.Host, n)}
-			if !x.HideHash {
+			e := obj{"title": x.Title, "size": x.Size, "indexer": "Fake indexer", "protocol": "torrent", "guid": fmt.Sprint("http://indexer/", x.Title), "seeders": 100 - n, "downloadUrl": fmt.Sprintf("http://%s/1/download?apikey=good&link=%d", r.Host, n)}
+			if x.Usenet {
+				e["protocol"] = "usenet"
+				delete(e, "seeders")
+			} else if !x.HideHash {
 				e["infoHash"] = strings.ToUpper(x.Hash)
 			}
 			out = append(out, e)
@@ -285,6 +296,11 @@ func (w *World) Handler() http.Handler {
 	})
 	on("prowlarr", "GET /1/download", nil, func(rw http.ResponseWriter, r *http.Request) {
 		n, _ := strconv.Atoi(r.URL.Query().Get("link"))
+		if x := w.Releases[n]; x.Usenet {
+			w.NZBs++
+			fmt.Fprintf(rw, `<?xml version="1.0" encoding="iso-8859-1"?><nzb><file subject="x"><segments><segment number="1">%s@post</segment></segments></file></nzb>`, x.Hash)
+			return
+		}
 		rw.Header().Set("Location", "magnet:?xt=urn:btih:"+w.Releases[n].Hash)
 		rw.WriteHeader(302)
 	})
@@ -292,7 +308,7 @@ func (w *World) Handler() http.Handler {
 	on("torbox", "GET /v1/api/torrents/checkcached", nil, func(rw http.ResponseWriter, r *http.Request) {
 		data := obj{}
 		for _, x := range w.Releases {
-			if x.Cached && strings.Contains(r.URL.Query().Get("hash"), x.Hash) {
+			if x.Cached && !x.Usenet && strings.Contains(r.URL.Query().Get("hash"), x.Hash) {
 				list := []any{}
 				for _, f := range x.files() {
 					list = append(list, obj{"name": x.Title + "/" + f, "size": x.Size})
@@ -308,6 +324,59 @@ func (w *World) Handler() http.Handler {
 		for _, x := range w.Releases {
 			if slices.Contains(w.Added, x.Title) && !w.Gone[x.Hash] {
 				list = append(list, obj{"hash": x.Hash, "name": x.Title})
+			}
+		}
+		send(rw, 200, obj{"success": true, "data": list})
+	})
+
+	key1 := func(x Release) string { s := md5.Sum([]byte(x.Hash + "@post")); return hex.EncodeToString(s[:]) }
+	on("torbox", "POST /v1/api/usenet/checkcached", bearer, func(rw http.ResponseWriter, r *http.Request) {
+		var b struct {
+			Hashes []string `json:"hashes"`
+		}
+		json.NewDecoder(r.Body).Decode(&b)
+		for _, x := range w.Releases {
+			if x.Usenet && x.Cached && slices.Contains(b.Hashes, key1(x)) {
+				list := []any{}
+				for _, f := range x.files() {
+					list = append(list, obj{"name": x.Title + "/" + f, "size": x.Size})
+				}
+				send(rw, 200, obj{"success": true, "data": []any{obj{"name": x.Title, "size": x.Size, "hash": "torboxs-own", "files": list}}})
+				return
+			}
+		}
+		send(rw, 200, obj{"success": true, "data": obj{}})
+	})
+	on("torbox", "POST /v1/api/usenet/createusenetdownload", bearer, func(rw http.ResponseWriter, r *http.Request) {
+		if r.FormValue("add_only_if_cached") != "true" {
+			panic("asked TorBox to download something")
+		}
+		f, _, err := r.FormFile("file")
+		if err != nil {
+			panic(err)
+		}
+		body, _ := io.ReadAll(f)
+		for _, x := range w.Releases {
+			if !x.Usenet || !strings.Contains(string(body), x.Hash) {
+				continue
+			}
+			if !x.Cached {
+				send(rw, 400, obj{"success": false, "error": "DOWNLOAD_NOT_CACHED"})
+				return
+			}
+			w.Held = append(w.Held, x.Title)
+			if !w.Hide {
+				w.fill(w.Dav, x)
+			}
+			send(rw, 200, obj{"success": true, "data": obj{"hash": "own-" + x.Hash, "usenetdownload_id": 1}})
+			return
+		}
+	})
+	on("torbox", "GET /v1/api/usenet/mylist", bearer, func(rw http.ResponseWriter, r *http.Request) {
+		list := []any{}
+		for _, x := range w.Releases {
+			if slices.Contains(w.Held, x.Title) && !w.Gone[x.Hash] {
+				list = append(list, obj{"hash": "own-" + x.Hash, "name": x.Title, "files": []any{obj{"name": x.Title + "/" + x.files()[0]}}})
 			}
 		}
 		send(rw, 200, obj{"success": true, "data": list})
@@ -407,8 +476,10 @@ func (x Release) files() []string {
 }
 
 // Fill puts a release in the mount.
-func (w *World) Fill(x Release) {
-	dir := filepath.Join(w.Mount, "__all__", x.Title)
+func (w *World) Fill(x Release) { w.fill(filepath.Join(w.Mount, "__all__"), x) }
+
+func (w *World) fill(root string, x Release) {
+	dir := filepath.Join(root, x.Title)
 	os.MkdirAll(dir, 0o755)
 	for _, f := range x.files() {
 		b := make([]byte, 200<<10)

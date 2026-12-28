@@ -452,7 +452,11 @@ func (p *patrol) confirm(ctx context.Context, f *linked) error {
 		if !ok {
 			break
 		}
-		has, err := h.Holds(ctx, f.hash)
+		theirs, err := p.theirs(ctx, f.hash)
+		if err != nil {
+			return err
+		}
+		has, err := h.Holds(ctx, theirs)
 		if err != nil { // then nothing is certain yet
 			return err
 		}
