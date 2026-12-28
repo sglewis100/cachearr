@@ -12,15 +12,17 @@ import (
 	"cachearr/internal/jobs"
 )
 
-// After a person's search for a title, its missing backups are looked for as well.
+// After a person's search for a title, its missing backups are looked for as well. After any other
+// search, only those of files that were just linked are; the usual rounds see to the rest.
 const jobLook = "library.backup_look"
 
 type lookRequest struct {
 	ID      string
-	Season  int // or anySeason for all of them, and for movies
-	Episode int // or 0 for the whole season
-	From    int // the first season still to be done
-	Found   int // in the seasons done
+	Season  int  // or anySeason for all of them, and for movies
+	Episode int  // or 0 for the whole season
+	Fresh   bool // only what nobody has looked for yet
+	From    int  // the first season still to be done
+	Found   int  // in the seasons done
 	Left    int
 	Note    string
 }
@@ -84,7 +86,7 @@ func (s *Service) lacksBackups(ctx context.Context, q lookRequest) (out []*unit,
 		return nil, nil, mode, err
 	}
 	for _, u := range all {
-		if u.id != q.ID || u.show && (q.Season != anySeason && u.season != q.Season || u.season < q.From) {
+		if u.id != q.ID || u.show && (q.Season != anySeason && u.season != q.Season || u.season < q.From) || q.Fresh && u.next != 0 {
 			continue
 		}
 		if q.Episode > 0 {
@@ -111,7 +113,11 @@ func (s *Service) alsoBackups(ctx context.Context, q lookRequest) error {
 }
 
 func (s *Service) queueLook(ctx context.Context, q lookRequest) error {
-	err := s.queue.Add(ctx, jobs.Job{Type: jobLook, Payload: q, Key: fmt.Sprintf("%s:%s:%d:%d:%d", jobLook, q.ID, q.Season, q.Episode, q.From), Priority: 15, MaxAttempts: 1})
+	priority := 15
+	if q.Fresh { // nobody is waiting, so other titles go first
+		priority = 5
+	}
+	err := s.queue.Add(ctx, jobs.Job{Type: jobLook, Payload: q, Key: fmt.Sprintf("%s:%s:%d:%d:%d:%t", jobLook, q.ID, q.Season, q.Episode, q.From, q.Fresh), Priority: priority, MaxAttempts: 1})
 	if err != nil {
 		s.quiet(q.ID)
 	}
@@ -171,7 +177,7 @@ func (s *Service) lookOnce(ctx context.Context, q *lookRequest) (more bool, _ er
 		return false, err
 	}
 	if b.On {
-		q.Note = "Backups wait until repairs start again. See File health."
+		q.Note = "Backups wait until repairs start again. See File Health."
 		return false, nil
 	}
 	list, services, mode, err := s.lacksBackups(ctx, *q)
@@ -183,7 +189,7 @@ func (s *Service) lookOnce(ctx context.Context, q *lookRequest) (more bool, _ er
 		return false, err
 	}
 	u := list[0]
-	u.keen = true
+	u.keen = !q.Fresh
 	before, names := u.wanting(services, mode)
 	where := ""
 	if u.show && !u.alone {

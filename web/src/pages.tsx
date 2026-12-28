@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { api, message, useApi, type Activity as Item, type LibrarySettings, type Integration, type Status, type User } from "./api";
+import { api, message, useApi, type LibrarySettings, type Integration, type Status, type User } from "./api";
 import { skins, type Appearance, type Colors, type Mode } from "./skins";
 import { TwoFactor } from "./twofactor";
 import { MyNotices } from "./notices";
@@ -7,20 +7,17 @@ import { usePending } from "./requests";
 import { can, date, SetupNote } from "./movies";
 import { code, type Listed } from "./shows";
 import { Paused, type Files } from "./health";
-import { person, words } from "./words";
-import { HealthNote, Input, Logo, moment, Problem, StatusMark, useAction } from "./ui";
+import { SaveLine, useUnsaved } from "./unsaved";
+import { HealthNote, Input, Logo, Problem, StatusMark, useAction } from "./ui";
 
 export function Entry({ setup, onDone }: { setup: boolean; onDone: (u: User) => void }) {
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
-  const [again, setAgain] = useState("");
+  const [who, setWho] = useState({ username: "", password: "" });
   const [mismatch, setMismatch] = useState("");
   const [needsCode, setNeedsCode] = useState(false);
-  const [code, setCode] = useState("");
   const act = useAction();
-  const send = async () => {
-    const r = await api<User & { needsCode?: boolean }>("POST", setup ? "/api/setup" : "/api/session", { username, password, ...(needsCode ? { code } : {}) });
-    if (r.needsCode) setNeedsCode(true); else onDone(r);
+  const send = async (body: { username: string; password: string; code?: string }) => {
+    const r = await api<User & { needsCode?: boolean }>("POST", setup ? "/api/setup" : "/api/session", body);
+    if (r.needsCode) { setWho(body); setNeedsCode(true); } else onDone(r);
   };
   if (needsCode)
     return (
@@ -28,11 +25,11 @@ export function Entry({ setup, onDone }: { setup: boolean; onDone: (u: User) => 
         <Logo />
         <h1>Enter your code</h1>
         <p>Open your authenticator app and enter the 6-digit code for Cachearr. If you've lost the app, use a recovery key.</p>
-        <form onSubmit={act.submit(async () => { if (code.trim()) await send(); })}>
-          <Input label="Code or recovery key" value={code} onChange={setCode} autoComplete="one-time-code" error={act.fields.code} autoFocus />
+        <form key="code" onSubmit={act.submit(async (d) => { const code = String(d.get("code")).trim(); if (code) await send({ ...who, code }); })}>
+          <Input label="Code or recovery key" name="code" autoComplete="one-time-code" error={act.fields.code} autoFocus />
           {act.error && <Problem>{act.error}</Problem>}
           <button type="submit" className="primary" disabled={act.busy}>Sign in</button>
-          <button type="button" onClick={() => { setNeedsCode(false); setCode(""); setPassword(""); }}>Back</button>
+          <button type="button" onClick={() => { setNeedsCode(false); setWho({ ...who, password: "" }); }}>Back</button>
         </form>
       </main>
     );
@@ -41,14 +38,15 @@ export function Entry({ setup, onDone }: { setup: boolean; onDone: (u: User) => 
       <Logo />
       <h1>{setup ? "Welcome to Cachearr" : "Sign in to Cachearr"}</h1>
       {setup && <p>Create the first admin account. You can add other people later.</p>}
-      <form onSubmit={act.submit(async () => {
+      <form key="sign-in" onSubmit={act.submit(async (d) => {
+        const username = String(d.get("username")), password = String(d.get("password"));
         setMismatch("");
-        if (setup && password !== again) return setMismatch("The passwords don't match.");
-        await send();
+        if (setup && password !== d.get("password-again")) return setMismatch("The passwords don't match.");
+        await send({ username, password });
       })}>
-        <Input label="Username" value={username} onChange={setUsername} autoComplete="username" error={act.fields.username} autoFocus />
-        <Input label="Password" type="password" value={password} onChange={setPassword} autoComplete={setup ? "new-password" : "current-password"} error={act.fields.password} help={setup ? "At least 10 characters." : undefined} />
-        {setup && <Input label="Password again" type="password" value={again} onChange={setAgain} autoComplete="new-password" error={mismatch} />}
+        <Input label="Username" name="username" start={who.username} autoComplete="username" error={act.fields.username} autoFocus />
+        <Input label="Password" name="password" type="password" autoComplete={setup ? "new-password" : "current-password"} error={act.fields.password} help={setup ? "At least 10 characters." : undefined} />
+        {setup && <Input label="Password again" name="password-again" type="password" autoComplete="new-password" error={mismatch} />}
         {act.error && <Problem>{act.error}</Problem>}
         <button type="submit" className="primary" disabled={act.busy}>{setup ? "Create account" : "Sign in"}</button>
       </form>
@@ -81,9 +79,9 @@ export function Home({ me, go }: { me: User; go: (p: string) => void }) {
       {shows.error && <Problem>{shows.error}</Problem>}
       {!!shows.data?.length && (
         <section>
-          <h2>TV shows</h2>
+          <h2>TV Shows</h2>
           <ul className="rows"><li>Episodes ready to watch<strong>{sum((s) => s.ready)}</strong></li><li>Episodes being looked for<strong>{sum((s) => s.missing)}</strong></li></ul>
-          <button onClick={() => go("/shows")}>Open TV shows</button>
+          <button onClick={() => go("/shows")}>Open TV Shows</button>
         </section>
       )}
       {coming.length > 0 && (
@@ -103,7 +101,7 @@ function FileAlert({ me, go }: { me: User; go: (p: string) => void }) {
   if (!data) return null;
   const bad = data.problems.filter((p) => p.state !== "suspect").length;
   if (data.paused) return <Paused files={data} me={me} reload={reload} />;
-  return bad ? <section className="setup"><h2>{bad === 1 ? "1 broken file" : `${bad} broken files`}</h2><p>{data.settings.repair ? "Cachearr is looking for replacements." : "Automatic replacement is off."}</p><button onClick={() => go("/files")}>Open File health</button></section> : null;
+  return bad ? <section className="setup"><h2>{bad === 1 ? "1 broken file" : `${bad} broken files`}</h2><p>{data.settings.repair ? "Cachearr is looking for replacements." : "Automatic replacement is off."}</p><button onClick={() => go("/files")}>Open File Health</button></section> : null;
 }
 
 function ServiceSummary({ go }: { go: (p: string) => void }) {
@@ -121,26 +119,6 @@ function ServiceSummary({ go }: { go: (p: string) => void }) {
         <ul className="rows">{data.map((i) => <li key={i.id}><strong>{i.name}</strong><StatusMark state={i.health.state} off={!i.enabled} /></li>)}</ul>
         <button onClick={() => go("/services")}>Manage services</button>
       </section>
-    </>
-  );
-}
-
-export function Activity() {
-  const first = useApi<Item[]>("/api/activity");
-  const [more, setMore] = useState<Item[]>([]);
-  const [end, setEnd] = useState(false);
-  const act = useAction();
-  const all = [...(first.data ?? []), ...more];
-  return (
-    <>
-      <header className="head"><div><h1>Activity</h1><p>A permanent record of what people and Cachearr have done.</p></div></header>
-      {first.error && <Problem>{first.error}</Problem>}
-      <ul className="rows">{all.map((e) => <li key={e.id}><span><strong>{person(e.actor, e.actorName)}</strong> {words[e.action]?.(e) ?? `${e.action} ${e.subject}`}</span><time className="muted">{moment(e.at)}</time></li>)}</ul>
-      {act.error && <Problem>{act.error}</Problem>}
-      {!end && all.length >= 50 && <button disabled={act.busy} onClick={() => act.run(async () => {
-        const next = await api<Item[]>("GET", `/api/activity?before=${all.at(-1)!.id}`);
-        setMore([...more, ...next]); setEnd(next.length < 50);
-      })}>Show older</button>}
     </>
   );
 }
@@ -174,14 +152,15 @@ function AppearancePicker({ legend, value, onChange, fallback }: { legend: strin
 
 export function Personal({ me, status, onMe, onStatus }: { me: User; status: Status; onMe: (u: User) => void; onStatus: (s: Status) => void }) {
   const [error, setError] = useState("");
-  const [current, setCurrent] = useState("");
-  const [password, setPassword] = useState("");
-  const [saved, setSaved] = useState(false);
+  const [changed, setChanged] = useState(0);
   const act = useAction();
   const [name, setName] = useState(me.name);
   const [email, setEmail] = useState(me.email);
   const [kept, setKept] = useState(false);
   const about = useAction();
+  const dirty = name !== me.name || email !== me.email;
+  const save = () => about.run(async () => { const u = await api<User>("PUT", "/api/me/details", { name, email }); onMe(u); setName(u.name); setEmail(u.email); setKept(true); });
+  useUnsaved(dirty, save);
   const mine: Appearance = { mode: me.mode, skin: me.skin };
   const pick = async (a: Appearance) => {
     const before = me;
@@ -195,16 +174,15 @@ export function Personal({ me, status, onMe, onStatus }: { me: User; status: Sta
   };
   return (
     <>
-      <header className="head"><div><h1>Your settings</h1></div></header>
+      <header className="head"><div><h1>Profile</h1></div></header>
       {error && <Problem>{error}</Problem>}
       <section>
         <h2>About you</h2>
-        <form className="narrow" noValidate onSubmit={about.submit(async () => { setKept(false); const u = await api<User>("PUT", "/api/me/details", { name, email }); onMe(u); setName(u.name); setEmail(u.email); setKept(true); })}>
-          <Input label="Name" value={name} onChange={(v) => { setName(v); setKept(false); }} autoComplete="name" error={about.fields.name} help={`Optional. Shown with your username, ${me.username}, in the activity log.`} />
-          <Input label="Email address" type="email" value={email} onChange={(v) => { setEmail(v); setKept(false); }} autoComplete="email" error={about.fields.email} help="Optional. For the notifications below. Only you and admins can see it." />
+        <form className="narrow" noValidate onSubmit={(e) => { e.preventDefault(); void save(); }}>
+          <Input label="Name" value={name} onChange={setName} autoComplete="name" error={about.fields.name} help={`Optional. Shown with your username, ${me.username}, in the activity log.`} />
+          <Input label="Email address" type="email" value={email} onChange={setEmail} autoComplete="email" error={about.fields.email} help="Optional. For the notifications below. Only you and admins can see it." />
           {about.error && <Problem>{about.error}</Problem>}
-          <button type="submit" disabled={about.busy}>Save</button>
-          <p role="status">{kept && "Saved."}</p>
+          <SaveLine dirty={dirty} saved={kept} busy={about.busy} />
         </form>
       </section>
       <section>
@@ -218,12 +196,12 @@ export function Personal({ me, status, onMe, onStatus }: { me: User; status: Sta
       <TwoFactor me={me} onMe={onMe} />
       <section>
         <h2>Password</h2>
-        <form className="narrow" onSubmit={act.submit(async () => { setSaved(false); await api("PUT", "/api/me/password", { current, password }); setCurrent(""); setPassword(""); setSaved(true); })}>
-          <Input label="Current password" type="password" autoComplete="current-password" value={current} onChange={setCurrent} error={act.fields.current} />
-          <Input label="New password" type="password" autoComplete="new-password" value={password} onChange={setPassword} error={act.fields.password} help="At least 10 characters. Your other devices will be signed out." />
+        <form key={changed} className="narrow" onSubmit={act.submit(async (d) => { await api("PUT", "/api/me/password", { current: d.get("current-password"), password: d.get("new-password") }); setChanged(changed + 1); })}>
+          <Input label="Current password" name="current-password" type="password" autoComplete="current-password" error={act.fields.current} />
+          <Input label="New password" name="new-password" type="password" autoComplete="new-password" error={act.fields.password} help="At least 10 characters. Your other devices will be signed out." />
           {act.error && <Problem>{act.error}</Problem>}
           <button type="submit" disabled={act.busy}>Change password</button>
-          <p role="status">{saved && "Password changed."}</p>
+          <p role="status">{changed > 0 && !act.busy && !act.error && !Object.keys(act.fields).length && "Password changed."}</p>
         </form>
       </section>
     </>

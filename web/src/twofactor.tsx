@@ -29,21 +29,19 @@ export function TwoFactor({ me, onMe }: { me: User; onMe: (u: User) => void }) {
 }
 
 function Steps({ me, step, setStep, onDone }: { me: User; step: Step; setStep: (s: Step) => void; onDone: () => void }) {
-  const [current, setCurrent] = useState("");
-  const [code, setCode] = useState("");
   const [setup, setSetup] = useState<{ secret: string; qr: string }>();
   const [keys, setKeys] = useState<string[]>([]);
   const act = useAction();
-  const password = <Input label="Current password" type="password" autoComplete="current-password" value={current} onChange={setCurrent} error={act.fields.current} autoFocus />;
-  const codeBox = (help?: string) => <Input label={help ? "Code or recovery key" : "Code from the app"} value={code} onChange={setCode} autoComplete="one-time-code" error={act.fields.code} help={help} autoFocus={!help} />;
+  const password = <Input label="Current password" name="password" type="password" autoComplete="current-password" error={act.fields.current} autoFocus />;
+  const codeBox = (help?: string) => <Input label={help ? "Code or recovery key" : "Code from the app"} name="code" autoComplete="one-time-code" error={act.fields.code} help={help} autoFocus={!help} />;
   const problem = act.error && <Problem>{act.error}</Problem>;
   const cancel = <button type="button" onClick={onDone}>Cancel</button>;
-  const showKeys = (r: { keys: string[] }) => { setKeys(r.keys); setCurrent(""); setCode(""); setStep("keys"); };
+  const showKeys = (r: { keys: string[] }) => { setKeys(r.keys); setStep("keys"); };
 
   if (step === "start")
     return (
       <Dialog key={step} title="Turn on two-step sign-in" onClose={onDone}>
-        <form onSubmit={act.submit(async () => { setSetup(await api("POST", "/api/me/two-factor", { current })); setCurrent(""); setStep("scan"); })}>
+        <form onSubmit={act.submit(async (d) => { setSetup(await api("POST", "/api/me/two-factor", { current: d.get("password") })); setStep("scan"); })}>
           <p>You'll need an authenticator app, such as 1Password, Google Authenticator or Aegis.</p>
           {password}{problem}
           <div className="buttons"><button type="submit" className="primary" disabled={act.busy}>Continue</button>{cancel}</div>
@@ -53,7 +51,7 @@ function Steps({ me, step, setStep, onDone }: { me: User; step: Step; setStep: (
   if (step === "scan" && setup)
     return (
       <Dialog key={step} title="Add Cachearr to your app" onClose={onDone}>
-        <form onSubmit={act.submit(async () => showKeys(await api("POST", "/api/me/two-factor/confirm", { code })))}>
+        <form onSubmit={act.submit(async (d) => showKeys(await api("POST", "/api/me/two-factor/confirm", { code: d.get("code") })))}>
           <p>Scan this with your authenticator app, then enter the code it shows.</p>
           <img className="qr" src={setup.qr} alt="QR code for your authenticator app" />
           <p className="help">Can't scan it? Enter this setup key instead:<br /><code>{setup.secret.match(/.{1,4}/g)!.join(" ")}</code></p>
@@ -66,7 +64,8 @@ function Steps({ me, step, setStep, onDone }: { me: User; step: Step; setStep: (
   const stop = step === "stop";
   return (
     <Dialog key={step} title={stop ? "Turn off two-step sign-in?" : "Get new recovery keys"} onClose={onDone}>
-      <form onSubmit={act.submit(async () => {
+      <form onSubmit={act.submit(async (d) => {
+        const current = d.get("password"), code = d.get("code");
         if (stop) { await api("DELETE", "/api/me/two-factor", { current, code }); onDone(); }
         else showKeys(await api("POST", "/api/me/two-factor/keys", { current, code }));
       })}>

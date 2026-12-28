@@ -62,7 +62,7 @@ Everything is kept in `data`. Back up the whole folder. `secret.key` unlocks you
 | `CACHEARR_ADDR` | `:8484` | Address and port to listen on |
 | `CACHEARR_DATA` | `/data` | Folder for the database and key |
 
-Each user can turn on two-step sign-in under **Your settings**. If the only admin loses both their app and their recovery keys, turn it off from the server:
+Each user can turn on two-step sign-in under **Profile**. If the only admin loses both their app and their recovery keys, turn it off from the server:
 
 ```bash
 docker exec cachearr cachearr reset-two-factor <username>
@@ -87,15 +87,15 @@ So far, only Silo and Decypharr have been used with real servers. The other medi
 
 ## Requests
 
-People with the Limited role can search for titles and request them. Admins and people with the Full role approve or decline requests, with a reason if they like. Under Settings you can limit how many each person makes in a week, or approve everything automatically, and under Users you can choose differently for one person.
+People with the Limited role can search for titles and request them. Admins and people with the Full role approve or decline requests, with a reason if they like. Under Settings you can limit how many each person makes in a week, or approve everything automatically, and under Users you can choose differently for one person. "Approve all" on the Requests page answers everything that's waiting, or one person's requests.
 
 ## Notifications
 
-Add a notification service under Services, then choose which events it sends, quiet hours or one message a day. Things that happen within two minutes of each other arrive as one message. With an email service, people can also get news about their own requests at the address in Your settings. Times follow the container's `TZ`. For links in messages, enter Cachearr's address under Settings.
+Add a notification service under Services, then choose which events it sends, quiet hours or one message a day. Things that happen within two minutes of each other arrive as one message. With an email service, people can also get news about their own requests at the address in their Profile. Times follow the container's `TZ`. For links in messages, enter Cachearr's address under Settings.
 
 ## Backup copies
 
-With two or more debrid services, Cachearr can keep a second copy of each movie and episode on the others. The media server sees only the linked file. When that breaks, a backup takes over without a search. Choose how many under File health.
+With two or more debrid services, Cachearr can keep a second copy of each movie and episode on the others. The media server sees only the linked file. When that breaks, a backup takes over without a search. Choose how many under File Health.
 
 A mount can hold each release only once. If your services share one, a backup is a different release, so its quality or subtitles can differ. With one mount for each service, a backup can be the same release. Backups count toward your accounts' limits, and Cachearr doesn't delete anything from them.
 
@@ -105,8 +105,8 @@ Each quality profile says how many points are good enough (80 to start with). Un
 
 - A file that's playing is never swapped, so upgrades of linked files need a media server that can say what's playing. Silo, Plex, Emby and Jellyfin all can, with an administrator's key.
 - A file you chose by hand stays.
-- A release you report as wrong is never used for that movie or episode again, unless you allow it under File health.
-- Under File health, you can turn upgrades off, or stop them some days after a title's release.
+- A release you report as wrong is never used for that movie or episode again, unless you allow it under File Health.
+- Under File Health, you can turn upgrades off, or stop them some days after a title's release.
 
 ## Graphics cards
 

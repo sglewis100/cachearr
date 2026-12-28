@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { anyRelease, apply, extras, none, type Entry, has, inOrder, pick, providers } from "./filter";
+import { anyRelease, apply, extras, none, type Entry, has, inOrder, pick, providers, anyRequest, findRequests, waitingTitles } from "./filter";
 
 const entry = (title: string, x: Partial<Entry> = {}): Entry => ({ id: title, title, names: [], year: 2000, minutes: 100, genres: [], rating: "", votes: 0, status: "missing", added: 0, addedBy: "sam", ...x });
 const file = { service: "TorBox", resolution: 2160, hdr: true, size: 54e9, score: 95, manual: false };
@@ -67,4 +67,15 @@ test("finds titles whose file could be better", () => {
   const list = [entry("A", { status: "ready", better: true }), entry("B", { status: "ready" })];
   expect(apply(list, { ...none, status: "better" }).map((e) => e.title)).toEqual(["A"]);
   expect(apply(list, { ...none, status: "ready" })).toHaveLength(2);
+});
+
+test("finds requests, and lists each waiting title once", () => {
+  const r = (title: string, tmdbId: number, username: string, status: string, state = "", kind = "movie") => ({ title, tmdbId, username, name: username === "sam" ? "Sam Example" : "", status, state, kind, year: 2010 });
+  const list = [r("Elf", 1, "sam", "pending"), r("Elf", 1, "kim", "pending"), r("Elf", 1, "kim", "pending", "", "show"), r("Up", 2, "sam", "approved", "ready"), r("Sintel", 3, "kim", "declined")];
+  const found = (f: Partial<typeof anyRequest>) => findRequests(list, { ...anyRequest, ...f }).map((x) => x.title + x.username).join(" ");
+  expect(found({ text: "example elf" })).toBe("Elfsam");
+  expect(found({ who: "kim", state: "pending" })).toBe("Elfkim Elfkim");
+  expect([found({ state: "ready" }), found({ state: "declined" }), found({ text: "2010 up" })]).toEqual(["Upsam", "Sintelkim", "Upsam"]);
+  expect(waitingTitles(list, "").map((x) => x.username + x.kind)).toEqual(["sammovie", "kimshow"]);
+  expect(waitingTitles(list, "kim")).toHaveLength(2);
 });

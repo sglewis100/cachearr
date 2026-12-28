@@ -1,8 +1,9 @@
-import { StrictMode, useEffect, useState, type MouseEvent } from "react";
+import { StrictMode, useEffect, useRef, useState, type MouseEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { api, ApiError, message, signedOut, startLive, type Status, type User } from "./api";
 import "./app.css";
-import { Activity, Entry, Home, Personal } from "./pages";
+import { Activity } from "./activity";
+import { Entry, Home, Personal } from "./pages";
 import { MoviePage, Movies } from "./movies";
 import { ShowPage, Shows } from "./shows";
 import { FileHealth } from "./health";
@@ -10,7 +11,8 @@ import { Requests, usePending } from "./requests";
 import { Settings } from "./settings";
 import { Services } from "./services";
 import { show, startAppearance } from "./skins";
-import { Logo, Problem, useAction } from "./ui";
+import { Logo, Problem, reveal, useAction } from "./ui";
+import { Leaving, unsaved } from "./unsaved";
 import { Users } from "./users";
 
 startAppearance();
@@ -18,22 +20,27 @@ startAppearance();
 const pages = [
   { path: "/", name: "Home", need: "" },
   { path: "/movies", name: "Movies", need: "library.view" },
-  { path: "/shows", name: "TV shows", need: "library.view" },
+  { path: "/shows", name: "TV Shows", need: "library.view" },
   { path: "/requests", name: "Requests", need: "requests.create" },
-  { path: "/files", name: "File health", need: "library.manage" },
+  { path: "/files", name: "File Health", need: "library.manage" },
   { path: "/services", name: "Services", need: "integrations.manage" },
   { path: "/users", name: "Users", need: "users.manage" },
   { path: "/settings", name: "Settings", need: "system.manage" },
   { path: "/activity", name: "Activity", need: "system.manage" },
-  { path: "/you", name: "Your settings", need: "" },
+  { path: "/profile", name: "Profile", need: "" },
 ];
 
 function App() {
   const [status, setStatus] = useState<Status>();
   const [me, setMe] = useState<User | null>();
   const [error, setError] = useState("");
-  const [path, setPath] = useState(location.pathname);
+  const [path, setPath] = useState(() => (location.pathname === "/you" ? "/profile" : location.pathname));
+  const [leaving, setLeaving] = useState<() => void>(); // what to do once unsaved changes are dealt with
+  const here = useRef(path);
+  here.current = path;
 
+  const move = (p: string) => { history.pushState(null, "", p); setPath(p); window.scrollTo(0, 0); };
+  const guard = (then: () => void) => (unsaved() ? setLeaving(() => then) : then());
   const load = async () => {
     setError("");
     try {
@@ -44,7 +51,12 @@ function App() {
   };
   useEffect(() => {
     void load();
-    const out = () => setMe(null), back = () => setPath(location.pathname);
+    const out = () => setMe(null), back = () => {
+      const to = location.pathname;
+      if (!unsaved()) return setPath(to);
+      history.pushState(null, "", here.current); // stay until the person decides
+      setLeaving(() => () => move(to));
+    };
     signedOut.addEventListener("out", out);
     window.addEventListener("popstate", back);
     return () => { signedOut.removeEventListener("out", out); window.removeEventListener("popstate", back); };
@@ -59,24 +71,26 @@ function App() {
   if (!status || me === undefined) return null;
   if (!me) return <Entry key={String(status.setupRequired)} setup={status.setupRequired} onDone={(u) => { setStatus({ ...status, setupRequired: false }); setMe(u); }} />;
 
-  const go = (p: string) => { history.pushState(null, "", p); setPath(p); window.scrollTo(0, 0); };
+  const go = (p: string) => guard(() => move(p));
   const allowed = pages.filter((p) => !p.need || me.permissions?.includes(p.need));
-  const page = allowed.find((p) => p.path === path || ((p.path === "/movies" || p.path === "/shows") && path.startsWith(p.path + "/") && /^\/[a-z]+\/[A-Z0-9]+$/.test(path)));
-  return <Shell {...{ me, status, setMe, setStatus, go, allowed, page, path }} />;
+  const page = allowed.find((p) => p.path === path || ((p.path === "/settings" || p.path === "/services") && path.startsWith(p.path + "/")) || ((p.path === "/movies" || p.path === "/shows") && path.startsWith(p.path + "/") && /^\/[a-z]+\/[A-Z0-9]+$/.test(path)));
+  return <><Shell {...{ me, status, setMe, setStatus, go, guard, move, allowed, page, path }} />{leaving && <Leaving onStay={() => setLeaving(undefined)} onLeave={() => { setLeaving(undefined); leaving(); }} />}</>;
 }
 
-type ShellProps = { me: User; status: Status; setMe: (u: User | null) => void; setStatus: (s: Status) => void; go: (p: string) => void; allowed: typeof pages; page?: (typeof pages)[number]; path: string };
-function Shell({ me, status, setMe, setStatus, go, allowed, page, path }: ShellProps) {
+type ShellProps = { me: User; status: Status; setMe: (u: User | null) => void; setStatus: (s: Status) => void; go: (p: string) => void; guard: (then: () => void) => void; move: (p: string) => void; allowed: typeof pages; page?: (typeof pages)[number]; path: string };
+function Shell({ me, status, setMe, setStatus, go, guard, move, allowed, page, path }: ShellProps) {
   const act = useAction();
   const pending = usePending(me);
+  const menu = useRef<HTMLUListElement>(null);
+  useEffect(() => reveal(menu.current), [page]);
   useEffect(() => { document.title = page ? `${page.name} · Cachearr` : "Cachearr"; }, [page, path]);
   const link = (p: string) => (e: MouseEvent) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); go(p); };
   return (
     <div className="shell">
       <nav aria-label="Main">
         <a className="brand" href="/" onClick={link("/")}><Logo small />Cachearr</a>
-        <ul>{allowed.map((p) => <li key={p.path}><a href={p.path} aria-current={p === page ? "page" : undefined} onClick={link(p.path)}>{p.name}{p.path === "/requests" && pending > 0 && <span className="badge"><span aria-hidden="true">{pending}</span><span className="hidden">, {pending} waiting</span></span>}</a></li>)}</ul>
-        <div className="who"><span title={me.username}>{me.username}</span><button disabled={act.busy} onClick={() => act.run(async () => { await api("DELETE", "/api/session"); setMe(null); go("/"); })}>Sign out</button>{act.error && <Problem>{act.error}</Problem>}</div>
+        <ul ref={menu}>{allowed.map((p) => <li key={p.path}><a href={p.path} aria-current={p === page ? "page" : undefined} onClick={link(p.path)}>{p.name}{p.path === "/requests" && pending > 0 && <span className="badge"><span aria-hidden="true">{pending}</span><span className="hidden">, {pending} waiting</span></span>}</a></li>)}</ul>
+        <div className="who"><span title={me.username}>{me.username}</span><button disabled={act.busy} onClick={() => guard(() => void act.run(async () => { await api("DELETE", "/api/session"); setMe(null); move("/"); }))}>Sign out</button>{act.error && <Problem>{act.error}</Problem>}</div>
       </nav>
       <main>
         {!page && <div className="empty"><h1>Page not found</h1><p>It may have moved, or your account can't open it.</p><button onClick={() => go("/")}>Go home</button></div>}
@@ -85,11 +99,11 @@ function Shell({ me, status, setMe, setStatus, go, allowed, page, path }: ShellP
         {page?.path === "/shows" && (path === "/shows" ? <Shows me={me} go={go} /> : <ShowPage key={path} id={path.slice(7)} me={me} go={go} />)}
         {page?.path === "/files" && <FileHealth me={me} go={go} />}
         {page?.path === "/requests" && <Requests me={me} go={go} />}
-        {page?.path === "/settings" && <Settings />}
-        {page?.path === "/services" && <Services />}
+        {page?.path === "/settings" && <Settings path={path} go={go} />}
+        {page?.path === "/services" && <Services me={me} path={path} go={go} />}
         {page?.path === "/users" && <Users me={me} />}
         {page?.path === "/activity" && <Activity />}
-        {page?.path === "/you" && <Personal me={me} status={status} onMe={setMe} onStatus={setStatus} />}
+        {page?.path === "/profile" && <Personal me={me} status={status} onMe={setMe} onStatus={setStatus} />}
       </main>
     </div>
   );

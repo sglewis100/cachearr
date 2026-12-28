@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"cachearr/internal/events"
 	"cachearr/internal/requests"
 )
 
@@ -55,6 +56,17 @@ func TestRequests(t *testing.T) {
 		t.Errorf("fay sees %+v", l)
 	}
 
+	// What's known about a title is for the person who asked, and those who may approve it.
+	for who, code := range map[*browser]int{sam: 200, full: 200, kim: 404, look: 403} {
+		if c, text := who.do("GET", "/api/requests/"+id, nil); c != code || c == 200 && (!strings.Contains(text, `"overview"`) || !strings.Contains(text, "Sintel")) {
+			t.Error(c, text)
+		}
+	}
+	full.want(403, "GET", "/api/folders?path=/", nil)
+	if c, text := admin.do("GET", "/api/folders?path=/t", nil); c != 200 || !strings.Contains(text, `"/tmp"`) {
+		t.Error(c, text)
+	}
+
 	// One yes settles everyone's requests for the title.
 	full.want(422, "POST", "/api/requests/"+id+"/approve", o{"profile": "nothing"})
 	full.want(200, "POST", "/api/requests/"+id+"/approve", o{"profile": "best4k"})
@@ -66,6 +78,23 @@ func TestRequests(t *testing.T) {
 		}
 	}
 	sam.want(409, "POST", "/api/requests", sintel) // it's in the library now
+
+	// The movie's own history says who asked for it and who approved it.
+	l := sam.requests().List
+	_, text := full.do("GET", "/api/movies/"+l[len(l)-1].TitleID, nil)
+	var m struct{ History []events.Event }
+	if err := json.Unmarshal([]byte(text), &m); err != nil {
+		t.Fatal(err)
+	}
+	var did []string
+	for _, e := range m.History {
+		if strings.HasPrefix(e.Action, "request.") {
+			did = append(did, e.Actor+" "+e.Action)
+		}
+	}
+	if got := strings.Join(did, ", "); got != "fay request.approved, fay request.approved, kim request.created, sam request.created" {
+		t.Error(got)
+	}
 
 	full.want(422, "POST", "/api/requests/"+show+"/decline", o{"reason": strings.Repeat("x", 501)})
 	full.want(200, "POST", "/api/requests/"+show+"/decline", o{"reason": " Not this one. "})

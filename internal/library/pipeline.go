@@ -127,10 +127,10 @@ func (s *Service) search(ctx context.Context, q request) error {
 	if err := s.searchMovie(ctx, q); err != nil {
 		return err
 	}
-	if q.Actor == "" || q.Hash != "" || q.Fix != "" || q.Repair {
+	if q.Hash != "" || q.Fix != "" || q.Repair {
 		return nil
 	}
-	return s.alsoBackups(ctx, lookRequest{ID: q.ID, Season: anySeason})
+	return s.alsoBackups(ctx, lookRequest{ID: q.ID, Season: anySeason, Fresh: q.Actor == ""})
 }
 
 func (s *Service) searchMovie(ctx context.Context, q request) error {

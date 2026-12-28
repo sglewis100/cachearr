@@ -159,10 +159,10 @@ type hunt struct {
 
 func (s *Service) searchShow(ctx context.Context, q showRequest) error {
 	again, err := s.searchEpisodes(ctx, q)
-	if err != nil || again || q.Actor == "" || q.Hash != "" || q.Fix != "" || q.Repair {
+	if err != nil || again || q.Hash != "" || q.Fix != "" || q.Repair {
 		return err
 	}
-	return s.alsoBackups(ctx, lookRequest{ID: q.ID, Season: q.Season, Episode: q.Episode})
+	return s.alsoBackups(ctx, lookRequest{ID: q.ID, Season: q.Season, Episode: q.Episode, Fresh: q.Actor == ""})
 }
 
 func (s *Service) searchEpisodes(ctx context.Context, q showRequest) (again bool, _ error) {

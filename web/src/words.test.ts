@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { outcome, tally, upcoming, pace, clock, language, lengthNote, listed, counts, brightness, requestState } from "./words";
+import { outcome, tally, upcoming, pace, clock, language, lengthNote, listed, counts, brightness, requestState, words, activityKind, activityKinds, actionsOf, searchWords } from "./words";
 
 const some = (n: number, season: number, status: string, airAt = 1) => Array.from({ length: n }, () => ({ season, status, airAt }));
 
@@ -68,4 +68,15 @@ test("request states", () => {
   expect(r("declined")).toBe("Declined by fay.");
   expect(r("approved", "looking")).toBe("Approved, looking for it");
   expect(r("approved", "ready", "show")).toBe("Episodes are ready to watch");
+});
+
+test("puts every activity in a kind, and leaves no kind empty", () => {
+  expect(Object.keys(words).filter((a) => !activityKind(a))).toEqual([]);
+  expect(activityKinds.filter((k) => !actionsOf(k).length)).toEqual([]);
+  expect(activityKind("movie.server_told")).toBe("Services");
+  expect(activityKind("user.requests_changed")).toBe("Users");
+});
+
+test("finds activity by how it reads", () => {
+  expect(searchWords("Signed  elf")).toEqual([{ text: "signed", actions: ["user.signed_in", "user.signed_out"] }, { text: "elf", actions: [] }]);
 });

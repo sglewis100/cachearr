@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { ApiError, message, type Field, type Health } from "./api";
+import { api, ApiError, message, type Field, type Health } from "./api";
 
 export const Logo = ({ small = false }: { small?: boolean }) =>
   small ? (
@@ -42,13 +42,15 @@ export function Problem({ children }: { children: ReactNode }) {
   return <p className="problem" role="alert">{children}</p>;
 }
 
-type InputProps = { label: string; value: string; onChange: (v: string) => void; type?: string; error?: string; help?: ReactNode; autoComplete?: string; placeholder?: string; autoFocus?: boolean };
-export function Input({ label, value, onChange, type = "text", error, help, autoComplete = "off", placeholder, autoFocus }: InputProps) {
-  const id = useId();
+// With a name and no value, the browser keeps what's typed and the form reads it when it's sent. Passwords and codes
+// work this way, because password managers fill several boxes at once, and redrawing one would empty the others.
+type InputProps = { label: string; name?: string; value?: string; start?: string; onChange?: (v: string) => void; type?: string; error?: string; help?: ReactNode; autoComplete?: string; placeholder?: string; autoFocus?: boolean };
+export function Input({ label, name, value, start, onChange, type = "text", error, help, autoComplete = "off", placeholder, autoFocus }: InputProps) {
+  const own = useId(), id = name ?? own;
   return (
     <div className="field">
       <label htmlFor={id}>{label}</label>
-      <input id={id} type={type} value={value} onChange={(e) => onChange(e.target.value)} autoComplete={autoComplete} placeholder={placeholder} autoFocus={autoFocus}
+      <input id={id} name={name} type={type} value={value} defaultValue={start} onChange={onChange && ((e) => onChange(e.target.value))} autoComplete={autoComplete} placeholder={placeholder} autoFocus={autoFocus}
         aria-invalid={!!error} aria-describedby={error || help ? id + "d" : undefined} spellCheck={false} />
       {(error || help) && <div id={id + "d"}>{error && <p className="problem">{error}</p>}{help && <p className="help">{help}</p>}</div>}
     </div>
@@ -72,12 +74,67 @@ export function Check({ label, checked, onChange }: { label: string; checked: bo
   return <label className="check"><input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />{label}</label>;
 }
 
+// A folder as the Cachearr container sees it, with suggestions while typing.
+export function PathInput({ label, value, onChange, error, help }: { label: string; value: string; onChange: (v: string) => void; error?: string; help?: ReactNode }) {
+  const id = useId();
+  const [open, setOpen] = useState(false);
+  const [list, setList] = useState<string[]>([]);
+  const [at, setAt] = useState(-1);
+  useEffect(() => {
+    if (!open) return;
+    let late = false;
+    const t = setTimeout(async () => {
+      const found = await api<string[]>("GET", `/api/folders?path=${encodeURIComponent(value)}`).catch(() => []);
+      if (!late) { setList(found.filter((f) => f !== value)); setAt(-1); }
+    }, 120);
+    return () => { late = true; clearTimeout(t); };
+  }, [value, open]);
+  const shown = open && list.length > 0;
+  const choose = (v: string) => { onChange(v); setOpen(false); setList([]); };
+  return (
+    <div className="field path">
+      <label htmlFor={id}>{label}</label>
+      <div>
+        <input id={id} type="text" value={value} spellCheck={false} autoComplete="off" autoCapitalize="none" role="combobox" aria-autocomplete="list" aria-expanded={shown} aria-controls={id + "l"} aria-activedescendant={shown && at >= 0 ? `${id}o${at}` : undefined}
+          aria-invalid={!!error} aria-describedby={error || help ? id + "d" : undefined}
+          onChange={(e) => { onChange(e.target.value); setOpen(true); }} onClick={() => { if (!value) setOpen(true); }} onBlur={() => setOpen(false)}
+          onKeyDown={(e) => {
+            if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); if (!shown) setOpen(true); else setAt((at + (e.key === "ArrowDown" ? 1 : at < 0 ? list.length : list.length - 1)) % list.length); }
+            else if (e.key === "Enter" && shown && at >= 0) { e.preventDefault(); choose(list[at]!); }
+            else if (e.key === "Escape" && shown) { e.preventDefault(); e.stopPropagation(); setOpen(false); }
+          }} />
+        <ul id={id + "l"} role="listbox" aria-label="Folders" hidden={!shown}>{list.map((f, n) => <li key={f} id={`${id}o${n}`} role="option" aria-selected={n === at} ref={n === at ? (el) => el?.scrollIntoView({ block: "nearest" }) : undefined} onMouseDown={(e) => e.preventDefault()} onClick={() => choose(f)}>{f}</li>)}</ul>
+      </div>
+      {(error || help) && <div id={id + "d"}>{error && <p className="problem">{error}</p>}{help && <p className="help">{help}</p>}</div>}
+    </div>
+  );
+}
+
+// Scrolls a row of links sideways, so that the current one shows on a narrow screen.
+export function reveal(row: HTMLElement | null) {
+  const a = row?.querySelector<HTMLElement>("[aria-current]");
+  if (row && a) row.scrollLeft += a.getBoundingClientRect().left - row.getBoundingClientRect().left - (row.clientWidth - a.clientWidth) / 2;
+}
+
+// The parts of a long page, each at an address of its own.
+export function Tabs({ label, tabs, now, go }: { label: string; tabs: { path: string; name: string; state?: Health["state"] }[]; now: string; go: (p: string) => void }) {
+  const row = useRef<HTMLUListElement>(null);
+  useEffect(() => reveal(row.current), [now]);
+  return (
+    <div role="navigation" aria-label={label} className="tabs"><ul ref={row}>{tabs.map((t) => (
+      <li key={t.path}><a href={t.path} aria-current={t.path === now ? "page" : undefined} onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); go(t.path); }}>{t.name}
+        {(t.state === "error" || t.state === "warning") && <span className={`status ${t.state}`}><svg viewBox="0 0 16 16" aria-hidden="true"><path d={marks[t.state][1]} /></svg><span className="hidden">, {marks[t.state][0].toLowerCase()}</span></span>}</a></li>
+    ))}</ul></div>
+  );
+}
+
 // Builds the right input from an adapter's own description of a setting.
 export function AdapterField({ field, value, saved, onChange, error }: { field: Field; value: string | undefined; saved: boolean; onChange: (v: string) => void; error?: string }) {
   const v = value ?? field.default ?? "";
   if (field.type === "bool") return <Check label={field.label} checked={v === "true"} onChange={(c) => onChange(String(c))} />;
   if (field.type === "select") return <Choice label={field.label} value={v} onChange={onChange} options={field.options ?? []} error={error} />;
   const help = <>{saved && value === undefined ? "Saved. Leave blank to keep it. " : ""}{field.help}{field.link && <> <a href={field.link} target="_blank" rel="noreferrer">Open the page</a></>}</>;
+  if (field.type === "folder") return <PathInput label={field.label} value={v} onChange={onChange} error={error} help={help} />;
   return <Input label={field.label} type={field.type === "secret" ? "password" : field.type === "number" ? "number" : "text"} value={v} onChange={onChange} error={error} help={help}
     autoComplete={field.type === "secret" ? "new-password" : "off"} placeholder={saved && value === undefined ? "••••••••••••" : undefined} />;
 }
@@ -114,7 +171,7 @@ export function useAction() {
       return false;
     } finally { if (alive.current) setBusy(false); }
   };
-  return { busy, error, fields, run, submit: (f: () => Promise<unknown>) => (e: FormEvent) => { e.preventDefault(); void run(f); } };
+  return { busy, error, fields, run, submit: (f: (d: FormData) => Promise<unknown>) => (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); const d = new FormData(e.currentTarget); void run(() => f(d)); } };
 }
 
 export function Confirm({ title, text, action, plain, onConfirm, onClose }: { title: string; text: string; action: string; plain?: boolean; onConfirm: () => Promise<unknown>; onClose: () => void }) {

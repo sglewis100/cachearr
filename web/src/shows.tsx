@@ -10,7 +10,7 @@ import { Ask } from "./requests";
 import { Check, Choice, Confirm, Dialog, Input, moment, Problem, useAction } from "./ui";
 import { outcome, tally, upcoming, counts } from "./words";
 
-type Info = { tmdbId: number; title: string; originalTitle?: string; aliases?: string[]; year: number; first?: string; overview?: string; tagline?: string; runtime?: number; genres?: string[]; poster?: string; backdrop?: string; logo?: string; language?: string;
+export type Info = { tmdbId: number; title: string; originalTitle?: string; aliases?: string[]; year: number; first?: string; overview?: string; tagline?: string; runtime?: number; genres?: string[]; poster?: string; backdrop?: string; logo?: string; language?: string;
   rating?: string; score?: number; votes?: number; stage?: string; networks?: string[]; creators?: string[]; cast?: { name: string; role?: string; photo?: string }[]; keywords?: string[] };
 type Found = Info & { id?: string };
 type Show = { id: string; profile: string; kind: "standard" | "daily" | "anime"; follow: boolean; keep: number; createdAt: number; info: Info };
@@ -38,7 +38,7 @@ export function Shows({ me, go }: { me: User; go: (p: string) => void }) {
   const add = <button className="primary" disabled={!set.data || set.data.missingShows.includes("TMDB")} onClick={() => setAdding(true)}>{ask ? "Request a show" : "Add show"}</button>;
   return (
     <>
-      <header className="head"><div><h1>TV shows</h1></div>{(manage || ask) && !!data?.length && add}</header>
+      <header className="head"><div><h1>TV Shows</h1></div>{(manage || ask) && !!data?.length && add}</header>
       {error && <Problem>{error}</Problem>}
       {manage && set.data?.missingShows && <SetupNote me={me} missing={set.data.missingShows} what="shows" go={go} />}
       {data?.length === 0 && <div className="empty"><h2>No shows yet</h2><p>{manage ? "Add one, and Cachearr will find the best cached copy of each episode, then pick up new ones after they air." : "They'll appear here once they've been added."}</p>{(manage || ask) && add}</div>}
@@ -299,6 +299,11 @@ function SeasonBlock({ start, ...shared }: Shared & { start: boolean }) {
 
 const kinds = [{ value: "standard", label: "Season and episode (S01E02)" }, { value: "daily", label: "Air date, for daily and news shows (2026-12-27)" }, { value: "anime", label: "Running number, as anime does (28)" }];
 
+export function ShowFacts({ i }: { i: Info }) {
+  const rows: [string, string | undefined | false][] = [["Created by", i.creators?.join(", ")], ["Network", i.networks?.join(", ")], ["First aired", i.first && date(i.first)], ["Show status", i.stage === "Returning Series" ? "Still running" : i.stage], ["Original language", i.language && tongue(i.language)]];
+  return <dl className="facts">{rows.map(([k, v]) => v && <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>;
+}
+
 export function ShowPage({ id, me, go }: { id: string; me: User; go: (p: string) => void }) {
   const { data: s, error, reload } = useApi<Details>(`/api/shows/${id}`, "shows");
   const related = useApi<Found[]>(`/api/shows/${id}/related`, "none");
@@ -311,7 +316,7 @@ export function ShowPage({ id, me, go }: { id: string; me: User; go: (p: string)
   const [trimming, setTrimming] = useState(0);
   const act = useAction();
   useEffect(() => { if (s) document.title = `${s.info.title} · Cachearr`; }, [s?.info.title]);
-  if (!s) return error ? <><Problem>{error}</Problem><button onClick={() => go("/shows")}>Back to TV shows</button></> : null;
+  if (!s) return error ? <><Problem>{error}</Problem><button onClick={() => go("/shows")}>Back to TV Shows</button></> : null;
   const manage = can(me, "library.manage"), verb = manage ? "Add" : can(me, "requests.create") ? "Request" : "", i = s.info;
   const change = (body: Partial<Pick<Show, "profile" | "kind" | "follow" | "keep">>) => act.run(async () => { await api("PATCH", `/api/shows/${id}`, body); await reload(); });
   const real = s.seasons.filter((x) => x.number > 0), all = real.flatMap((x) => x.episodes);
@@ -321,7 +326,6 @@ export function ShowPage({ id, me, go }: { id: string; me: User; go: (p: string)
   // The season being watched now is the one to open first.
   const latest = [...real].reverse().find((x) => x.episodes.some((e) => e.airAt !== 0 && e.airAt * 1000 <= Date.now()))?.number ?? real[0]?.number;
   const facts = [i.year, plural(real.length, "season"), i.runtime && `${i.runtime} min`, i.genres?.join(", ")].filter(Boolean).join(" · ");
-  const rows: [string, string | undefined | false][] = [["Created by", i.creators?.join(", ")], ["Network", i.networks?.join(", ")], ["First aired", i.first && date(i.first)], ["Show status", i.stage === "Returning Series" ? "Still running" : i.stage], ["Original language", i.language && tongue(i.language)]];
   const extra = keep && keep > 0 ? all.filter((e) => e.copy && !e.kept && e.airAt !== 0 && e.airAt <= now).length - keep : 0;
   return (
     <>
@@ -336,7 +340,7 @@ export function ShowPage({ id, me, go }: { id: string; me: User; go: (p: string)
           <p aria-live="polite"><span className={`status ${all.some((e) => e.copy?.health === "broken" || e.copy?.health === "wrong") ? "error" : missing ? "warning" : ready ? "ok" : "unknown"}`}>{tally(s.seasons.flatMap((x) => x.episodes))}</span></p>
           {next && <p><strong>Next episode:</strong> {upcoming(next)}</p>}
           <p className="overview">{i.overview}</p>
-          <dl className="facts">{rows.map(([k, v]) => v && <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
+          <ShowFacts i={i} />
           {manage && <div className="controls">
             <Quality value={s.profile} onChange={(profile) => change({ profile })} />
             <div><Choice label="How releases number episodes" value={s.kind} onChange={(kind) => change({ kind: kind as Show["kind"] })} options={kinds} /><p className="help">Change this only if searches find the wrong episodes.</p></div>

@@ -54,6 +54,18 @@ export const apply = (list: Entry[], f: Filter) => list.filter((e) => matches(e,
 // How many of the filters behind the Filters button are in use.
 export const extras = (f: Filter) => f.genres.length + [f.from || f.to, f.length, f.quality, f.hdr, f.size, f.service, f.chosen, f.by, f.rating].filter(Boolean).length;
 
+// Searching the requests people made.
+export type Asked = { kind: string; tmdbId: number; title: string; year: number; username: string; name: string; status: string; state: string };
+export const anyRequest = { text: "", who: "", state: "" };
+export const findRequests = <R extends Asked>(list: R[], f: typeof anyRequest) => list.filter((r) =>
+  (!f.who || r.username === f.who) && (!f.state || (r.status === "approved" ? r.state : r.status) === f.state) && has(`${r.title} ${r.year || ""} ${r.username} ${r.name} ${r.kind === "show" ? "tv show" : "movie"}`, f.text));
+
+// One request for each title that's waiting. Approving it settles everyone's requests for it.
+export const waitingTitles = <R extends Asked>(list: R[], who: string) => {
+  const seen = new Set<string>();
+  return list.filter((r) => r.status === "pending" && (!who || r.username === who) && !seen.has(r.kind + r.tmdbId) && !!seen.add(r.kind + r.tmdbId));
+};
+
 // Filtering what a search found.
 export type Pickable = { title: string; indexer: string; service: string; untried?: string; reason: string; covers?: string };
 export const anyRelease = { text: "", provider: "", state: "good", quality: "" };

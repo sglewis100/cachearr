@@ -75,10 +75,13 @@ export function Movies({ me, go }: { me: User; go: (p: string) => void }) {
   );
 }
 
+// The page where something that's still missing can be added.
+export const servicePage = (missing: string) => missing.includes("Settings") ? "/settings" : missing.includes("TMDB") ? "/services/details" : missing.includes("Prowlarr") ? "/services/indexers" : missing.includes("mount") ? "/services/mounts" : "/services";
+
 export function SetupNote({ me, missing, what = "movies", go }: { me: User; missing: string; what?: string; go: (p: string) => void }) {
-  const [page, name] = missing.includes("Settings") ? ["/settings", "Open Settings"] : ["/services", "Open Services"];
+  const page = servicePage(missing), name = page === "/settings" ? "Open Settings" : "Open Services";
   const allowed = can(me, page === "/settings" ? "system.manage" : "integrations.manage");
-  return <section className="setup"><h2>One more step before Cachearr can find {what}</h2><p>{allowed ? missing : "An admin still needs to finish setting up Cachearr."}</p>{allowed && <button onClick={() => go(page!)}>{name}</button>}</section>;
+  return <section className="setup"><h2>One more step before Cachearr can find {what}</h2><p>{allowed ? missing : "An admin still needs to finish setting up Cachearr."}</p>{allowed && <button onClick={() => go(page)}>{name}</button>}</section>;
 }
 
 const Quality = ({ value, onChange, error }: { value: string; onChange: (v: string) => void; error?: string }) => {
@@ -125,7 +128,7 @@ const money = new Intl.NumberFormat(undefined, { style: "currency", currency: "U
 export const date = (d: string) => new Date(d + "T00:00:00").toLocaleDateString(undefined, { dateStyle: "long" });
 export const tongue = (code: string) => { try { return new Intl.DisplayNames(undefined, { type: "language" }).of(code) ?? code; } catch { return code; } };
 
-function Facts({ i }: { i: Info }) {
+export function Facts({ i }: { i: Info }) {
   const rows: [string, string | undefined | false][] = [
     ["Director", i.directors?.join(", ")], ["Screenplay", i.writers?.join(", ")], ["Producer", i.producers?.join(", ")],
     ["Release date", i.cinema && date(i.cinema)], ["Movie status", i.stage], ["Original language", i.language && tongue(i.language)], ["Budget", !!i.budget && money.format(i.budget)],

@@ -152,6 +152,28 @@ export const words: Record<string, (e: Activity) => string> = {
   "settings.appearance_changed": () => "changed the default appearance",
 };
 
+// Kinds of activity to choose from, by the start of their actions. The first that fits counts.
+const kindsOf: [string, RegExp][] = [
+  ["Requests", /^request\./],
+  ["Signing in and passwords", /^user\.(signed|password|two_factor|recovery)/],
+  ["Users", /^user\./],
+  ["Titles added, changed or removed", /^(movie|show)\.(added|removed|profile_changed|kind_changed|keep_changed|followed|unfollowed|kept|unkept|wanted|unwanted|trimmed)$/],
+  ["Broken files and repairs", /^health\.|\.(broken|recovered|reported|relinked|switched|repair_failed|backup_lost)$/],
+  ["Backups and upgrades", /\.(backup|backup_upgraded|upgraded)$/],
+  ["Services", /^integration\.|\.server_/],
+  ["Finding and linking files", /^(movie|show|release)\./],
+  ["Settings and profiles", /^(settings|profile)\./],
+];
+export const activityKinds = kindsOf.map(([name]) => name);
+export const activityKind = (action: string) => kindsOf.find(([, r]) => r.test(action))?.[0];
+export const actionsOf = (kind: string) => Object.keys(words).filter((a) => activityKind(a) === kind);
+
+// The words of a search, each with the actions that are described with it.
+export function searchWords(text: string) {
+  const blank: Activity = { id: 0, at: 0, action: "", actor: "", subject: "", detail: "" };
+  return [...new Set(text.toLowerCase().split(/\s+/).filter(Boolean))].slice(0, 12).map((w) => ({ text: w, actions: Object.keys(words).filter((a) => words[a]!(blank).toLowerCase().includes(w)) }));
+}
+
 // How a request is getting on, and the color for it.
 export function requestState(r: { status: string; state: string; kind: string; decidedBy: string }): [string, string] {
   if (r.status === "pending") return ["Waiting for approval", "warning"];

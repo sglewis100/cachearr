@@ -638,6 +638,7 @@ type Title struct {
 	Title  string
 	Year   int
 	Poster string
+	Info   any // everything known about it, an adapter.Movie or adapter.Show
 }
 
 // Describe looks a movie or show up by its TMDB number.
@@ -655,7 +656,7 @@ func (s *Service) Describe(ctx context.Context, kind string, tmdb int) (*Title, 
 			return nil, explain(err)
 		}
 		if x != nil {
-			t.Title, t.Year, t.Poster = x.Title, x.Year, x.Poster
+			t.Title, t.Year, t.Poster, t.Info = x.Title, x.Year, x.Poster, x
 		}
 	} else {
 		x, err := meta.Movie(ctx, tmdb)
@@ -663,7 +664,7 @@ func (s *Service) Describe(ctx context.Context, kind string, tmdb int) (*Title, 
 			return nil, explain(err)
 		}
 		if x != nil {
-			t.Title, t.Year, t.Poster = x.Title, x.Year, x.Poster
+			t.Title, t.Year, t.Poster, t.Info = x.Title, x.Year, x.Poster, x
 		}
 	}
 	if t.Title == "" {

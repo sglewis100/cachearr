@@ -37,6 +37,7 @@ const (
 	Text   FieldType = "text"
 	Secret FieldType = "secret" // encrypted, and never sent back to the browser
 	URL    FieldType = "url"
+	Folder FieldType = "folder" // as the container sees it
 	Number FieldType = "number"
 	Bool   FieldType = "bool"
 	Select FieldType = "select"

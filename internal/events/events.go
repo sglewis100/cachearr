@@ -4,6 +4,7 @@ package events
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"time"
 )
 
@@ -47,17 +48,96 @@ func AddAbout(ctx context.Context, x execer, ref, part, actor, action, subject, 
 // Entries from before someone gave their name use the one they have now. An earlier person with
 // the same username is left alone.
 const columns = `id,at,actor,action,subject,detail,part,
-	COALESCE(NULLIF(actor_name,''),(SELECT name FROM users WHERE username=actor AND created_at<=at),''),
-	COALESCE(NULLIF(subject_name,''),(SELECT name FROM users WHERE action LIKE 'user.%' AND username=subject AND created_at<=at),'')`
+	COALESCE(NULLIF(actor_name,''),(SELECT name FROM users WHERE username=actor AND created_at<=at),'') AS who,
+	COALESCE(NULLIF(subject_name,''),(SELECT name FROM users WHERE action LIKE 'user.%' AND username=subject AND created_at<=at),'') AS whom`
 
-// For returns one title's latest events, newest first.
+// For returns one title's latest events, newest first, with those of the requests that led to it.
 func For(ctx context.Context, d *sql.DB, ref string, limit int) ([]Event, error) {
-	return query(ctx, d, "SELECT "+columns+" FROM events WHERE ref=? AND ref<>'' ORDER BY id DESC LIMIT ?", ref, limit)
+	return query(ctx, d, "SELECT "+columns+" FROM events WHERE ref<>'' AND (ref=?1 OR ref IN (SELECT id FROM requests WHERE title_id=?1)) ORDER BY id DESC LIMIT ?2", ref, limit)
 }
 
 // List returns up to limit events older than before (0 means newest).
 func List(ctx context.Context, d *sql.DB, before int64, limit int) ([]Event, error) {
 	return query(ctx, d, "SELECT "+columns+" FROM events WHERE ?=0 OR id<? ORDER BY id DESC LIMIT ?", before, before, limit)
+}
+
+// Filter narrows the history down. The zero value is all of it.
+type Filter struct {
+	Before  int64    `json:"before"` // only entries older than this one
+	Actor   string   `json:"actor"`
+	Actions []string `json:"actions"`
+	From    int64    `json:"from"` // seconds, both included
+	To      int64    `json:"to"`
+	Words   []Word   `json:"words"` // all of these
+}
+
+// Word is something typed in a search. An entry has it if its text does, or if the interface
+// describes the entry's action with it, as "signed" does "user.signed_in".
+type Word struct {
+	Text    string   `json:"text"`
+	Actions []string `json:"actions"`
+}
+
+var literal = strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`)
+
+// Find returns the latest entries that match, newest first.
+func Find(ctx context.Context, d *sql.DB, f Filter, limit int) ([]Event, error) {
+	q, args := "SELECT * FROM (SELECT "+columns+" FROM events) WHERE 1", []any{}
+	add := func(cond string, a ...any) { q += " AND " + cond; args = append(args, a...) }
+	in := func(l []string) (string, []any) {
+		a := make([]any, len(l))
+		for n := range l {
+			a[n] = l[n]
+		}
+		return "action IN (" + strings.TrimSuffix(strings.Repeat("?,", len(l)), ",") + ")", a
+	}
+	if f.Before > 0 {
+		add("id<?", f.Before)
+	}
+	if f.Actor != "" {
+		add("actor=?", f.Actor)
+	}
+	if f.From > 0 {
+		add("at>=?", f.From)
+	}
+	if f.To > 0 {
+		add("at<=?", f.To)
+	}
+	if len(f.Actions) > 0 {
+		c, a := in(f.Actions)
+		add(c, a...)
+	}
+	for _, w := range f.Words {
+		c, a := in(w.Actions)
+		like := "%" + literal.Replace(w.Text) + "%"
+		add(`(actor||' '||who||' '||subject||' '||whom||' '||detail LIKE ? ESCAPE '\' OR `+c+")", append([]any{like}, a...)...)
+	}
+	return query(ctx, d, q+" ORDER BY id DESC LIMIT ?", append(args, limit)...)
+}
+
+// Person is someone who appears in the history.
+type Person struct {
+	Username string `json:"username"`
+	Name     string `json:"name"`
+}
+
+// People lists everyone who has done something, including those who are gone.
+func People(ctx context.Context, d *sql.DB) ([]Person, error) {
+	rows, err := d.QueryContext(ctx, `SELECT a.actor,COALESCE((SELECT NULLIF(name,'') FROM users WHERE username=a.actor),(SELECT actor_name FROM events WHERE id=a.last)) FROM
+		(SELECT actor,MAX(id) AS last FROM events GROUP BY actor) a ORDER BY a.actor COLLATE NOCASE`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Person{}
+	for rows.Next() {
+		var p Person
+		if err := rows.Scan(&p.Username, &p.Name); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
 }
 
 func query(ctx context.Context, d *sql.DB, q string, args ...any) ([]Event, error) {

@@ -307,6 +307,36 @@ func TestSearchNowLooksForBackups(t *testing.T) {
 	}
 }
 
+// A file that was just linked gets its backups at once, whoever or whatever started the search.
+func TestNewFilesGetBackupsAtOnce(t *testing.T) {
+	h := newHome(t, film("2160p.WEB-DL.H265-MAIN", "a", true, false), film("1080p.WEB-DL.H264-SPARE", "b", false, true))
+	h.realDebrid(false)
+	id := h.add(bunny).ID
+	h.look(id, "", false)
+	if d := h.details(id); h.looking() != 1 || d.Look == nil || !d.Look.Working {
+		t.Fatalf("not lined up: %d %+v", h.looking(), d.Look)
+	}
+	if err := h.lookFor(t.Context(), lookRequest{ID: id, Season: anySeason, Fresh: true}); err != nil {
+		t.Fatal(err)
+	}
+	if d := h.details(id); len(d.Backups) != 1 {
+		t.Errorf("%+v %+v", d.Backups, d.Look)
+	}
+
+	// If there was none, the usual rounds go on from there, slower and slower.
+	h = newHome(t, film("2160p.WEB-DL.H265-MAIN", "a", true, false))
+	h.realDebrid(false)
+	id = h.add(bunny).ID
+	h.look(id, "", false)
+	if err := h.lookFor(t.Context(), lookRequest{ID: id, Season: anySeason, Fresh: true}); err != nil {
+		t.Fatal(err)
+	}
+	h.db.Exec("DELETE FROM jobs WHERE type=?", jobLook)
+	if err := h.alsoBackups(t.Context(), lookRequest{ID: id, Season: anySeason, Fresh: true}); err != nil || h.looking() != 0 {
+		t.Error("looked again too soon", err)
+	}
+}
+
 func TestHowManyBackups(t *testing.T) {
 	h := newHome(t, film("2160p.WEB-DL.H265-MAIN", "a", true, false), film("1080p.WEB-DL.H264-SPARE", "b", false, true))
 	h.realDebrid(false)

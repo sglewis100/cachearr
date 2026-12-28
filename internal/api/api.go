@@ -19,6 +19,7 @@ import (
 	"cachearr/internal/adapter"
 	"cachearr/internal/auth"
 	"cachearr/internal/events"
+	"cachearr/internal/files"
 	"cachearr/internal/integrations"
 	"cachearr/internal/library"
 	"cachearr/internal/live"
@@ -118,6 +119,9 @@ func (s *Server) routes() []route {
 			return s.Integrations.Check(r.Context(), r.PathValue("id"))
 		}},
 
+		{"GET", "/api/folders", auth.ManageIntegrations, func(_ http.ResponseWriter, r *request) (any, error) {
+			return files.Suggest(r.Context(), r.URL.Query().Get("path")), nil
+		}},
 		{"GET", "/api/notifications", auth.ManageIntegrations, func(_ http.ResponseWriter, r *request) (any, error) { return s.Notify.Channels(r.Context()) }},
 		{"PUT", "/api/notifications/{id}", auth.ManageIntegrations, func(_ http.ResponseWriter, r *request) (any, error) {
 			b, err := read[notify.Options](r)
@@ -263,6 +267,9 @@ func (s *Server) routes() []route {
 			}
 			return s.Requests.Create(r.Context(), r.user, b)
 		}},
+		{"GET", "/api/requests/{id}", auth.CreateRequests, func(_ http.ResponseWriter, r *request) (any, error) {
+			return s.Requests.About(r.Context(), r.user, r.PathValue("id"))
+		}},
 		{"DELETE", "/api/requests/{id}", auth.CreateRequests, func(_ http.ResponseWriter, r *request) (any, error) {
 			return done{true}, s.Requests.Withdraw(r.Context(), r.user, r.PathValue("id"))
 		}},
@@ -308,6 +315,21 @@ func (s *Server) routes() []route {
 		{"PUT", "/api/settings/library", auth.ManageSystem, s.saveLibrarySettings},
 
 		{"GET", "/api/activity", auth.ManageSystem, s.activity},
+		{"GET", "/api/activity/people", auth.ManageSystem, func(_ http.ResponseWriter, r *request) (any, error) { return events.People(r.Context(), s.DB) }},
+		{"POST", "/api/activity/search", auth.ManageSystem, func(_ http.ResponseWriter, r *request) (any, error) {
+			f, err := read[events.Filter](r)
+			if err != nil {
+				return nil, err
+			}
+			total := len(f.Actions)
+			for _, w := range f.Words {
+				total += len(w.Actions)
+			}
+			if len(f.Words) > 20 || total > 5000 {
+				return nil, errBadRequest
+			}
+			return events.Find(r.Context(), s.DB, f, 50)
+		}},
 		{"PUT", "/api/settings/appearance", auth.ManageSystem, s.setDefaults},
 	}
 }

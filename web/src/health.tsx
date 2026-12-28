@@ -2,6 +2,7 @@ import { useState } from "react";
 import { api, useApi, type User } from "./api";
 import { can } from "./movies";
 import { Check, Choice, Confirm, Dialog, Input, moment, Problem, useAction } from "./ui";
+import { same, SaveLine, useUnsaved } from "./unsaved";
 import { listed, pace } from "./words";
 
 type Bad = { show: boolean; id: string; title: string; part: string; release: string; text: string; state: "suspect" | "broken" | "wrong"; since: number };
@@ -35,7 +36,7 @@ export function FileHealth({ me, go }: { me: User; go: (p: string) => void }) {
   if (!f) return error ? <Problem>{error}</Problem> : null;
   return (
     <>
-      <header className="head"><div><h1>File health</h1><p>Cachearr reads a little of every linked file now and then, to find broken ones before you do.</p></div></header>
+      <header className="head"><div><h1>File Health</h1><p>Cachearr reads a little of every linked file now and then, to find broken ones before you do.</p></div></header>
       <Paused files={f} me={me} reload={reload} />
       <section>
         <h2>Checks</h2>
@@ -114,13 +115,17 @@ function Better({ files, me, reload }: { files: Files; me: User; reload: () => P
 
 function Options({ saved, total, reload }: { saved: Choices; total: number; reload: () => Promise<unknown> }) {
   const [v, setV] = useState(saved);
+  const [kept, setKept] = useState(saved);
   const [done, setDone] = useState(false);
   const act = useAction();
-  const change = (x: Partial<Choices>) => { setV({ ...v, ...x }); setDone(false); };
+  const change = (x: Partial<Choices>) => setV({ ...v, ...x });
+  const dirty = !same(v, kept);
+  const save = () => act.run(async () => { await api("PUT", "/api/files/settings", v); setKept(v); setDone(true); await reload(); });
+  useUnsaved(dirty, save);
   return (
     <section>
       <h2>Settings</h2>
-      <form className="narrow" onSubmit={act.submit(async () => { await api("PUT", "/api/files/settings", v); setDone(true); await reload(); })}>
+      <form className="narrow" onSubmit={(e) => { e.preventDefault(); void save(); }}>
         <Check label="Check linked files" checked={v.check} onChange={(check) => change({ check })} />
         {v.check && <>
           <Input label="Days to read every file once" type="number" value={v.days ? String(v.days) : ""} onChange={(x) => change({ days: Math.trunc(Number(x)) })} error={act.fields.days} help={pace(total, v.days)} />
@@ -131,8 +136,7 @@ function Options({ saved, total, reload }: { saved: Choices; total: number; relo
         <Check label="Upgrade files automatically" checked={v.upgrades === "on"} onChange={(on) => change({ upgrades: on ? "on" : "off" })} />
         {v.upgrades === "on" && <Input label="Stop upgrading this many days after release" type="number" value={String(v.upgradeDays)} onChange={(x) => change({ upgradeDays: Math.trunc(Number(x)) })} error={act.fields.upgradeDays} help="Titles added later count from the day they were added. Use 0 to never stop." />}
         {act.error && <Problem>{act.error}</Problem>}
-        <button type="submit" className="primary" disabled={act.busy}>Save</button>
-        <p role="status" className="muted">{done && "Saved."}</p>
+        <SaveLine dirty={dirty} saved={done} busy={act.busy} />
       </form>
     </section>
   );

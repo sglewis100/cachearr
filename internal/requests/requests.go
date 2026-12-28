@@ -129,6 +129,23 @@ func (s *Service) List(ctx context.Context, u *auth.User) (*Page, error) {
 	return p, rows.Err()
 }
 
+// About returns what's known about a requested title, for the person who asked and those who may approve it.
+func (s *Service) About(ctx context.Context, u *auth.User, id string) (any, error) {
+	var kind string
+	var tmdb int
+	err := s.db.QueryRowContext(ctx, "SELECT kind,tmdb_id FROM requests WHERE id=? AND (? OR user_id=?)", id, u.Can(auth.ApproveRequests), u.ID).Scan(&kind, &tmdb)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, library.ErrNotFound
+	} else if err != nil {
+		return nil, err
+	}
+	t, err := s.lib.Describe(ctx, kind, tmdb)
+	if err != nil {
+		return nil, err
+	}
+	return t.Info, nil
+}
+
 type queryer interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }

@@ -3,59 +3,81 @@ import { api, useApi, type LibrarySettings } from "./api";
 import { RequestSettings } from "./requests";
 import { Quality } from "./movies";
 import { Profiles } from "./profiles";
-import { Choice, Input, Problem, useAction } from "./ui";
+import { Choice, Input, PathInput, Problem, Tabs, useAction } from "./ui";
+import { same, SaveLine, useUnsaved } from "./unsaved";
 
-export function Settings() {
-  const { data, error, reload } = useApi<LibrarySettings>("/api/settings/library", "profiles");
-  const [v, setV] = useState<Omit<LibrarySettings, "missing" | "missingShows">>();
-  const [saved, setSaved] = useState(false);
-  const act = useAction();
-  useEffect(() => { if (data && !v) { const { missing: _, missingShows: _s, ...rest } = data; setV(rest); } }, [data]);
-  // Deleting the profile for new movies gives them another one.
-  useEffect(() => { if (data) setV((v) => v && { ...v, profile: data.profile }); }, [data?.profile]);
-  if (!v) return error ? <Problem>{error}</Problem> : null;
-  const beside = v.folder.replace(/[^/]+$/, "shows");
-  const change = (x: Partial<LibrarySettings>) => { setV({ ...v, ...x }); setSaved(false); };
+const tabs = [
+  { path: "/settings", name: "Library" }, { path: "/settings/profiles", name: "Quality profiles" },
+  { path: "/settings/requests", name: "Requests" }, { path: "/settings/links", name: "Links in notifications" },
+];
+
+export function Settings({ path, go }: { path: string; go: (p: string) => void }) {
+  const now = tabs.some((t) => t.path === path) ? path : "/settings";
   return (
     <>
       <header className="head"><div><h1>Settings</h1></div></header>
-      <section>
-        <h2>Library</h2>
-        <form className="narrow" onSubmit={act.submit(async () => { setV(await api("PUT", "/api/settings/library", v)); setSaved(true); await reload(); })}>
-          <Input label="Movies folder" value={v.folder} onChange={(folder) => change({ folder })} error={act.fields.folder} help="Where Cachearr puts its links, usually /library/movies. Your media server must see it at this same path. Don't use a folder that Radarr manages." />
-          <Input label="Shows folder" value={v.shows} onChange={(shows) => change({ shows })} error={act.fields.shows} help="Where links for TV shows go. Your media server needs a TV library that covers this folder. Leave it empty if you only want movies, and don't use one that Sonarr manages." />
-          {!v.shows && v.folder && beside !== v.folder && <button type="button" onClick={() => change({ shows: beside })}>Use {beside}</button>}
-          <Quality value={v.profile} onChange={(profile) => change({ profile })} error={act.fields.profile} />
-          <Choice label="Start looking for new movies" value={v.available} onChange={(available) => change({ available: available as LibrarySettings["available"] })} error={act.fields.available}
-            options={[{ value: "digital", label: "When they're out to stream or buy (recommended)" }, { value: "physical", label: "When they're out on disc" }, { value: "cinema", label: "As soon as they're in theaters" }]} />
-          {act.error && <Problem>{act.error}</Problem>}
-          <button type="submit" className="primary" disabled={act.busy}>Save</button>
-          <p role="status" className="muted">{saved && "Saved."}</p>
-        </form>
-      </section>
-      <Profiles />
-      <RequestSettings />
-      <Address />
+      <Tabs label="Settings" tabs={tabs} now={now} go={go} />
+      {now === "/settings" && <Library />}
+      {now === "/settings/profiles" && <Profiles />}
+      {now === "/settings/requests" && <RequestSettings />}
+      {now === "/settings/links" && <Address />}
     </>
+  );
+}
+
+type Values = Omit<LibrarySettings, "missing" | "missingShows">;
+const values = ({ missing: _, missingShows: _s, ...rest }: LibrarySettings): Values => rest;
+
+function Library() {
+  const { data, error, reload } = useApi<LibrarySettings>("/api/settings/library", "profiles");
+  const [v, setV] = useState<Values>();
+  const [kept, setKept] = useState<Values>();
+  const [saved, setSaved] = useState(false);
+  const act = useAction();
+  useEffect(() => { if (data && !v) { setV(values(data)); setKept(values(data)); } }, [data]);
+  // Deleting the profile for new movies gives them another one.
+  useEffect(() => { if (data) { const set = (x?: Values) => x && { ...x, profile: data.profile }; setV(set); setKept(set); } }, [data?.profile]);
+  const dirty = !!v && !same(v, kept);
+  const save = () => act.run(async () => { const x = values(await api<LibrarySettings>("PUT", "/api/settings/library", v)); setV(x); setKept(x); setSaved(true); await reload(); });
+  useUnsaved(dirty, save);
+  if (!v) return error ? <Problem>{error}</Problem> : null;
+  const beside = v.folder.replace(/[^/]+$/, "shows");
+  const change = (x: Partial<Values>) => setV({ ...v, ...x });
+  return (
+    <section>
+      <h2>Library</h2>
+      <form className="narrow" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+        <PathInput label="Movies folder" value={v.folder} onChange={(folder) => change({ folder })} error={act.fields.folder} help="Where Cachearr puts its links, usually /library/movies. Your media server must see it at this same path. Don't use a folder that Radarr manages." />
+        <PathInput label="Shows folder" value={v.shows} onChange={(shows) => change({ shows })} error={act.fields.shows} help="Where links for TV shows go. Your media server needs a TV library that covers this folder. Leave it empty if you only want movies, and don't use one that Sonarr manages." />
+        {!v.shows && v.folder && beside !== v.folder && <button type="button" onClick={() => change({ shows: beside })}>Use {beside}</button>}
+        <Quality value={v.profile} onChange={(profile) => change({ profile })} error={act.fields.profile} />
+        <Choice label="Start looking for new movies" value={v.available} onChange={(available) => change({ available: available as LibrarySettings["available"] })} error={act.fields.available}
+          options={[{ value: "digital", label: "When they're out to stream or buy (recommended)" }, { value: "physical", label: "When they're out on disc" }, { value: "cinema", label: "As soon as they're in theaters" }]} />
+        {act.error && <Problem>{act.error}</Problem>}
+        <SaveLine dirty={dirty} saved={saved} busy={act.busy} />
+      </form>
+    </section>
   );
 }
 
 // Where people open Cachearr, so messages can link to it.
 function Address() {
   const { data, error } = useApi<{ address: string }>("/api/settings/address");
-  const [address, setAddress] = useState<string>();
+  const [typed, setTyped] = useState<string>();
+  const [kept, setKept] = useState<string>();
   const [saved, setSaved] = useState(false);
   const act = useAction();
-  const value = address ?? data?.address;
+  const old = kept ?? data?.address, value = typed ?? old, dirty = value !== old;
+  const save = () => act.run(async () => { const a = (await api<{ address: string }>("PUT", "/api/settings/address", { address: value })).address; setKept(a); setTyped(a); setSaved(true); });
+  useUnsaved(dirty, save);
   return (
     <section>
       <h2>Links in notifications</h2>
       {error && <Problem>{error}</Problem>}
-      {value !== undefined && <form className="narrow" noValidate onSubmit={act.submit(async () => { setAddress((await api<{ address: string }>("PUT", "/api/settings/address", { address: value })).address); setSaved(true); })}>
-        <Input label="Cachearr's address" value={value} onChange={(v) => { setAddress(v); setSaved(false); }} error={act.fields.address} help={<>What people type to open Cachearr, such as https://cachearr.example.com. Leave it empty for messages without links.{!value && <> This page is open at {location.origin}.</>}</>} />
+      {value !== undefined && <form className="narrow" noValidate onSubmit={(e) => { e.preventDefault(); void save(); }}>
+        <Input label="Cachearr's address" value={value} onChange={setTyped} error={act.fields.address} help={<>What people type to open Cachearr, such as https://cachearr.example.com. Leave it empty for messages without links.{!value && <> This page is open at {location.origin}.</>}</>} />
         {act.error && <Problem>{act.error}</Problem>}
-        <button type="submit" className="primary" disabled={act.busy}>Save</button>
-        <p role="status" className="muted">{saved && "Saved."}</p>
+        <SaveLine dirty={dirty} saved={saved} busy={act.busy} />
       </form>}
     </section>
   );

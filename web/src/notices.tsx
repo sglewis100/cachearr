@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, useApi, type User } from "./api";
+import { same, SaveLine, useUnsaved } from "./unsaved";
 import { Check, Dialog, Input, Problem, useAction } from "./ui";
 
 export type NoticeKind = { id: string; label: string; group: string };
@@ -12,10 +13,15 @@ function NoticeForm({ kinds, options, zone, onSave, onClose }: { kinds: NoticeKi
   const [o, setO] = useState(options);
   const [saved, setSaved] = useState(false);
   const act = useAction();
-  const set = (x: Partial<NoticeOptions>) => { setO({ ...o, ...x }); setSaved(false); };
+  const [kept, setKept] = useState(options);
+  const set = (x: Partial<NoticeOptions>) => setO({ ...o, ...x });
+  const plain = (x: NoticeOptions) => ({ ...x, events: [...x.events].sort() });
+  const dirty = !same(plain(o), plain(kept));
+  const save = () => act.run(async () => { await onSave(o); setKept(o); setSaved(true); });
+  useUnsaved(dirty && !onClose, save);
   const groups = [...new Set(kinds.map((k) => k.group))];
   return (
-    <form noValidate className={onClose ? undefined : "narrow"} onSubmit={act.submit(async () => { setSaved(false); await onSave(o); setSaved(true); })}>
+    <form noValidate className={onClose ? undefined : "narrow"} onSubmit={(e) => { e.preventDefault(); void save(); }}>
       {groups.map((g) => (
         <fieldset key={g}><legend>{g}</legend>{kinds.filter((k) => k.group === g).map((k) => (
           <Check key={k.id} label={k.label} checked={o.events.includes(k.id)} onChange={(on) => set({ events: on ? [...o.events, k.id] : o.events.filter((e) => e !== k.id) })} />
@@ -30,7 +36,7 @@ function NoticeForm({ kinds, options, zone, onSave, onClose }: { kinds: NoticeKi
         <p className="help">{o.digest || o.quiet ? `Times are in the server's time zone, ${zone}. ` : ""}{o.digest ? "" : "Things that happen within two minutes of each other arrive as one message."}</p>
       </fieldset>
       {act.error && <Problem>{act.error}</Problem>}
-      <div className="buttons"><button type="submit" className="primary" disabled={act.busy}>Save</button>{onClose && <button type="button" onClick={onClose}>Cancel</button>}<span role="status">{saved && !onClose && "Saved."}</span></div>
+      {onClose ? <div className="buttons"><button type="submit" className="primary" disabled={act.busy}>Save</button><button type="button" onClick={onClose}>Cancel</button></div> : <SaveLine dirty={dirty} saved={saved} busy={act.busy} />}
     </form>
   );
 }
