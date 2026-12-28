@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api, useApi, type User } from "./api";
 import { can } from "./movies";
 import { Check, Choice, Confirm, Dialog, Input, moment, Problem, useAction } from "./ui";
@@ -172,6 +172,18 @@ export function OnItsWay({ coming, manage }: { coming: NonNullable<Coming>; mana
       </Dialog>}
     </>
   );
+}
+
+// When something is next looked for. What's due is picked up in turns, so the time can pass before it happens.
+export function NextLook({ at, what = "search", soon }: { at: number; what?: string; soon: string }) {
+  const [, again] = useState(0);
+  useEffect(() => {
+    const left = at * 1000 - Date.now();
+    if (left <= 0 || left > 86_400_000) return;
+    const t = setTimeout(() => again((n) => n + 1), left + 250);
+    return () => clearTimeout(t);
+  }, [at]);
+  return at > 0 ? <p className="muted">Next {what}: {at * 1000 > Date.now() ? moment(at) : soon}</p> : null;
 }
 
 // The search for backups that follows Search now.

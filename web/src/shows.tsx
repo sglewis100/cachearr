@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { api, useApi, type Activity, type LibrarySettings, type User } from "./api";
 import { Browse } from "./browse";
 import { inOrder, type Entry } from "./filter";
-import { type Backup, BackupList, faults, FileState, Fix, type Coming, type Look, Looking, OnItsWay, backupsFound } from "./health";
+import { type Backup, BackupList, faults, FileState, Fix, type Coming, type Look, Looking, NextLook, OnItsWay, backupsFound } from "./health";
 import { Preview } from "./preview";
 import { useRefresh } from "./refresh";
 import { Log, orders } from "./log";
@@ -266,7 +266,7 @@ function EpisodeRow({ e, ...shared }: Shared & { e: Episode }) {
         {soon && e.wanted && <p className="muted">Cachearr will start looking after it airs, from {moment(e.airAt)}.</p>}
         {e.older && <p className="muted">{e.copy ? `Older than the ${latest} this show keeps, so it will be removed once newer ones have files.` : `Older than the ${latest} this show keeps.`}</p>}
         {kept && <p className="muted">Always kept, on top of the {latest}.</p>}
-        {e.status === "missing" && e.nextAt * 1000 > Date.now() && <p className="muted">Next search: {moment(e.nextAt)}</p>}
+        {e.status === "missing" && <NextLook at={e.nextAt} soon="within a few minutes" />}
         {manage && <Check label="Get this episode" checked={on} onChange={(wanted) => { if (wanted ? e.older : kept && e.copy) setAsking(true); else void act.run(() => want(wanted)); }} />}
         {act.error && <Problem>{act.error}</Problem>}
         <Search {...shared} number={e.number} searchedAt={e.searchedAt} label="Search now" note={e.note} copy={e.copy} coming={e.coming} canSearch={!e.older && e.airAt !== 0 && e.airAt * 1000 <= Date.now()} />

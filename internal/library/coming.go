@@ -20,8 +20,9 @@ type Coming struct {
 	kind, hash string
 }
 
-// lookAgain is how soon the mount alone is checked for it.
-const lookAgain = 2 * time.Minute
+// lookAgain is how soon the mount alone is checked for it. What's due is picked up once a minute, so
+// this is a little under two of those.
+const lookAgain = 100 * time.Second
 
 var aMovie = release.Ref{Season: -1}
 

@@ -4,7 +4,7 @@ import { api, useApi, type Activity, type LibrarySettings, type Point, type Prof
 import { Choice, Confirm, Dialog, Input, moment, Problem, useAction } from "./ui";
 import { Browse } from "./browse";
 import { anyRelease, pick, providers, type Entry } from "./filter";
-import { type Backup, BackupList, FileState, Fix, type Coming, type Look, Looking, OnItsWay, backupsFound } from "./health";
+import { type Backup, BackupList, FileState, Fix, type Coming, type Look, Looking, NextLook, OnItsWay, backupsFound } from "./health";
 import { Preview } from "./preview";
 import { useRefresh } from "./refresh";
 import { Log } from "./log";
@@ -266,7 +266,7 @@ export function MoviePage({ id, me, go }: { id: string; me: User; go: (p: string
           {i.tagline && <p className="tagline">{i.tagline}</p>}
           <p className="muted">{i.rating && <span className="rating" aria-label={`Rated ${i.rating}`}>{i.rating}</span>}{facts}</p>
           {!!i.votes && <p><strong>{Math.round((i.score ?? 0) * 10)}%</strong> <span className="muted">user score from {i.votes.toLocaleString()} {i.votes === 1 ? "vote" : "votes"}</span></p>}
-          <div aria-live="polite"><State s={m.status} broken={m.copy?.health === "broken" || m.copy?.health === "wrong"} />{m.coming && !working && !starting ? <p><OnItsWay coming={m.coming} manage={manage} /></p> : m.note && !(manage && (starting || working || finished)) && <p>{m.note}</p>}{m.status === "wanted" && m.nextAt * 1000 > Date.now() && <p className="muted">Next {m.coming ? "check" : "search"}: {moment(m.nextAt)}</p>}</div>
+          <div aria-live="polite"><State s={m.status} broken={m.copy?.health === "broken" || m.copy?.health === "wrong"} />{m.coming && !working && !starting ? <p><OnItsWay coming={m.coming} manage={manage} /></p> : m.note && !(manage && (starting || working || finished)) && <p>{m.note}</p>}{m.status === "wanted" && !starting && <NextLook at={m.nextAt} what={m.coming ? "check" : "search"} soon="within a minute" />}</div>
           <p className="overview">{m.info.overview}</p>
           <Facts i={i} />
           {manage && <div className="controls">
