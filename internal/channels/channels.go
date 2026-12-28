@@ -3,10 +3,12 @@ package channels
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
 	"regexp"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -36,7 +38,7 @@ func Register(r *adapter.Registry) {
 	add("apprise", "Apprise", "Passes messages to an Apprise API server, which reaches over a hundred other services.", []adapter.Field{
 		{Key: "url", Label: "Address", Type: adapter.URL, Required: true, Default: "http://apprise:8000"},
 		{Key: "key", Label: "Configuration key", Type: adapter.Secret, Required: true, Help: "The name of the configuration saved on your Apprise server."},
-		{Key: "tag", Label: "Tag", Type: adapter.Text, Help: "Optional. Only services with this tag get the message."},
+		{Key: "tag", Label: "Tag", Type: adapter.Text, Help: "Optional. Only services with this tag get the message. Leave it empty for all of them."},
 	}, func(v adapter.Values) adapter.Service {
 		return &apprise{remote.New("Apprise", v["url"], true, nil), v["key"], v["tag"]}
 	})
@@ -90,7 +92,13 @@ func (w *webhook) Send(ctx context.Context, m adapter.Message) error {
 	if status == 404 || status == 410 {
 		return &remote.Outage{Message: "That webhook no longer exists. Create another one and save its address here."}
 	}
-	return w.c.Need(status, err)
+	if status == 401 || status == 403 {
+		return &remote.Outage{Message: "The webhook didn't accept the authorization header."}
+	}
+	if err := w.c.Need(status, err); err != nil {
+		return &remote.Outage{Message: strings.Replace(err.Error(), "reach The", "reach the", 1)}
+	}
+	return nil
 }
 
 type ntfy struct {
@@ -137,7 +145,7 @@ type apprise struct {
 }
 
 func (a *apprise) Check(ctx context.Context) adapter.Health {
-	res, _, err := a.c.Raw(ctx, "GET", "/status", nil, 1<<20)
+	res, body, err := a.c.Raw(ctx, "GET", "/status", nil, 1<<20)
 	status := 0
 	if res != nil {
 		status = res.StatusCode
@@ -145,7 +153,8 @@ func (a *apprise) Check(ctx context.Context) adapter.Health {
 	if h, bad := a.c.Problem(status, err); bad {
 		return h
 	}
-	if status != 200 {
+	// It answers in words or in JSON, depending on its version.
+	if status != 200 || strings.TrimSpace(string(body)) != "OK" && !strings.Contains(string(body), `"attach_lock"`) {
 		return remote.Failed("That address doesn't answer like an Apprise API server.", "Check the address, and that the server is up to date.")
 	}
 	return adapter.Health{State: adapter.OK, Message: "Connected. Use Send a test to try the key."}
@@ -159,11 +168,20 @@ func (a *apprise) Send(ctx context.Context, m adapter.Message) error {
 	if m.Link != "" {
 		b["body"] = fmt.Sprint(b["body"], "\n\n", m.Link)
 	}
+	b["tag"] = "all" // without one, Apprise leaves out every service that has a tag
 	if a.tag != "" {
 		b["tag"] = a.tag
 	}
-	status, err := a.c.JSON(ctx, "POST", "/notify/"+url.PathEscape(a.key), b, nil)
-	if status == 204 || status == 404 {
+	var r struct {
+		Details []any `json:"details"`
+	}
+	res, body, err := a.c.Raw(ctx, "POST", "/notify/"+url.PathEscape(a.key), b, 1<<20)
+	status := 0
+	if res != nil {
+		status = res.StatusCode
+	}
+	// Apprise also answers 424 when no service has the tag, but then it has nothing to tell.
+	if status == 204 || status == 404 || status == 424 && json.Unmarshal(body, &r) == nil && r.Details != nil && len(r.Details) == 0 {
 		return &remote.Outage{Message: "Apprise has no services saved under that key and tag."}
 	}
 	if status == 424 {

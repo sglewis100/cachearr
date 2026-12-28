@@ -48,6 +48,10 @@ func TestChannels(t *testing.T) {
 		got.method, got.path, got.body = r.Method, r.URL.Path, string(b)
 		got.key = r.Header.Get("Authorization")
 		w.WriteHeader(status)
+		if r.URL.Path == "/status" {
+			io.WriteString(w, "OK")
+			return
+		}
 		io.WriteString(w, reply)
 	}))
 	defer srv.Close()
@@ -233,3 +237,61 @@ func TestEmail(t *testing.T) {
 }
 
 func h(s *email, t *testing.T) adapter.Health { return s.Check(t.Context()) }
+
+// Apprise's own answers, as its server gives them.
+func TestApprise(t *testing.T) {
+	status, reply, page, tag := 200, `{"error":null,"details":[]}`, "OK", ""
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "GET" {
+			io.WriteString(w, page)
+			return
+		}
+		var b struct{ Tag string }
+		json.NewDecoder(r.Body).Decode(&b)
+		tag = b.Tag
+		w.WriteHeader(status)
+		io.WriteString(w, reply)
+	}))
+	defer srv.Close()
+	s := open(t, "apprise", adapter.Values{"url": srv.URL, "key": "home"})
+	if err := s.Send(t.Context(), message); err != nil || tag != "all" {
+		t.Error(err, tag)
+	}
+	for _, c := range []struct {
+		status      int
+		reply, want string
+	}{
+		{404, `{"error":"There was no configuration found"}`, "no services saved"},
+		{424, `{"error":"One or more notification could not be sent","details":[]}`, "no services saved"},
+		{424, `{"error":"One or more notification could not be sent","details":[["WARNING","now","Failed"]]}`, "couldn't deliver"},
+		{424, "", "couldn't deliver"},
+	} {
+		status, reply = c.status, c.reply
+		if err := s.Send(t.Context(), message); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Error(c.status, c.reply, err)
+		}
+	}
+	for answer, want := range map[string]adapter.State{"OK": adapter.OK, `{"config_lock": false, "attach_lock": false}`: adapter.OK, "<html>Hello</html>": adapter.Failed} {
+		page = answer
+		if h := s.Check(t.Context()); h.State != want {
+			t.Error(answer, h)
+		}
+	}
+}
+
+func TestWebhookTrouble(t *testing.T) {
+	status := 200
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(status); io.WriteString(w, "thanks") }))
+	s := open(t, "webhook", adapter.Values{"webhook": srv.URL})
+	if err := s.Send(t.Context(), message); err != nil { // the answer can be anything
+		t.Error(err)
+	}
+	status = 401
+	if err := s.Send(t.Context(), message); err == nil || !strings.Contains(err.Error(), "authorization header") {
+		t.Error(err)
+	}
+	srv.Close()
+	if err := s.Send(t.Context(), message); err == nil || err.Error() != "Couldn't reach the webhook." {
+		t.Error(err)
+	}
+}
