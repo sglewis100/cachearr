@@ -149,7 +149,7 @@ type Playing = { server: string; trouble?: string; items: { title: string; episo
 function NowPlaying({ go }: { go: (p: string) => void }) {
   const { data, reload } = useApi<Playing[]>("/api/playing", "integrations");
   useEffect(() => {
-    const t = setInterval(() => { if (!document.hidden) void reload(); }, 10_000);
+    const t = setInterval(() => { if (!document.hidden) void reload(); }, 5_000);
     return () => clearInterval(t);
   }, [reload]);
   if (!data?.some((s) => s.trouble || s.items.length)) return null;

@@ -98,6 +98,7 @@ func (p *plex) Playing(ctx context.Context) ([]adapter.Playing, error) {
 				Series  string `json:"grandparentTitle"`
 				Season  int    `json:"parentIndex"`
 				Episode int    `json:"index"`
+				Own     any    `json:"guid"` // Plex sends both, and without this one Go would read it as the list below
 				Guid    []struct {
 					ID string `json:"id"`
 				} `json:"Guid"`

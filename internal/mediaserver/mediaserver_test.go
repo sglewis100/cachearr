@@ -78,9 +78,9 @@ func TestPlex(t *testing.T) {
 		"GET /library/sections":           o{"MediaContainer": o{"Directory": []o{{"key": "3", "Location": []o{{"path": root + "/"}}}}}},
 		"GET /library/sections/3/refresh": "",
 		"GET /status/sessions": o{"MediaContainer": o{"Metadata": []o{
-			{"type": "movie", "title": "A & B", "Guid": []o{{"id": "imdb://tt1"}, {"id": "tmdb://5"}}},
-			{"type": "movie", "title": "C", "Media": []o{{"Part": []o{{"file": "/m/C {tmdb-9}/C.mkv"}}}}},
-			{"type": "episode", "title": "Pilot", "grandparentTitle": "Show", "parentIndex": 2, "index": 4}, {"type": "track", "title": "Song"}}}},
+			{"type": "movie", "title": "A & B", "guid": "plex://movie/6a9f", "ratingKey": "102", "Guid": []o{{"id": "imdb://tt1"}, {"id": "tmdb://5"}}},
+			{"type": "movie", "title": "C", "guid": "local://9", "Media": []o{{"Part": []o{{"file": "/m/C {tmdb-9}/C.mkv"}}}}},
+			{"type": "episode", "title": "Pilot", "guid": "plex://episode/5d", "grandparentTitle": "Show", "parentIndex": 2, "index": 4}, {"type": "track", "title": "Song"}}}},
 	}
 	s := start(t, "X-Plex-Token", "good", replies)
 	p := open(t, "plex", adapter.Values{"url": s.url, "token": "good"})

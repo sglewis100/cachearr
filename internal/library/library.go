@@ -98,7 +98,7 @@ type work struct {
 }
 
 func New(db *sql.DB, conn *integrations.Service, q *jobs.Queue, hub *live.Hub, log *slog.Logger, art string) *Service {
-	s := &Service{db: db, conn: conn, queue: q, hub: hub, log: log, art: art, Now: time.Now, Usual: DefaultFolder, UsualShows: DefaultShows, Wait: 2 * time.Minute, Pause: 5 * time.Second, Fresh: 15 * time.Second, Clips: preview.New(filepath.Join(filepath.Dir(art), "preview")), busy: map[string]*work{}, whole: map[string]bool{}, looks: map[string]Look{}, related: map[int]lists{}}
+	s := &Service{db: db, conn: conn, queue: q, hub: hub, log: log, art: art, Now: time.Now, Usual: DefaultFolder, UsualShows: DefaultShows, Wait: 2 * time.Minute, Pause: 5 * time.Second, Fresh: 4 * time.Second, Clips: preview.New(filepath.Join(filepath.Dir(art), "preview")), busy: map[string]*work{}, whole: map[string]bool{}, looks: map[string]Look{}, related: map[int]lists{}}
 	q.Handle(jobSearch, func(ctx context.Context, p json.RawMessage) error {
 		var a request
 		if err := json.Unmarshal(p, &a); err != nil {
