@@ -231,6 +231,12 @@ type Locator interface {
 	Locate(ctx context.Context, hash, title string) (dir, service string, err error)
 }
 
+// SubtitleFinder is an app that puts subtitles beside the videos it reads about in Cachearr.
+type SubtitleFinder interface {
+	Service
+	Replaces() bool // whether subtitles go when their video is replaced or removed
+}
+
 type LibraryRefresher interface {
 	Service
 	// Refresh tells the media server that one folder changed.

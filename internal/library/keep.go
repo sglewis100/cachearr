@@ -138,6 +138,7 @@ func (s *Service) trim(ctx context.Context, x *Show) error {
 				s.log.Error("could not remove an old episode's link", "path", e.link, "error", err)
 				continue // tried again after the next search
 			}
+			s.dropSubtitles(ctx, e.link)
 			os.Remove(filepath.Dir(e.link)) // only succeeds if it's empty
 		}
 		using[e.link]--

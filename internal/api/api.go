@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"cachearr/internal/adapter"
+	"cachearr/internal/arr"
 	"cachearr/internal/auth"
 	"cachearr/internal/events"
 	"cachearr/internal/files"
@@ -39,6 +40,7 @@ type Server struct {
 	Notify       *notify.Service
 	Registry     *adapter.Registry
 	Hub          *live.Hub
+	Arr          *arr.Server
 	Log          *slog.Logger
 	Web          fs.FS
 	Version      string
@@ -203,6 +205,17 @@ func (s *Server) routes() []route {
 		{"GET", "/api/lookup/movies", auth.CreateRequests, func(_ http.ResponseWriter, r *request) (any, error) {
 			return s.Library.Lookup(r.Context(), r.URL.Query().Get("q"))
 		}},
+		{"GET", "/api/calendar", auth.ViewLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
+			return s.Library.Calendar(r.Context(), r.URL.Query().Get("from"), r.URL.Query().Get("to"))
+		}},
+		{"GET", "/api/bazarr", auth.ManageIntegrations, func(_ http.ResponseWriter, r *request) (any, error) {
+			k, err := s.Arr.Key(r.Context())
+			return s.bazarr(r, k, err)
+		}},
+		{"POST", "/api/bazarr/key", auth.ManageIntegrations, func(_ http.ResponseWriter, r *request) (any, error) {
+			k, err := s.Arr.NewKey(r.Context(), r.user.Username)
+			return s.bazarr(r, k, err)
+		}},
 		{"GET", "/api/shows", auth.ViewLibrary, func(_ http.ResponseWriter, r *request) (any, error) { return s.Library.Shows(r.Context()) }},
 		{"POST", "/api/shows", auth.ManageLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
 			b, err := read[library.NewShow](r)
@@ -345,6 +358,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		reply(w, http.StatusNotFound, problem{Error: "Not found."})
 	})
+	bazarr := s.Arr.Handler() // checks its own key
+	mux.Handle("/radarr/", bazarr)
+	mux.Handle("/sonarr/", bazarr)
 	mux.HandleFunc("/", s.web)
 	guard := http.NewCrossOriginProtection()
 	guard.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -451,6 +467,15 @@ func read[T any](r *request) (T, error) {
 		return v, errBadRequest
 	}
 	return v, nil
+}
+
+// bazarr is what someone needs to connect Bazarr to Cachearr.
+func (s *Server) bazarr(r *request, key string, err error) (any, error) {
+	if err != nil {
+		return nil, err
+	}
+	c, err := s.Library.Settings(r.Context())
+	return map[string]string{"key": key, "movies": c.Folder, "shows": c.Shows}, err
 }
 
 type done struct {

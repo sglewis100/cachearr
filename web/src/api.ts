@@ -46,6 +46,7 @@ export function startLive() {
   return () => s.close();
 }
 
+// With several topics, separated by spaces, a hint about any of them counts.
 export function useApi<T>(path: string, topic?: string) {
   const [data, setData] = useState<T>();
   const [error, setError] = useState("");
@@ -60,7 +61,7 @@ export function useApi<T>(path: string, topic?: string) {
   }, [path]);
   useEffect(() => {
     void reload();
-    const l = (t: string) => { if (t === topic || t === "*") void reload(); };
+    const l = (t: string) => { if (topic?.split(" ").includes(t) || t === "*") void reload(); };
     listeners.add(l);
     return () => { listeners.delete(l); latest.current++; };
   }, [reload, topic]);

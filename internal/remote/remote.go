@@ -40,6 +40,11 @@ func Bearer(key string) func(*http.Request) {
 	}
 }
 
+// Header sends the key in a header of its own.
+func Header(name, key string) func(*http.Request) {
+	return func(r *http.Request) { r.Header.Set(name, key) }
+}
+
 var ErrNotJSON = errors.New("reply was not JSON")
 
 // Form is a body sent as multipart fields.

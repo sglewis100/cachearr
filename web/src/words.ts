@@ -148,6 +148,7 @@ export const words: Record<string, (e: Activity) => string> = {
   "request.declined": (e) => `declined a request for ${e.subject}${e.detail && `: ${e.detail}`}`,
   "request.withdrawn": (e) => `took back a request for ${e.subject}`,
   "user.requests_changed": (e) => `changed the request settings of ${person(e.subject, e.subjectName)}`,
+  "bazarr.key_changed": () => "replaced the key that Bazarr uses",
   "integration.expiring": (e) => `found that the plan for ${e.subject} ends soon. ${e.detail}`,
   "integration.notices_changed": (e) => `changed what ${e.subject} sends`,
   "settings.requests_changed": () => "changed the request settings",
@@ -173,7 +174,7 @@ const kindsOf: [string, RegExp][] = [
   ["Titles added, changed or removed", /^(movie|show)\.(added|removed|profile_changed|kind_changed|keep_changed|followed|unfollowed|kept|unkept|wanted|unwanted|trimmed)$/],
   ["Broken files and repairs", /^health\.|\.(broken|recovered|reported|relinked|switched|repair_failed|backup_lost)$/],
   ["Backups and upgrades", /\.(backup|backup_upgraded|upgraded)$/],
-  ["Services", /^integration\.|\.server_/],
+  ["Services", /^(integration|bazarr)\.|\.server_/],
   ["Finding and linking files", /^(movie|show|release)\./],
   ["Settings and profiles", /^(settings|profile)\./],
 ];

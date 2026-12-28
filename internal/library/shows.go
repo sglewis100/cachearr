@@ -771,6 +771,7 @@ func (s *Service) RemoveShow(ctx context.Context, actor, id string) error {
 		return err
 	}
 	folders := map[string]bool{}
+	var gone []string
 	for _, season := range list {
 		for _, e := range season.Episodes {
 			if e.link == "" {
@@ -780,9 +781,11 @@ func (s *Service) RemoveShow(ctx context.Context, actor, id string) error {
 				s.log.Error("could not remove a link", "path", e.link, "error", err)
 				return &Stop{"Cachearr couldn't remove this show's links. Check that its folder can still be reached."}
 			}
+			gone = append(gone, e.link)
 			folders[filepath.Dir(e.link)] = true
 		}
 	}
+	s.dropSubtitles(ctx, gone...)
 	for f := range folders {
 		os.Remove(f) // only succeeds if it's empty
 	}

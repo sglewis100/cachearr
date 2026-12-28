@@ -254,6 +254,35 @@ legend { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; ove
 .swatches svg { display: block; width: 100%; }
 .skins input { order: 1; } .skins label > span:last-child { order: 2; }
 
+.month-bar { display: grid; grid-template-columns: 1fr auto minmax(10rem, 14rem); gap: 1rem; align-items: end; margin-bottom: 1rem; }
+.month-bar h2 { font-size: 1.25rem; line-height: 2.5rem; }
+.weekdays, .month > ol { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 1px; }
+.weekdays span { padding: 0.375rem 0.5rem; color: var(--muted); font-size: 0.875rem; font-weight: 550; }
+.month > ol { background: var(--line); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.month > ol > li { display: grid; align-content: start; gap: 0.375rem; min-width: 0; min-height: 7rem; padding: 0.375rem; background: var(--surface); }
+.month > ol > li.outside { background: var(--bg); }
+.month time { font-size: 0.875rem; font-weight: 550; }
+.month .outside time { color: var(--muted); }
+.month .short { display: inline-grid; place-items: center; min-width: 1.75rem; height: 1.75rem; border-radius: 1rem; }
+.month .today .short { background: var(--accent); color: var(--on-accent); }
+.month .long { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; white-space: nowrap; }
+.month ul, .day-list { display: grid; gap: 0.25rem; min-width: 0; }
+.month ul li { min-width: 0; }
+.month ul a, .day-list a { display: grid; padding: 0.25rem 0.375rem; border-radius: 6px; background: var(--raised); color: var(--text); font-size: 0.8125rem; line-height: 1.35; text-decoration: none; }
+.month ul a > *, .day-list a > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.month ul .status, .day-list .status { font-size: inherit; }
+.month ul a:hover strong, .day-list a:hover strong { text-decoration: underline; }
+.month ul a:focus-visible { outline-offset: -2px; }
+.month li > button { min-height: 1.75rem; padding: 0 0.375rem; font-size: 0.8125rem; justify-self: start; }
+.day-list a { padding: 0.625rem 0.75rem; font-size: 0.9375rem; }
+
+.connect { display: grid; gap: 0.875rem; padding: 1.125rem 1.25rem; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+.connect > ol { display: grid; gap: 1rem; padding-left: 1.25rem; list-style: decimal; }
+.connect dl { display: grid; gap: 0.5rem; margin-top: 0.75rem; }
+.connect dl div { display: grid; grid-template-columns: 6rem minmax(0, 1fr); gap: 1rem; align-items: center; }
+.connect dt { color: var(--muted); }
+.connect code { overflow-wrap: anywhere; }
+
 @media (max-width: 48rem) {
   .pair { grid-template-columns: 1fr; }
   .rules li { grid-template-columns: 1fr 1fr; padding-bottom: 0.75rem; border-bottom: 1px solid var(--line); }
@@ -269,6 +298,15 @@ legend { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; ove
   .about { grid-template-columns: 6rem minmax(0, 1fr); gap: 1rem; }
   .movie .poster { width: 9rem; }
   .browse-main { grid-template-columns: 1fr 1fr; }
+  .month-bar { grid-template-columns: 1fr auto; }
+  .month-bar .field { grid-column: 1 / -1; }
+  /* A list of the days that have something. */
+  .weekdays, .month .short, .month > ol > li.outside, .month > ol > li.none:not(.today) { display: none; }
+  .month > ol { grid-template-columns: minmax(0, 1fr); }
+  .month > ol > li { min-height: 0; padding: 0.75rem; }
+  .month .long { position: static; clip-path: none; width: auto; height: auto; }
+  .month .today .long { color: var(--accent); }
+  .month ul a { padding: 0.5rem 0.625rem; font-size: 0.9375rem; }
   .browse-main > :first-child, .browse-main > :last-child { grid-column: 1 / -1; }
   .history-bar { grid-template-columns: minmax(0, 1fr); }
   .releases li { flex-wrap: wrap; }

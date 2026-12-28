@@ -35,6 +35,12 @@ type home struct {
 	library string
 }
 
+// finder stands in for Bazarr.
+type finder bool
+
+func (f finder) Replaces() bool                       { return bool(f) }
+func (f finder) Check(context.Context) adapter.Health { return adapter.Health{State: adapter.OK} }
+
 func hash(n string) string { return strings.Repeat(n, 40) }
 
 func newHome(t *testing.T, releases ...fake.Release) *home {
@@ -59,6 +65,8 @@ func newHome(t *testing.T, releases ...fake.Release) *home {
 	ratssearch.Register(reg)
 	decypharr.Register(reg)
 	silo.Register(reg)
+	reg.Register(adapter.Definition{Kind: adapter.Subtitles, Type: "finder", Name: "Finder", Fields: []adapter.Field{{Key: "replace", Label: "Replace", Type: adapter.Bool}},
+		New: func(v adapter.Values) (adapter.Service, error) { return finder(v["replace"] != "false"), nil }})
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	box, _ := secret.New(make([]byte, 32))
 	q, hub := jobs.New(d, log), live.New()

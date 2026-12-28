@@ -78,6 +78,7 @@ Behind a reverse proxy, use HTTPS and pass on `X-Forwarded-Proto`. Serving Cache
 | Indexers | Prowlarr, Jackett, NZBHydra2, Rats Search |
 | Mount | Decypharr, rdt-client, TorBox WebDAV |
 | Media server | Silo, Plex, Emby, Jellyfin |
+| Subtitles | Bazarr |
 | Notifications | Email, Discord, Slack, Telegram, Pushover, ntfy, Gotify, Apprise, webhooks |
 
 - **Indexers:** one is enough. If you add several, Cachearr searches them all at the same time and lists each torrent once. One that's down doesn't stop the rest. If Prowlarr already has your indexers, adding Jackett or NZBHydra2 with the same ones only makes more requests.
@@ -86,8 +87,9 @@ Behind a reverse proxy, use HTTPS and pass on `X-Forwarded-Proto`. Serving Cache
 - **Limits:** each debrid service can have a number of GB that Cachearr may add in 30 days (no limit unless you set one). TorBox also has a largest download, 200 GB unless you change it. A release over one service's limit can still come from another.
 - **Usenet** is off until you turn it on in the TorBox settings. It needs TorBox Pro, the TorBox WebDAV mount and a Usenet indexer in Prowlarr or NZBHydra2. Only releases TorBox already has are used.
 - **Plex** should have "Empty trash automatically after every scan" turned off, or a mount that's briefly down can cost you watch history. Cachearr warns you if it's on.
+- **Bazarr** reads a library only from Radarr and Sonarr, so Cachearr answers in their place, read-only, at `/radarr` and `/sonarr`. Add Bazarr in Services, and the Subtitles page shows what to enter. Bazarr needs to see the library folders at the same paths and be able to write there. It follows one Radarr and one Sonarr, so if yours follows real ones, run a second Bazarr. When a video is replaced by another release or removed, its subtitles go too, so that Bazarr finds matching ones. Turn that off in the Bazarr settings if you add your own.
 
-So far, only Silo, Decypharr and the indexers have been used with real servers. The other media servers, rdt-client, TorBox WebDAV and the notification services are tested against stand-ins.
+So far, only Silo, Decypharr, Bazarr and the indexers have been used with real servers. The other media servers, rdt-client, TorBox WebDAV and the notification services are tested against stand-ins.
 
 ## Requests
 

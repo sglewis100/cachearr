@@ -935,6 +935,7 @@ func (s *Service) Remove(ctx context.Context, actor, id string) error {
 			return &Stop{"Cachearr couldn't remove this movie's link. Check that its folder can still be reached."}
 		}
 	}
+	s.dropSubtitles(ctx, m.link)
 	if m.folder != "" {
 		for _, n := range extras {
 			os.Remove(filepath.Join(m.folder, n))

@@ -788,6 +788,10 @@ func (s *Service) place(ctx context.Context, t *tools, m *Movie, c *candidate, t
 		return outer.Err()
 	}
 	old := m.link
+	before, err := s.current(ctx, m.ID)
+	if err != nil {
+		return err
+	}
 	if err := s.link(t.set, m, target); err != nil {
 		return err
 	}
@@ -825,6 +829,9 @@ func (s *Service) place(ctx context.Context, t *tools, m *Movie, c *candidate, t
 		if err := files.Unlink(old); err != nil {
 			s.log.Error("could not remove the old link", "path", old, "error", err)
 		}
+	}
+	if before != nil && before.Title != c.r.Title {
+		s.dropSubtitles(ctx, old)
 	}
 	s.hub.Publish(Topic)
 	s.hub.Publish(HealthTopic)

@@ -6,6 +6,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -830,7 +831,7 @@ func (h *hunt) place(ctx context.Context, c *candidate, dir string, names []stri
 	ctx, stop := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 	defer stop()
 	var linked []*Episode
-	stale := map[string]bool{}
+	stale, changed := map[string]bool{}, map[string]bool{}
 	links := map[*Episode]string{}
 	for _, name := range names {
 		es := groups[name]
@@ -842,6 +843,9 @@ func (h *hunt) place(ctx context.Context, c *candidate, dir string, names []stri
 		for _, e := range es {
 			if e.link != "" && e.link != path {
 				stale[e.link] = true
+			}
+			if e.link != "" && e.Copy != nil && e.Copy.Title != c.r.Title {
+				changed[e.link] = true
 			}
 			links[e] = path
 			linked = append(linked, e)
@@ -900,6 +904,7 @@ func (h *hunt) place(ctx context.Context, c *candidate, dir string, names []stri
 			h.log.Error("could not remove the old link", "path", old, "error", err)
 		}
 	}
+	h.dropSubtitles(ctx, slices.Collect(maps.Keys(changed))...)
 	h.hub.Publish(ShowTopic)
 	h.hub.Publish(HealthTopic)
 	for _, name := range names {

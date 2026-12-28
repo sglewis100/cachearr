@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { api, ApiError, message, signedOut, startLive, type Status, type User } from "./api";
 import "./app.css";
 import { Activity } from "./activity";
+import { Calendar } from "./calendarpage";
 import { Entry, Home, Personal } from "./pages";
 import { MoviePage, Movies } from "./movies";
 import { ShowPage, Shows } from "./shows";
@@ -21,6 +22,7 @@ const pages = [
   { path: "/", name: "Home", need: "" },
   { path: "/movies", name: "Movies", need: "library.view" },
   { path: "/shows", name: "TV Shows", need: "library.view" },
+  { path: "/calendar", name: "Calendar", need: "library.view" },
   { path: "/requests", name: "Requests", need: "requests.create" },
   { path: "/files", name: "File Health", need: "library.manage" },
   { path: "/services", name: "Services", need: "integrations.manage" },
@@ -99,6 +101,7 @@ function Shell({ me, status, setMe, setStatus, go, guard, allowed, page, path }:
         {page?.path === "/" && <Home me={me} go={go} />}
         {page?.path === "/movies" && (path === "/movies" ? <Movies me={me} go={go} /> : <MoviePage key={path} id={path.slice(8)} me={me} go={go} />)}
         {page?.path === "/shows" && (path === "/shows" ? <Shows me={me} go={go} /> : <ShowPage key={path} id={path.slice(7)} me={me} go={go} />)}
+        {page?.path === "/calendar" && <Calendar go={go} />}
         {page?.path === "/files" && <FileHealth me={me} go={go} />}
         {page?.path === "/requests" && <Requests me={me} go={go} />}
         {page?.path === "/settings" && <Settings path={path} go={go} />}
