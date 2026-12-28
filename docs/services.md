@@ -1,6 +1,6 @@
 # Set up each service
 
-The setup wizard shows the same instructions. The Docker examples go under `services:` in the `compose.yaml` from [Install Cachearr](install.md) and use its `.env`. In a Compose file of your own, replace `${LIBRARY}` and `${MOUNTS}` with your folders.
+The setup wizard shows the same instructions. The Docker examples go under `services:` in the `compose.yaml` from [Install Cachearr](install.md) and use its `.env`. In a Compose file of your own, replace `${CONFIG:?}`, `${LIBRARY}` and `${MOUNTS}` with your folders. Create a container's folder in `/srv/config` before its first start, or Docker creates it as root.
 
 <!-- Made from web/src/guides.ts. Change it there, then run: UPDATE=1 npm test -->
 
@@ -44,7 +44,7 @@ One Decypharr can hold several debrid services. With one for each, a backup copy
     image: cy01/blackhole:latest
     environment: { PUID: "${PUID:-1000}", PGID: "${PGID:-1000}", TZ: "${TZ:-Etc/UTC}" }
     volumes:
-      - ./decypharr:/app
+      - ${CONFIG:?}/decypharr:/app
       - type: bind
         source: ${MOUNTS}
         target: /mounts
@@ -74,8 +74,8 @@ Decypharr does both jobs in one, and is far faster with TorBox. Choose rdt-clien
     image: rogerfar/rdtclient:latest
     environment: { PUID: "${PUID:-1000}", PGID: "${PGID:-1000}", TZ: "${TZ:-Etc/UTC}" }
     volumes:
-      - ./rdtclient/db:/data/db
-      - ./rdtclient/downloads:/data/downloads
+      - ${CONFIG:?}/rdtclient/db:/data/db
+      - ${CONFIG:?}/rdtclient/downloads:/data/downloads
     ports:
       - "6500:6500"
     restart: unless-stopped
@@ -100,7 +100,7 @@ TorBox takes several minutes to show new releases this way, and files read sever
       --uid ${PUID:-1000} --gid ${PGID:-1000} --umask 022
       --dir-cache-time 5m --vfs-read-chunk-size 16M
     volumes:
-      - ./rclone:/config/rclone
+      - ${CONFIG:?}/rclone:/config/rclone
       - type: bind
         source: ${MOUNTS}
         target: /mounts
@@ -113,7 +113,7 @@ TorBox takes several minutes to show new releases this way, and files read sever
 
 Before the first start:
 
-1. Create the mount folder on your server, such as `/srv/mounts/torbox-webdav`, and a folder named `rclone` beside `compose.yaml`.
+1. Create the mount folder on your server, such as `/srv/mounts/torbox-webdav`, and `/srv/config/rclone`.
 2. Run `docker compose run --rm torbox-webdav config`. Add a new remote named `torbox`, of the type `webdav`, with the address `https://webdav.torbox.app` and the vendor `other`. The username is `torbox` and the password is your API key.
 
 Then:
@@ -134,7 +134,7 @@ The best choice for most people. It covers torrent and Usenet indexers.
     image: lscr.io/linuxserver/prowlarr:latest
     environment: { PUID: "${PUID:-1000}", PGID: "${PGID:-1000}", TZ: "${TZ:-Etc/UTC}" }
     volumes:
-      - ./prowlarr:/config
+      - ${CONFIG:?}/prowlarr:/config
     ports:
       - "9696:9696"
     restart: unless-stopped
@@ -155,7 +155,7 @@ Torrents only. If the same indexers are already in Prowlarr, adding them here on
     image: lscr.io/linuxserver/jackett:latest
     environment: { PUID: "${PUID:-1000}", PGID: "${PGID:-1000}", TZ: "${TZ:-Etc/UTC}" }
     volumes:
-      - ./jackett:/config
+      - ${CONFIG:?}/jackett:/config
     ports:
       - "9117:9117"
     restart: unless-stopped
@@ -176,7 +176,7 @@ Mostly for Usenet, which needs TorBox Pro and the TorBox WebDAV mount.
     image: lscr.io/linuxserver/nzbhydra2:latest
     environment: { PUID: "${PUID:-1000}", PGID: "${PGID:-1000}", TZ: "${TZ:-Etc/UTC}" }
     volumes:
-      - ./nzbhydra2:/config
+      - ${CONFIG:?}/nzbhydra2:/config
     ports:
       - "5076:5076"
     restart: unless-stopped
@@ -196,11 +196,11 @@ It joins the BitTorrent network itself, so others there see your address. Think 
   rats-search: # has no sign-in, so its port isn't published
     build: https://github.com/librats/rats-search.git
     volumes:
-      - ./rats-search:/data
+      - ${CONFIG:?}/rats-search:/data
     restart: unless-stopped
 ```
 
-1. Start it once, so that it creates `rats-search/rats.json`, then stop it.
+1. Start it once, so that it creates `/srv/config/rats-search/rats.json`, then stop it.
 2. In that file, set `"restApi": true`. To keep its collection to yourself, also set `"databaseSharing": false`.
 3. Start it again. It needs hours or days to collect enough torrents to be useful.
 
@@ -245,7 +245,7 @@ Some indexers are behind Cloudflare, which Prowlarr and Jackett can't get past a
     image: lscr.io/linuxserver/plex:latest
     environment: { PUID: "${PUID:-1000}", PGID: "${PGID:-1000}", TZ: "${TZ:-Etc/UTC}", VERSION: docker, PLEX_CLAIM: "${PLEX_CLAIM:-}" }
     volumes:
-      - ./plex:/config
+      - ${CONFIG:?}/plex:/config
       - ${LIBRARY}:/library:ro
       - ${MOUNTS}:/mounts:ro,rslave
     ports:
@@ -287,7 +287,7 @@ Then:
     image: lscr.io/linuxserver/emby:latest
     environment: { PUID: "${PUID:-1000}", PGID: "${PGID:-1000}", TZ: "${TZ:-Etc/UTC}" }
     volumes:
-      - ./emby:/config
+      - ${CONFIG:?}/emby:/config
       - ${LIBRARY}:/library:ro
       - ${MOUNTS}:/mounts:ro,rslave
     ports:
@@ -320,7 +320,7 @@ Already running it? Add these to its `volumes`:
     image: lscr.io/linuxserver/jellyfin:latest
     environment: { PUID: "${PUID:-1000}", PGID: "${PGID:-1000}", TZ: "${TZ:-Etc/UTC}" }
     volumes:
-      - ./jellyfin:/config
+      - ${CONFIG:?}/jellyfin:/config
       - ${LIBRARY}:/library:ro
       - ${MOUNTS}:/mounts:ro,rslave
     ports:
@@ -360,9 +360,9 @@ Already running it? Add these to its `volumes`:
       SECRET_KEY: "${SILO_SECRET_KEY:?Set SILO_SECRET_KEY in .env}"
       ENABLE_REDIS: "true"
     volumes:
-      - ./silo/config:/config
-      - ./silo/transcode:/tmp/silo-transcode
-      - ./silo/downloads:/tmp/silo-download-artifacts
+      - ${CONFIG:?}/silo/config:/config
+      - ${CONFIG:?}/silo/transcode:/tmp/silo-transcode
+      - ${CONFIG:?}/silo/downloads:/tmp/silo-download-artifacts
       - ${LIBRARY}:/library:ro
       - ${MOUNTS}:/mounts:ro,rslave
     ports:
@@ -405,7 +405,7 @@ Optional. It finds subtitles and saves them beside each video, so it needs to wr
     image: lscr.io/linuxserver/bazarr:latest
     environment: { PUID: "${PUID:-1000}", PGID: "${PGID:-1000}", TZ: "${TZ:-Etc/UTC}" }
     volumes:
-      - ./bazarr:/config
+      - ${CONFIG:?}/bazarr:/config
       - ${LIBRARY}:/library
       - ${MOUNTS}:/mounts:ro,rslave
     ports:
@@ -436,7 +436,7 @@ Sends notifications to your phone. You can use the free ntfy.sh instead of runni
     user: "${PUID:-1000}:${PGID:-1000}"
     environment: { TZ: "${TZ:-Etc/UTC}", NTFY_LISTEN_HTTP: ":8080", NTFY_CACHE_FILE: /data/cache.db }
     volumes:
-      - ./ntfy:/data
+      - ${CONFIG:?}/ntfy:/data
     ports:
       - "2586:8080"
     restart: unless-stopped
@@ -456,7 +456,7 @@ Passes notifications on to over a hundred other services.
     image: caronc/apprise:latest
     environment: { PUID: "${PUID:-1000}", PGID: "${PGID:-1000}", TZ: "${TZ:-Etc/UTC}", APPRISE_STATEFUL_MODE: simple }
     volumes:
-      - ./apprise:/config
+      - ${CONFIG:?}/apprise:/config
     ports:
       - "8000:8000"
     restart: unless-stopped

@@ -29,7 +29,7 @@ const simple = (name: string, image: string, port: number) => `  ${name}:
     image: ${image}
 ${who}
     volumes:
-      - ./${name}:/config
+      - \${CONFIG:?}/${name}:/config
     ports:
       - "${port}:${port}"
     restart: unless-stopped`;
@@ -37,7 +37,7 @@ const viewer = (name: string, image: string, port: number, extra = "") => `  ${n
     image: ${image}
 ${who.replace(" }", extra + " }")}
     volumes:
-      - ./${name}:/config
+      - \${CONFIG:?}/${name}:/config
 ${seen}
     ports:
       - "${port}:${port}"
@@ -67,7 +67,7 @@ export const guides: Record<string, Guide> = {
     image: cy01/blackhole:latest
 ${who}
     volumes:
-      - ./decypharr:/app
+      - \${CONFIG:?}/decypharr:/app
 ${shares}
     ports:
       - "8282:8282"
@@ -88,8 +88,8 @@ ${fuse}
     image: rogerfar/rdtclient:latest
 ${who}
     volumes:
-      - ./rdtclient/db:/data/db
-      - ./rdtclient/downloads:/data/downloads
+      - \${CONFIG:?}/rdtclient/db:/data/db
+      - \${CONFIG:?}/rdtclient/downloads:/data/downloads
     ports:
       - "6500:6500"
     restart: unless-stopped`,
@@ -104,7 +104,7 @@ ${who}
   torbox_mount: {
     name: "TorBox WebDAV", links: [["Get your API key", "https://torbox.app/settings"], ["rclone's documentation", "https://rclone.org/webdav/"]],
     before: [
-      "Create the mount folder on your server, such as `/srv/mounts/torbox-webdav`, and a folder named `rclone` beside `compose.yaml`.",
+      "Create the mount folder on your server, such as `/srv/mounts/torbox-webdav`, and `/srv/config/rclone`.",
       "Run `docker compose run --rm torbox-webdav config`. Add a new remote named `torbox`, of the type `webdav`, with the address `https://webdav.torbox.app` and the vendor `other`. The username is `torbox` and the password is your API key.",
     ],
     docker: `  torbox-webdav:
@@ -114,7 +114,7 @@ ${who}
       --uid \${PUID:-1000} --gid \${PGID:-1000} --umask 022
       --dir-cache-time 5m --vfs-read-chunk-size 16M
     volumes:
-      - ./rclone:/config/rclone
+      - \${CONFIG:?}/rclone:/config/rclone
 ${shares}
 ${fuse}
     restart: unless-stopped`,
@@ -144,9 +144,9 @@ ${fuse}
     docker: `  rats-search: # has no sign-in, so its port isn't published
     build: https://github.com/librats/rats-search.git
     volumes:
-      - ./rats-search:/data
+      - \${CONFIG:?}/rats-search:/data
     restart: unless-stopped`,
-    steps: ["Start it once, so that it creates `rats-search/rats.json`, then stop it.", 'In that file, set `"restApi": true`. To keep its collection to yourself, also set `"databaseSharing": false`.', "Start it again. It needs hours or days to collect enough torrents to be useful."],
+    steps: ["Start it once, so that it creates `/srv/config/rats-search/rats.json`, then stop it.", 'In that file, set `"restApi": true`. To keep its collection to yourself, also set `"databaseSharing": false`.', "Start it again. It needs hours or days to collect enough torrents to be useful."],
     note: "It joins the BitTorrent network itself, so others there see your address. Think about running it behind a VPN. It works best beside another indexer.",
   },
   byparr: {
@@ -207,9 +207,9 @@ ${fuse}
       SECRET_KEY: "\${SILO_SECRET_KEY:?Set SILO_SECRET_KEY in .env}"
       ENABLE_REDIS: "true"
     volumes:
-      - ./silo/config:/config
-      - ./silo/transcode:/tmp/silo-transcode
-      - ./silo/downloads:/tmp/silo-download-artifacts
+      - \${CONFIG:?}/silo/config:/config
+      - \${CONFIG:?}/silo/transcode:/tmp/silo-transcode
+      - \${CONFIG:?}/silo/downloads:/tmp/silo-download-artifacts
 ${seen}
     ports:
       - "8090:8080"
@@ -224,7 +224,7 @@ ${seen}
     image: lscr.io/linuxserver/bazarr:latest
 ${who}
     volumes:
-      - ./bazarr:/config
+      - \${CONFIG:?}/bazarr:/config
 ${writes}
     ports:
       - "6767:6767"
@@ -240,7 +240,7 @@ ${writes}
     user: "\${PUID:-1000}:\${PGID:-1000}"
     environment: { TZ: "\${TZ:-Etc/UTC}", NTFY_LISTEN_HTTP: ":8080", NTFY_CACHE_FILE: /data/cache.db }
     volumes:
-      - ./ntfy:/data
+      - \${CONFIG:?}/ntfy:/data
     ports:
       - "2586:8080"
     restart: unless-stopped`,
@@ -253,7 +253,7 @@ ${writes}
     image: caronc/apprise:latest
     environment: { PUID: "\${PUID:-1000}", PGID: "\${PGID:-1000}", TZ: "\${TZ:-Etc/UTC}", APPRISE_STATEFUL_MODE: simple }
     volumes:
-      - ./apprise:/config
+      - \${CONFIG:?}/apprise:/config
     ports:
       - "8000:8000"
     restart: unless-stopped`,
@@ -266,7 +266,7 @@ const groups: [string, string[]][] = [["Debrid Services", ["torbox", "realdebrid
 
 // The same instructions as a page for the repository.
 export function page() {
-  const out = ["# Set up each service", "", "The setup wizard shows the same instructions. The Docker examples go under `services:` in the `compose.yaml` from [Install Cachearr](install.md) and use its `.env`. In a Compose file of your own, replace `${LIBRARY}` and `${MOUNTS}` with your folders.", "", "<!-- Made from web/src/guides.ts. Change it there, then run: UPDATE=1 npm test -->"];
+  const out = ["# Set up each service", "", "The setup wizard shows the same instructions. The Docker examples go under `services:` in the `compose.yaml` from [Install Cachearr](install.md) and use its `.env`. In a Compose file of your own, replace `${CONFIG:?}`, `${LIBRARY}` and `${MOUNTS}` with your folders. Create a container's folder in `/srv/config` before its first start, or Docker creates it as root.", "", "<!-- Made from web/src/guides.ts. Change it there, then run: UPDATE=1 npm test -->"];
   for (const [title, types] of groups) {
     out.push("", `## ${title}`);
     for (const g of types.map((t) => guides[t]!)) {

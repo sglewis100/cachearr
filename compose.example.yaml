@@ -7,7 +7,7 @@ services:
     environment:
       TZ: ${TZ:-Etc/UTC}
     volumes:
-      - ./data:/data
+      - ${CONFIG:?Set CONFIG in .env}/cachearr:/data
       - type: bind # Cachearr's links, which your media server reads
         source: ${LIBRARY:?Set LIBRARY in .env}
         target: /library

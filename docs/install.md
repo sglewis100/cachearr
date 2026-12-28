@@ -2,15 +2,16 @@
 
 These steps start from nothing and end with a movie playing. You need a Linux server with Docker and Docker Compose, and an account with TorBox, Real-Debrid or AllDebrid. Real-Debrid and AllDebrid are for personal use and don't allow dedicated, VPS or cloud servers.
 
-## The three folders
+## The four folders
 
 | On your server | In the containers | What it holds | Who needs it |
 |---|---|---|---|
+| `/srv/config` | `/config`, `/data` or `/app` | Each container's settings, such as `/srv/config/prowlarr`. Cachearr's database and keys are in `/srv/config/cachearr` | Each container, only its own |
 | `/srv/library` | `/library` | Cachearr's links, in `movies` and `shows` | Cachearr, media servers |
 | `/srv/mounts` | `/mounts` | Your debrid mounts, such as `/mounts/torbox` | Cachearr, Decypharr, media servers |
 | `/srv/backup` | `/backup` | Backups of Cachearr itself, best on another disk | Cachearr |
 
-The folders on your server can be anywhere. **The paths inside the containers must be the same everywhere.** Each link in `/library` holds the full path of its file in `/mounts`, and your media server follows that path by itself. If its paths differ, titles show up but don't play.
+The folders on your server can be anywhere. **The `/library` and `/mounts` paths inside the containers must be the same everywhere.** Each link in `/library` holds the full path of its file in `/mounts`, and your media server follows that path by itself. If its paths differ, titles show up but don't play.
 
 ## 1. Run the setup script
 
@@ -70,7 +71,7 @@ Add a movie in Cachearr. It should go from searching to ready in under a minute 
 
 ## Install by hand
 
-1. Create the three folders, and one for Cachearr with a `data`, `prowlarr` and `decypharr` folder in it. They must belong to the user in `.env`. If Docker has to create them, they belong to root and Cachearr can't write there.
+1. Create the four folders, and `cachearr`, `prowlarr` and `decypharr` in `/srv/config`. They must belong to the user in `.env`. If Docker has to create them, they belong to root and Cachearr can't write there. Create `/srv/cachearr` for the next two files.
 2. Save [compose.stack.example.yaml](../compose.stack.example.yaml) as `compose.yaml` and [.env.example](../.env.example) as `.env`. If you already run Prowlarr and Decypharr, use [compose.example.yaml](../compose.example.yaml) instead, and set `MOUNTS` to the folder one level above your mounts.
 3. Fill in `.env`. The number of your user is what `id` shows.
 4. Add any other service from [Set up each service](services.md). Create its folder first.
@@ -93,7 +94,17 @@ See [Reverse proxy](reverse-proxy.md). Don't open port 8484 to the internet dire
 docker compose pull && docker compose up -d
 ```
 
-Everything is kept in `data`. Back up the whole folder, or use App Backups in Cachearr with `/backup`. `secret.key` unlocks your saved API keys, and without it they have to be entered again.
+Everything is kept in `/srv/config/cachearr`. Back up the whole folder, or use App Backups in Cachearr with `/backup`. `secret.key` unlocks your saved API keys, and without it they have to be entered again.
+
+Updates never change `compose.yaml`, so what you add to it stays. Running `setup.sh` again in the same folder does replace it, and keeps a copy. To add things of your own that the script leaves alone, put them in `compose.override.yaml` beside it. Docker Compose reads both:
+
+```yaml
+services:
+  prowlarr:
+    mem_limit: 512m
+  something-else:
+    image: example/something-else:latest
+```
 
 ## Start over
 
@@ -103,4 +114,4 @@ This removes the containers. Your debrid account isn't changed.
 docker compose down
 ```
 
-Then delete `~/cachearr` and what's in `/srv/library`. Leave `/srv/mounts` alone until `ls` shows it's empty: while a mount is still there, deleting from it deletes from your debrid account.
+Then delete `/srv/cachearr`, the folders of these containers in `/srv/config`, and what's in `/srv/library`. Leave `/srv/mounts` alone until `ls` shows it's empty: while a mount is still there, deleting from it deletes from your debrid account.

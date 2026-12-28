@@ -51,7 +51,7 @@ snippet() {
     image: cy01/blackhole:latest
     environment: { PUID: "${PUID:-1000}", PGID: "${PGID:-1000}", TZ: "${TZ:-Etc/UTC}" }
     volumes:
-      - ./decypharr:/app
+      - ${CONFIG:?}/decypharr:/app
       - type: bind
         source: ${MOUNTS}
         target: /mounts
@@ -69,8 +69,8 @@ YAML
     image: rogerfar/rdtclient:latest
     environment: { PUID: "${PUID:-1000}", PGID: "${PGID:-1000}", TZ: "${TZ:-Etc/UTC}" }
     volumes:
-      - ./rdtclient/db:/data/db
-      - ./rdtclient/downloads:/data/downloads
+      - ${CONFIG:?}/rdtclient/db:/data/db
+      - ${CONFIG:?}/rdtclient/downloads:/data/downloads
     ports:
       - "6500:6500"
     restart: unless-stopped
@@ -84,7 +84,7 @@ YAML
       --uid ${PUID:-1000} --gid ${PGID:-1000} --umask 022
       --dir-cache-time 5m --vfs-read-chunk-size 16M
     volumes:
-      - ./rclone:/config/rclone
+      - ${CONFIG:?}/rclone:/config/rclone
       - type: bind
         source: ${MOUNTS}
         target: /mounts
@@ -100,7 +100,7 @@ YAML
     image: lscr.io/linuxserver/prowlarr:latest
     environment: { PUID: "${PUID:-1000}", PGID: "${PGID:-1000}", TZ: "${TZ:-Etc/UTC}" }
     volumes:
-      - ./prowlarr:/config
+      - ${CONFIG:?}/prowlarr:/config
     ports:
       - "9696:9696"
     restart: unless-stopped
@@ -111,7 +111,7 @@ YAML
     image: lscr.io/linuxserver/jackett:latest
     environment: { PUID: "${PUID:-1000}", PGID: "${PGID:-1000}", TZ: "${TZ:-Etc/UTC}" }
     volumes:
-      - ./jackett:/config
+      - ${CONFIG:?}/jackett:/config
     ports:
       - "9117:9117"
     restart: unless-stopped
@@ -122,7 +122,7 @@ YAML
     image: lscr.io/linuxserver/nzbhydra2:latest
     environment: { PUID: "${PUID:-1000}", PGID: "${PGID:-1000}", TZ: "${TZ:-Etc/UTC}" }
     volumes:
-      - ./nzbhydra2:/config
+      - ${CONFIG:?}/nzbhydra2:/config
     ports:
       - "5076:5076"
     restart: unless-stopped
@@ -132,7 +132,7 @@ YAML
   rats-search: # has no sign-in, so its port isn't published
     build: https://github.com/librats/rats-search.git
     volumes:
-      - ./rats-search:/data
+      - ${CONFIG:?}/rats-search:/data
     restart: unless-stopped
 YAML
     ;;
@@ -151,7 +151,7 @@ YAML
     image: lscr.io/linuxserver/plex:latest
     environment: { PUID: "${PUID:-1000}", PGID: "${PGID:-1000}", TZ: "${TZ:-Etc/UTC}", VERSION: docker, PLEX_CLAIM: "${PLEX_CLAIM:-}" }
     volumes:
-      - ./plex:/config
+      - ${CONFIG:?}/plex:/config
       - ${LIBRARY}:/library:ro
       - ${MOUNTS}:/mounts:ro,rslave
     ports:
@@ -164,7 +164,7 @@ YAML
     image: lscr.io/linuxserver/emby:latest
     environment: { PUID: "${PUID:-1000}", PGID: "${PGID:-1000}", TZ: "${TZ:-Etc/UTC}" }
     volumes:
-      - ./emby:/config
+      - ${CONFIG:?}/emby:/config
       - ${LIBRARY}:/library:ro
       - ${MOUNTS}:/mounts:ro,rslave
     ports:
@@ -177,7 +177,7 @@ YAML
     image: lscr.io/linuxserver/jellyfin:latest
     environment: { PUID: "${PUID:-1000}", PGID: "${PGID:-1000}", TZ: "${TZ:-Etc/UTC}" }
     volumes:
-      - ./jellyfin:/config
+      - ${CONFIG:?}/jellyfin:/config
       - ${LIBRARY}:/library:ro
       - ${MOUNTS}:/mounts:ro,rslave
     ports:
@@ -196,9 +196,9 @@ YAML
       SECRET_KEY: "${SILO_SECRET_KEY:?Set SILO_SECRET_KEY in .env}"
       ENABLE_REDIS: "true"
     volumes:
-      - ./silo/config:/config
-      - ./silo/transcode:/tmp/silo-transcode
-      - ./silo/downloads:/tmp/silo-download-artifacts
+      - ${CONFIG:?}/silo/config:/config
+      - ${CONFIG:?}/silo/transcode:/tmp/silo-transcode
+      - ${CONFIG:?}/silo/downloads:/tmp/silo-download-artifacts
       - ${LIBRARY}:/library:ro
       - ${MOUNTS}:/mounts:ro,rslave
     ports:
@@ -211,7 +211,7 @@ YAML
     image: lscr.io/linuxserver/bazarr:latest
     environment: { PUID: "${PUID:-1000}", PGID: "${PGID:-1000}", TZ: "${TZ:-Etc/UTC}" }
     volumes:
-      - ./bazarr:/config
+      - ${CONFIG:?}/bazarr:/config
       - ${LIBRARY}:/library
       - ${MOUNTS}:/mounts:ro,rslave
     ports:
@@ -226,7 +226,7 @@ YAML
     user: "${PUID:-1000}:${PGID:-1000}"
     environment: { TZ: "${TZ:-Etc/UTC}", NTFY_LISTEN_HTTP: ":8080", NTFY_CACHE_FILE: /data/cache.db }
     volumes:
-      - ./ntfy:/data
+      - ${CONFIG:?}/ntfy:/data
     ports:
       - "2586:8080"
     restart: unless-stopped
@@ -237,7 +237,7 @@ YAML
     image: caronc/apprise:latest
     environment: { PUID: "${PUID:-1000}", PGID: "${PGID:-1000}", TZ: "${TZ:-Etc/UTC}", APPRISE_STATEFUL_MODE: simple }
     volumes:
-      - ./apprise:/config
+      - ${CONFIG:?}/apprise:/config
     ports:
       - "8000:8000"
     restart: unless-stopped
@@ -275,10 +275,10 @@ title "Set up Cachearr"
 say "This asks about each service, then writes a compose.yaml. Press Enter for the answer in [brackets]."
 say "Containers you already have are only looked at. Nothing about them is changed."
 
-title "Where should Cachearr live?"
-say "Each new container keeps its settings in a folder here."
-dir=$home/cachearr k=2
-while [ -e "$dir/compose.yaml" ] || [ -e "$dir/compose.yml" ] || [ -e "$dir/docker-compose.yml" ] || known 4 "$(basename "$dir")"; do dir=$home/cachearr-$k; k=$((k + 1)); done
+title "Where should the compose file go?"
+say "The folder also gets .env and next-steps.txt."
+dir=/srv/cachearr k=2
+while [ -e "$dir/compose.yaml" ] || [ -e "$dir/compose.yml" ] || [ -e "$dir/docker-compose.yml" ] || known 4 "$(basename "$dir")"; do dir=/srv/cachearr-$k; k=$((k + 1)); done
 plain='^/[A-Za-z0-9._/-]*[A-Za-z0-9_-]$' # nothing that means something else in .env or compose.yaml
 suggested=$dir
 while :; do
@@ -292,7 +292,10 @@ while :; do
   other=$(printf '%s\n' "$containers" | awk -F'|' -v p="$project" -v d="$dir" '$4 == p && $5 != d {print $5; exit}')
   if [ -n "$other" ]; then say "The containers in $other already use the name $project. Choose a folder with another name."; continue; fi
   if [ -e "$dir/docker-compose.yml" ] || [ -e "$dir/compose.yml" ]; then say "That folder already has a compose file of its own. Choose another one."; continue; fi
-  if [ -e "$dir/compose.yaml" ]; then yes_no "That folder already has a compose.yaml. Replace it? A copy of the old one is kept" n || continue; fi
+  if [ -e "$dir/compose.yaml" ]; then
+    say "That folder already has a compose.yaml. Anything you added to it yourself won't be in the new one, but a copy is kept."
+    yes_no "Replace it" n || continue
+  fi
   break
 done
 
@@ -415,8 +418,18 @@ folder() { # folder NAME "Question" default
   done
   printf -v "$1" '%s' "$answer"
 }
+# from a file this script wrote here before
+before() { sed -n "s#^$1=\(/.*\)#\1#p" "$dir/.env" 2>/dev/null | head -1 || true; }
+config_before=$(before CONFIG) old=$(before LIBRARY)
+library_default=${old:-$library_default}
+old=$(before MOUNTS)
+mounts_now=$mounts_default mounts_default=${old:-$mounts_default}
+backup_default=$(before BACKUP)
 title "Folders on this server"
-say "They can be anywhere. Inside the containers they're always /library, /mounts and /backup, so every path matches."
+say "They can be anywhere. Inside the containers, the last three are always /library, /mounts and /backup, so every path matches."
+say
+say "Config: each new container keeps its settings here, in a folder of its own, such as prowlarr."
+folder CONFIG "Config folder" "${config_before:-/srv/config}"
 while :; do
   say
   say "Library: where Cachearr puts a link to each file. Your media server reads it."
@@ -427,13 +440,14 @@ while :; do
   fi
   say
   say "Mounts: the folder that holds your debrid mounts, one level above each of them."
-  if [ -n "$mounts_default" ]; then say "Your debrid mounts are in $mounts_default now."; fi
+  if [ -n "$mounts_now" ]; then say "Your debrid mounts are in $mounts_now now."; fi
   folder MOUNTS "Mounts folder" "${mounts_default:-/srv/mounts}"
   case $LIBRARY/ in "$MOUNTS"/*) say "The library can't be inside the mounts folder."; continue ;; esac
+  case $CONFIG/ in "$LIBRARY"/* | "$MOUNTS"/*) say "The config folder ($CONFIG) can't be inside these."; continue ;; esac
   case $MOUNTS/ in "$LIBRARY"/*) say "The mounts can't be inside the library folder."; continue ;; esac
   say
   say "Backup: where Cachearr can keep backups of itself. Best on another disk."
-  folder BACKUP "Backup folder" "/srv/backup"
+  folder BACKUP "Backup folder" "${backup_default:-/srv/backup}"
   break
 done
 
@@ -521,13 +535,25 @@ free_name() {
 }
 me=$(free_name cachearr)
 
+# Two containers can't share one settings folder. So a folder that another container uses gets a number too.
+elsewhere=$(docker ps -aq | xargs -r docker inspect --format '{{$d := index .Config.Labels "com.docker.compose.project.working_dir"}}{{range .Mounts}}{{.Source}}|{{$d}}{{"\n"}}{{end}}' 2>/dev/null | awk -F'|' -v d="$dir" '$1 != "" && $2 != d {print $1}' || true)
+config_name() {
+  local name=$1 k=2
+  while grep -qE "^$CONFIG/${name//./\\.}(/|\$)" <<<"$elsewhere"; do name=$1-$k; k=$((k + 1)); done
+  printf '%s' "$name"
+}
+kept='' # folders that already have settings in them
+
 # --- compose.yaml ---
 
 out=$(mktemp) env=$(mktemp)
 trap 'rm -f "$out" "$env"' EXIT
-folders=data # to create for the containers' own files
+my_config=$(config_name "$me")
+folders=$my_config # to create in $CONFIG
 {
   say "# Made by Cachearr's setup.sh. The folders, ports and user are in .env."
+  say "# Running the script here again replaces this file. Put your own additions in compose.override.yaml beside it:"
+  say "# Docker Compose reads both, and the script leaves that one alone."
   say "services:"
   say "  $me:"
   cat <<'YAML'
@@ -536,7 +562,7 @@ folders=data # to create for the containers' own files
     environment:
       TZ: ${TZ:-Etc/UTC}
     volumes:
-      - ./data:/data
+      - ${CONFIG:?Set CONFIG in .env}/@config@:/data
       - type: bind # Cachearr's links, which your media server reads
         source: ${LIBRARY:?Set LIBRARY in .env}
         target: /library
@@ -564,17 +590,18 @@ YAML
     for net in $joined; do say "      - $net"; done
   fi
   say "    restart: unless-stopped"
-} >"$out"
+} | sed "s#@config@#$my_config#" >"$out"
 
 pages='' # name|address in a browser
 joins() { # adds the networks of the existing containers to a service
   if [ -z "$joined" ]; then printf '%s\n' "$1"; else printf '%s\n' "$1" | sed "s#^    restart:#    networks: [default, ${joined// /, }]\\n&#"; fi
 }
 add() { # add type service "Name"
-  local type=$1 svc name=$3 text old inside usual
+  local type=$1 svc cfg name=$3 text old inside usual
   svc=$(free_name "$2")
+  cfg=$(config_name "$svc")
   old=$(field "$type" 3) inside=$(field "$type" 4) usual=$(field "$type" 5)
-  text=$(snippet "$type" | sed "s#^  $old:#  $svc:#; s#- \./$old\([:/]\)#- ./$svc\1#")
+  text=$(snippet "$type" | sed "s#^  $old:#  $svc:#; s#- \${CONFIG:?}/$old\([:/]\)#- \${CONFIG:?}/$cfg\1#")
   if [ "$usual" != 0 ]; then
     choose_port "$name" "$usual"
     text=$(printf '%s\n' "$text" | sed "s#- \"$usual:#- \"$port:#")
@@ -589,7 +616,7 @@ add() { # add type service "Name"
     if [[ $byparr == *host.docker.internal* ]]; then text=$(printf '%s\n' "$text" | sed 's#^    restart:#    extra_hosts: ["host.docker.internal:host-gateway"]\n&#'); fi ;;
   esac
   printf '\n%s\n' "$text" >>"$out"
-  folders="$folders $(printf '%s\n' "$text" | sed -n 's#^ *- \./\([^:]*\):.*#\1#p' | tr '\n' ' ')"
+  folders="$folders $(printf '%s\n' "$text" | sed -n 's#^ *- \${CONFIG:?}/\([^:]*\):.*#\1#p' | tr '\n' ' ')"
   if [ "$type" = byparr ]; then byparr=http://$svc:$inside; return; fi
   if [ "$inside" != 0 ]; then addresses="$addresses$name|http://$svc:$inside"$'\n'; fi
 }
@@ -621,6 +648,7 @@ if has_new silo; then # what Silo has encrypted needs the same key forever
 fi
 {
   say "# Folders on this server"
+  say "CONFIG=$CONFIG"
   say "LIBRARY=$LIBRARY"
   say "MOUNTS=$MOUNTS"
   say "BACKUP=$BACKUP"
@@ -639,6 +667,8 @@ docker compose -p "$project" --env-file "$env" -f "$out" config -q || die "Docke
 title "Ready to write"
 say "  $dir/compose.yaml"
 say "  $dir/.env"
+for f in $folders; do if [ -z "$config_before" ] && [ -n "$(ls -A "$CONFIG/$f" 2>/dev/null)" ]; then kept="$kept $CONFIG/$f"; fi; done
+if [ -n "$kept" ]; then say "${y}These already have settings in them, which the new containers will use:$n$kept"; fi
 yes_no "Write them, and create the folders that don't exist yet" y || die "Stopped. Nothing was written."
 
 # make folder...: creates missing ones for the chosen user. What exists is left as it is.
@@ -655,8 +685,8 @@ make() {
     fi
   done
 }
-make "$dir"
-for f in $folders; do case $f in */*) make "$dir/${f%%/*}" ;; esac; make "$dir/$f"; done
+make "$dir" "$CONFIG"
+for f in $folders; do case $f in */*) make "$CONFIG/${f%%/*}" ;; esac; make "$CONFIG/$f"; done
 make "$LIBRARY" "$LIBRARY/movies" "$LIBRARY/shows" "$MOUNTS" "$BACKUP"
 if has_new torbox_mount; then make "$MOUNTS/torbox-webdav"; fi
 stamp=$(date +%Y%m%d-%H%M%S)

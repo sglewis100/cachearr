@@ -21,7 +21,7 @@ services:
     <<: *decypharr
     container_name: decypharr-realdebrid
     volumes:
-      - ./decypharr-realdebrid:/app
+      - ${CONFIG:?Set CONFIG in .env}/decypharr-realdebrid:/app
       - type: bind
         source: ${MOUNTS:?Set MOUNTS in .env}
         target: /mounts
@@ -33,7 +33,7 @@ services:
     <<: *decypharr
     container_name: decypharr-alldebrid
     volumes:
-      - ./decypharr-alldebrid:/app
+      - ${CONFIG:?Set CONFIG in .env}/decypharr-alldebrid:/app
       - type: bind
         source: ${MOUNTS:?Set MOUNTS in .env}
         target: /mounts
