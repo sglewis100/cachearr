@@ -202,3 +202,33 @@ func TestOneMountDown(t *testing.T) {
 		t.Errorf("%q %q", h.details(id).Copy.Health, h.health().Trouble)
 	}
 }
+
+// A Decypharr goes on listing what was on a service that's been taken out of it. That's no use to the others.
+func TestLeftoversAreIgnored(t *testing.T) {
+	main := film("2160p.WEB-DL.H265-MAIN", "a", true, true)
+	for _, folder := range []bool{false, true} { // by its service's name, or by the service's folder
+		h := newHome(t, main)
+		h.w.Fill(main)
+		if folder {
+			os.MkdirAll(filepath.Join(h.w.Mount, "torbox"), 0o755)
+		} else {
+			h.w.Set(func(w *fake.World) { w.On = map[string]string{main.Title: "rd"} })
+		}
+		list, err := h.conn.Ready(t.Context(), adapter.Mount)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := list[0].Service.(adapter.Mounter)
+		if dir, err := m.Find(t.Context(), hash("a"), main.Title, true); dir != "" || err != nil {
+			t.Error(folder, dir, err)
+		}
+		if folder {
+			os.Symlink(h.folderOf(main.Title), filepath.Join(h.w.Mount, "torbox", main.Title))
+		} else {
+			h.w.Set(func(w *fake.World) { w.On[main.Title] = "torbox" })
+		}
+		if dir, err := m.Find(t.Context(), hash("a"), main.Title, true); dir == "" || err != nil {
+			t.Error(folder, dir, err)
+		}
+	}
+}

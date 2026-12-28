@@ -110,6 +110,30 @@ func (d *client) Locate(ctx context.Context, hash, title string) (string, string
 	return dir, "", err
 }
 
+// leftover reports whether an item belongs to a debrid service that was taken out of Decypharr. It goes on
+// listing those, but they can't be read. Beside __all__ there's a folder for each service that's in use.
+func (d *client) leftover(ctx context.Context, item, on string) (bool, error) {
+	known, folders := on == "", 0
+	for _, name := range d.names {
+		if name == "" {
+			continue
+		}
+		known = known || strings.EqualFold(name, on)
+		if there, err := files.Exists(ctx, filepath.Join(d.mount, name)); err != nil {
+			return false, &remote.Outage{Message: "The mount can't be read."}
+		} else if !there {
+			continue
+		}
+		folders++
+		if there, err := files.Exists(ctx, filepath.Join(d.mount, name, item)); err != nil {
+			return false, &remote.Outage{Message: "The mount can't be read."}
+		} else if there {
+			return false, nil
+		}
+	}
+	return !known || folders > 0, nil
+}
+
 func (d *client) find(ctx context.Context, hash, title string, thorough bool) (dir, on string, _ error) {
 	word := ""
 	for _, w := range strings.FieldsFunc(title, func(r rune) bool {
@@ -130,6 +154,9 @@ func (d *client) find(ctx context.Context, hash, title string, thorough bool) (d
 			}
 			for _, e := range l.Entries {
 				if e.Dir && strings.EqualFold(e.Hash, hash) && filepath.Base(e.Name) == e.Name {
+					if gone, err := d.leftover(ctx, e.Name, e.On); err != nil || gone {
+						return "", "", err
+					}
 					return filepath.Join(d.Root(), e.Name), e.On, nil
 				}
 			}

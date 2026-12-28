@@ -62,6 +62,17 @@ func List(ctx context.Context, dir string) ([]string, error) {
 	})
 }
 
+// Exists reports whether something is there.
+func Exists(ctx context.Context, path string) (bool, error) {
+	return try(ctx, 30*time.Second, func() (bool, error) {
+		_, err := os.Lstat(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
+		return err == nil, err
+	})
+}
+
 // Walk lists the files under dir, up to three folders deep, with names relative to dir.
 func Walk(ctx context.Context, dir string) ([]adapter.File, error) {
 	return try(ctx, 30*time.Second, func() ([]adapter.File, error) {
