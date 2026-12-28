@@ -12,6 +12,7 @@ import { Requests, usePending } from "./requests";
 import { Notifications, useUnread } from "./inbox";
 import { Settings, SettingsTop } from "./settings";
 import { Services } from "./services";
+import { Wizard } from "./wizard";
 import { show, startAppearance } from "./skins";
 import { follow, Logo, Problem, reveal, useAction } from "./ui";
 import { Leaving, unsaved } from "./unsaved";
@@ -73,12 +74,13 @@ function App() {
 
   if (error) return <main className="entry"><Logo /><Problem>{error}</Problem><button onClick={load}>Try again</button></main>;
   if (!status || me === undefined) return null;
-  if (!me) return <Entry key={String(status.setupRequired)} setup={status.setupRequired} onDone={(u) => { setStatus({ ...status, setupRequired: false }); setMe(u); }} />;
+  if (!me) return <Entry key={String(status.setupRequired)} setup={status.setupRequired} onDone={(u) => { if (status.setupRequired) move("/wizard"); setStatus({ ...status, setupRequired: false }); setMe(u); }} />;
 
   const go = (p: string) => guard(() => move(p));
   const allowed = pages.filter((p) => !p.need || me.permissions?.includes(p.need));
   const one = /^\/(movies|shows|settings\/users)\/[A-Z0-9]+$/.test(path); // the page of one title or person
   const page = allowed.find((p) => p.path === path || ((one || p.path === "/settings" || p.path === "/settings/services") && path.startsWith(p.path + "/")));
+  if (path === "/wizard" && me.permissions?.includes("system.manage")) return <Wizard go={go} />;
   return <><Shell {...{ me, status, setMe, setStatus, go, guard, allowed, page, path }} />{leaving && <Leaving onStay={() => setLeaving(undefined)} onLeave={() => { setLeaving(undefined); leaving(); }} />}</>;
 }
 

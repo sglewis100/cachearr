@@ -32,6 +32,7 @@ type plex struct{ c *remote.Client }
 
 type section struct {
 	Key      string `json:"key"`
+	Title    string `json:"title"`
 	Type     string `json:"type"`
 	Location []struct {
 		Path string `json:"path"`
@@ -87,6 +88,82 @@ func (p *plex) Refresh(ctx context.Context, folder string) error {
 		}
 	}
 	return Uncovered("Plex", folder)
+}
+
+// prefs reads settings by name. Plex gives some values as text, some as numbers and some as true or false.
+func (p *plex) prefs(ctx context.Context, path string) (map[string]string, error) {
+	var r struct {
+		C *struct {
+			List []struct {
+				ID    string `json:"id"`
+				Value any    `json:"value"`
+			} `json:"Setting"`
+		} `json:"MediaContainer"`
+	}
+	if err := p.c.Need(p.c.JSON(ctx, "GET", path, nil, &r)); err != nil {
+		return nil, err
+	}
+	if r.C == nil {
+		return nil, &remote.Outage{Message: "Plex sent a reply Cachearr doesn't understand."}
+	}
+	out := map[string]string{}
+	for _, s := range r.C.List {
+		out[s.ID] = fmt.Sprint(s.Value)
+	}
+	return out, nil
+}
+
+// Some work needs both the server's setting and the library's. The server's says when, or never.
+var plexWork = []struct{ server, library, name string }{
+	{"GenerateBIFBehavior", "enableBIFGeneration", "Generate video preview thumbnails"},
+	{"GenerateIntroMarkerBehavior", "enableIntroMarkerGeneration", "Generate intro video markers"},
+	{"GenerateCreditsMarkerBehavior", "enableCreditsMarkerGeneration", "Generate credits video markers"},
+	{"GenerateAdMarkerBehavior", "enableAdMarkerGeneration", "Generate ad video markers"},
+	{"GenerateVADBehavior", "enableVoiceActivityGeneration", "Generate voice activity data"},
+}
+
+func on(v string) bool { return v == "true" || v == "1" }
+
+func (p *plex) Inspect(ctx context.Context) ([]string, []adapter.MediaLibrary, error) {
+	list, status, err := p.sections(ctx)
+	if status == 401 || status == 403 {
+		return nil, nil, &remote.Outage{Message: "Plex didn't accept the token."}
+	}
+	if err := p.c.Need(status, err); err != nil {
+		return nil, nil, err
+	}
+	server, err := p.prefs(ctx, "/:/prefs")
+	if err != nil {
+		return nil, nil, err
+	}
+	var wide []string
+	if v := server["GenerateChapterThumbBehavior"]; v != "" && v != "never" {
+		wide = append(wide, "Generate chapter thumbnails")
+	}
+	if on(server["ButlerTaskDeepMediaAnalysis"]) {
+		wide = append(wide, "Perform extensive media analysis during maintenance")
+	}
+	if on(server["autoEmptyTrash"]) {
+		wide = append(wide, "Empty trash automatically after every scan")
+	}
+	var out []adapter.MediaLibrary
+	for _, s := range list {
+		l := adapter.MediaLibrary{Name: s.Title}
+		for _, x := range s.Location {
+			l.Folders = append(l.Folders, x.Path)
+		}
+		own, err := p.prefs(ctx, "/library/sections/"+url.PathEscape(s.Key)+"/prefs")
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, w := range plexWork {
+			if v := server[w.server]; v != "" && v != "never" && on(own[w.library]) {
+				l.Risky = append(l.Risky, w.name)
+			}
+		}
+		out = append(out, l)
+	}
+	return wide, out, nil
 }
 
 func (p *plex) Playing(ctx context.Context) ([]adapter.Playing, error) {

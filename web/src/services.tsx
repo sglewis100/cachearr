@@ -3,6 +3,8 @@ import { api, useApi, type Adapter, type Health, type Integration, type LibraryS
 import { servicePage, SetupNote } from "./movies";
 import { anotherDecypharr, MountUse, type Start } from "./mounts";
 import { ConnectBazarr } from "./subtitles";
+import { guides } from "./guides";
+import { Instructions, ServerCheck } from "./instructions";
 import { Address, PageDefault, ChannelDialog, TestButton, type Channels } from "./notices";
 import { AdapterField, Check, Confirm, Dialog, HealthNote, Input, moment, Problem, StatusMark, Tabs, useAction } from "./ui";
 
@@ -75,6 +77,7 @@ export function Services({ me, path, go }: { me: User; path: string; go: (p: str
           {k.kind === "storage" && of(k.kind).length > 0 && <button className="primary" onClick={() => go("/settings/backups")}>Set up backups</button>}
           {k.kind === "manager" && of(k.kind).length > 0 && <button className="primary" onClick={() => go("/settings/import")}>Choose what to import</button>}
           {k.kind === "subtitles" && of(k.kind).length > 0 && <ConnectBazarr />}
+          {k.kind === "media_server" && of(k.kind).length > 0 && <ServerCheck />}
           {k.kind === "mount" && find("decypharr") && <MountUse saved={of("mount")} onOwn={(start) => setOpen({ adapter: find("decypharr")!, start })} />}
         </section>
       ))}
@@ -108,7 +111,8 @@ function Notices({ channel: c, on }: { channel?: Channels["channels"][number]; o
   );
 }
 
-function ServiceForm({ adapter, saved, start, onClose, onSaved }: { adapter: Adapter; saved?: Integration; start?: Start; onClose: () => void; onSaved: () => void }) {
+// The wizard shows it in the page, with the instructions above it.
+export function ServiceForm({ adapter, saved, start, inline, onClose, onSaved }: { adapter: Adapter; saved?: Integration; start?: Start; inline?: boolean; onClose: () => void; onSaved: () => void }) {
   const [name, setName] = useState(saved?.name ?? start?.name ?? adapter.name);
   const [enabled, setEnabled] = useState(saved?.enabled ?? true);
   const [values, setValues] = useState<Record<string, string>>(saved?.settings ?? start?.values ?? {});
@@ -117,23 +121,32 @@ function ServiceForm({ adapter, saved, start, onClose, onSaved }: { adapter: Ada
   const base = saved ? `/api/integrations/${saved.id}` : "/api/integrations";
   // An untouched or emptied secret means "keep the saved one".
   const sent = () => Object.fromEntries(Object.entries(values).filter(([k, v]) => !(v === "" && saved?.secretsSet.includes(k))));
-  return (
-    <Dialog title={saved ? `Edit ${saved.name}` : `Add ${adapter.name}`} onClose={onClose}>
-      <form onSubmit={act.submit(async () => { await api(saved ? "PATCH" : "POST", base, { ...(saved ? {} : { type: adapter.type }), name, enabled, values: sent() }); onSaved(); })}>
+  const form = (
+      <form onSubmit={act.submit(async () => {
+        const i = await api<Integration>(saved ? "PATCH" : "POST", base, { ...(saved ? {} : { type: adapter.type }), name, enabled, values: sent() });
+        if (inline) await api("POST", `/api/integrations/${i.id}/check`);
+        onSaved();
+      })}>
         {adapter.fields.map((f) => (
           <AdapterField key={f.key} field={f} value={values[f.key] === "" && saved?.secretsSet.includes(f.key) ? undefined : values[f.key]} saved={!!saved?.secretsSet.includes(f.key)} error={act.fields[f.key]}
             onChange={(v) => { setValues({ ...values, [f.key]: v }); setResult(undefined); }} />
         ))}
         <Input label="Name" value={name} onChange={setName} error={act.fields.name} />
-        <Check label="Use this service" checked={enabled} onChange={setEnabled} />
-        <div aria-live="polite">{act.busy ? <p className="muted">Working…</p> : result && <HealthNote health={result} />}</div>
+        {!inline && <Check label="Use this service" checked={enabled} onChange={setEnabled} />}
+        <div aria-live="polite">{act.busy ? <p className="muted"><span className="spinner" aria-hidden="true" />{inline ? `Checking ${adapter.name}…` : "Working…"}</p> : result && <HealthNote health={result} />}</div>
         {act.error && <Problem>{act.error}</Problem>}
         <div className="buttons">
-          <button type="submit" className="primary" disabled={act.busy}>Save</button>
+          <button type="submit" className="primary" disabled={act.busy}>{inline ? "Connect" : "Save"}</button>
           <button type="button" disabled={act.busy} onClick={() => act.run(async () => { setResult(undefined); setResult(await api<Health>("POST", base + "/test", { ...(saved ? {} : { type: adapter.type }), values: sent() })); })}>Test</button>
           <button type="button" onClick={onClose}>Cancel</button>
         </div>
       </form>
+  );
+  if (inline) return form;
+  return (
+    <Dialog title={saved ? `Edit ${saved.name}` : `Add ${adapter.name}`} onClose={onClose}>
+      {!saved && guides[adapter.type] && <details className="after"><summary>How to set up {adapter.name}</summary><Instructions type={adapter.type} /></details>}
+      {form}
     </Dialog>
   );
 }

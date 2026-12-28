@@ -63,7 +63,7 @@ section > button { width: auto; }
 .empty p { color: var(--muted); }
 
 .rows { border-top: 1px solid var(--line); }
-.rows li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1rem; padding: 0.75rem 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.rows > li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1rem; padding: 0.75rem 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .rows time { white-space: nowrap; }
 .rows.two { display: grid; grid-template-columns: 1fr 1fr; column-gap: 2.5rem; }
 .rows.counts li { padding: 0; }
@@ -374,6 +374,41 @@ ol.bullets { list-style: decimal; }
 .inbox input { flex: none; margin-top: 0.1875rem; }
 .inbox .unread { box-shadow: inset 3px 0 0 var(--accent); padding-left: 0.75rem; }
 .inbox .unread a { font-weight: 650; }
+.wizard { max-width: 68rem; margin: 0 auto; padding: 1.5rem 1.25rem 4rem; display: grid; grid-template-columns: 13rem minmax(0, 1fr); gap: 2rem 3rem; align-items: start; }
+.wizard > header { grid-column: 1 / -1; display: flex; align-items: center; gap: 0.75rem; }
+.wizard > header .logo { width: 2rem; height: 2rem; }
+.wizard > header button { margin-left: auto; }
+.wizard > section { display: grid; gap: 1.125rem; max-width: 46rem; min-width: 0; justify-items: start; }
+.wizard > section > * { max-width: 100%; }
+.wizard > section > :is(.services, .connect, .careful, .picker, .server-check, .codeblock, .quality-choice, footer) { width: 100%; }
+.wizard h1:focus { outline: none; }
+.wizard footer { display: grid; gap: 0.75rem; padding-top: 1.125rem; border-top: 1px solid var(--line); }
+.wizard-steps { display: grid; gap: 0.25rem; position: sticky; top: 1.5rem; }
+.wizard-steps button, .wizard-steps span { display: block; box-sizing: border-box; width: 100%; min-height: 0; padding: 0.5rem 0.75rem; border: 0; border-left: 3px solid var(--line); border-radius: 0; background: none; color: var(--muted); text-align: left; font-size: 0.9375rem; font-weight: 500; }
+.wizard-steps .done > * { border-left-color: var(--good); }
+.wizard-steps .done > *::after { content: "\2713" / "done"; float: right; color: var(--good); }
+.wizard-steps button[aria-current] { color: var(--text); font-weight: 650; background: var(--raised); }
+.instructions { display: grid; gap: 0.75rem; min-width: 0; }
+.instructions details { min-width: 0; } .instructions details > * + * { margin-top: 0.75rem; }
+.instructions .bullets { margin: 0; }
+.links { display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; }
+.codeblock { min-width: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+.codeblock > div { display: flex; align-items: center; gap: 0.75rem; padding: 0.375rem 0.375rem 0.375rem 0.75rem; border-bottom: 1px solid var(--line); }
+.codeblock > div > span:first-child { flex: 1; }
+.codeblock pre { margin: 0; padding: 0.75rem; overflow-x: auto; font: 0.8125rem/1.6 ui-monospace, monospace; }
+.careful { display: grid; gap: 0.5rem; padding: 1rem 1.25rem; border: 2px solid var(--warn); border-radius: 10px; background: var(--surface); }
+.careful > strong { color: var(--warn); }
+.careful .bullets, .server-check .bullets { margin: 0; }
+.server-check { display: grid; gap: 0.75rem; }
+.server-check li > div { display: grid; gap: 0.5rem; } .server-check .status { white-space: normal; }
+.quality-choice { display: grid; gap: 0.5rem; min-width: 0; padding: 0; border: 0; }
+.quality-choice label { display: flex; gap: 0.75rem; align-items: start; padding: 0.875rem 1rem; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); cursor: pointer; }
+.quality-choice label:has(:checked) { border-color: var(--accent); }
+.quality-choice label > span, .quality-choice label > span > span { display: grid; gap: 0.125rem; }
+@media (max-width: 48rem) {
+  .wizard { grid-template-columns: minmax(0, 1fr); gap: 1.25rem; }
+  .wizard-steps { display: none; } /* the line above each title says where you are */
+}
 @media (max-width: 48rem) {
   .inbox li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.25rem 0.75rem; }
   .inbox time { grid-column: 2; }

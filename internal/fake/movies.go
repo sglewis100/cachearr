@@ -469,7 +469,7 @@ func (w *World) Handler() http.Handler {
 	})
 
 	on("silo", "GET /api/v2/libraries", bearer, func(rw http.ResponseWriter, r *http.Request) {
-		send(rw, 200, obj{"items": []any{obj{"id": "7", "name": "Movies", "enabled": true, "paths": []string{w.LibraryRoot}}, obj{"id": "8", "name": "Shows", "enabled": true, "paths": []string{w.ShowRoot}}}})
+		send(rw, 200, obj{"items": []any{obj{"id": "7", "name": "Movies", "enabled": true, "paths": []string{w.LibraryRoot}}, obj{"id": "8", "name": "Shows", "enabled": true, "paths": []string{w.ShowRoot}, "intro_detection_enabled": true}}})
 	})
 	on("silo", "GET /api/v2/admin/sessions", bearer, func(rw http.ResponseWriter, r *http.Request) {
 		list := w.Watching

@@ -8,6 +8,7 @@ import { usePending } from "./requests";
 import { can, date, gb, SetupNote } from "./movies";
 import { code, type Listed } from "./shows";
 import { Paused, type Files } from "./health";
+import { Unfinished } from "./wizard";
 import { Lines, type Day } from "./lines";
 import { quality, scores } from "./filter";
 import { SaveLine, useUnsaved } from "./unsaved";
@@ -165,6 +166,7 @@ export function Home({ me, go }: { me: User; go: (p: string) => void }) {
   return (
     <>
       <header className="head"><div><h1>Home</h1></div></header>
+      {can(me, "system.manage") && <Unfinished go={go} />}
       {admin && set.data?.missing && <SetupNote me={me} missing={set.data.missing} go={go} />}
       {can(me, "library.manage") && <FileAlert me={me} go={go} />}
       {pending > 0 && <section className="setup"><h2>{pending === 1 ? "1 request is waiting" : `${pending} requests are waiting`}</h2><button onClick={() => go("/requests")}>Open requests</button></section>}

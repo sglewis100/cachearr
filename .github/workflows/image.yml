@@ -1,4 +1,4 @@
-# Tests, builds and publishes the container image when a version such as v0.5.10 is tagged.
+# Tests, builds and publishes the container image when a version such as v0.6.0 is tagged.
 name: Image
 on:
   push: { tags: ["v*"] }

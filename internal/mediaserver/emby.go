@@ -45,8 +45,41 @@ func registerJellyfin(r *adapter.Registry) {
 }
 
 type virtual struct {
-	Locations []string `json:"Locations"`
-	ItemID    string   `json:"ItemId"`
+	Name      string         `json:"Name"`
+	Locations []string       `json:"Locations"`
+	ItemID    string         `json:"ItemId"`
+	Options   map[string]any `json:"LibraryOptions"`
+}
+
+type embyWork struct{ option, name string }
+
+// Emby keeps preview thumbnails and chapter images in one setting. Jellyfin has one for each.
+var (
+	embyRisky = []embyWork{{"EnableChapterImageExtraction", "Generate video preview thumbnails"},
+		{"EnableMarkerDetection", "Generate intro video markers"}, {"EnableCreditsDetection", "Generate credits video markers"}}
+	jellyfinRisky = []embyWork{{"EnableTrickplayImageExtraction", "Enable trickplay image extraction"}, {"EnableChapterImageExtraction", "Enable chapter image extraction"}}
+)
+
+func (e *emby) Inspect(ctx context.Context) ([]string, []adapter.MediaLibrary, error) {
+	list, status, err := e.libraries(ctx)
+	if err := e.c.Need(status, err); err != nil {
+		return nil, nil, err
+	}
+	risky := embyRisky
+	if e.jellyfin {
+		risky = jellyfinRisky
+	}
+	var out []adapter.MediaLibrary
+	for _, v := range list {
+		l := adapter.MediaLibrary{Name: v.Name, Folders: v.Locations}
+		for _, w := range risky {
+			if v.Options[w.option] == true {
+				l.Risky = append(l.Risky, w.name)
+			}
+		}
+		out = append(out, l)
+	}
+	return nil, out, nil
 }
 
 func (e *emby) libraries(ctx context.Context) ([]virtual, int, error) {

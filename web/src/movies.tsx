@@ -142,7 +142,7 @@ export function Face({ photo }: { photo?: string }) {
   return photo && !bad ? <img src={`/api/art/w185/${photo}`} alt="" loading="lazy" onError={() => setBad(true)} /> : <span className="face" aria-hidden="true" />;
 }
 
-function AddMovie({ profile: start, pick, go, onClose }: { profile: string; pick?: Info; go: (p: string) => void; onClose: () => void }) {
+export function AddMovie({ profile: start, pick, go, onClose }: { profile: string; pick?: Info; go: (p: string) => void; onClose: () => void }) {
   const [q, setQ] = useState("");
   const [found, setFound] = useState<(Info & { id?: string })[]>();
   const [picked, setPicked] = useState(pick);

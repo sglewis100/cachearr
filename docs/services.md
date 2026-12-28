@@ -1,0 +1,446 @@
+# Set up each service
+
+The setup wizard shows the same instructions. The Docker examples go under `services:` in the `compose.yaml` from [Install Cachearr](install.md) and use its `.env`. In a Compose file of your own, replace `${LIBRARY}` and `${MOUNTS}` with your folders.
+
+<!-- Made from web/src/guides.ts. Change it there, then run: UPDATE=1 npm test -->
+
+## Debrid Services
+
+### TorBox
+
+[Sign up](https://torbox.app) · [Get your API key](https://torbox.app/settings)
+
+1. Create an account and choose a plan. Usenet needs the Pro plan; torrents work on any paid plan.
+2. Open your TorBox settings and copy the API key.
+
+### Real-Debrid
+
+It's for personal use from one place at a time, and doesn't allow dedicated, VPS or cloud servers. It can't say what it has cached, so Cachearr tries the best few releases.
+
+[Sign up](https://real-debrid.com) · [Get your API token](https://real-debrid.com/apitoken)
+
+1. Create an account and add premium time.
+2. Open the API token page and copy the private token.
+
+### AllDebrid
+
+It's for personal use, and doesn't allow dedicated, VPS or cloud servers. It can't say what it has cached, so Cachearr tries the best few releases.
+
+[Sign up](https://alldebrid.com/register) · [Create an API key](https://alldebrid.com/apikeys)
+
+1. Create an account and add premium time.
+2. Open the API keys page, create a key named Cachearr and copy it.
+
+## Mounts
+
+### Decypharr
+
+One Decypharr can hold several debrid services. With one for each, a backup copy can be the very same release on another service. You can start with one and split later.
+
+[Documentation](https://sirrobot01.github.io/decypharr)
+
+```yaml
+  decypharr:
+    image: cy01/blackhole:latest
+    environment: { PUID: "${PUID:-1000}", PGID: "${PGID:-1000}", TZ: "${TZ:-Etc/UTC}" }
+    volumes:
+      - ./decypharr:/app
+      - type: bind
+        source: ${MOUNTS}
+        target: /mounts
+        bind: { propagation: rshared } # shares its mount with the others
+    ports:
+      - "8282:8282"
+    devices: [/dev/fuse]
+    cap_add: [SYS_ADMIN]
+    security_opt: ["apparmor:unconfined"]
+    restart: unless-stopped
+```
+
+1. Open Decypharr at port 8282. It has a short setup of its own. Under **Authentication**, choose a username and password.
+2. Under **Debrid Account**, choose your service and enter the same API key as in Cachearr. Skip Usenet.
+3. For the **Download Folder**, enter `/app/downloads`. Cachearr doesn't use it, but Decypharr asks for one.
+4. Under **Mount System**, choose DFS. Set the mount path to `/mounts/torbox`, `/mounts/realdebrid` or `/mounts/alldebrid`, and the cache directory to `/app/cache`.
+5. Finish its setup. Then open Settings, then Auth, and copy the API token.
+
+### rdt-client
+
+Decypharr does both jobs in one, and is far faster with TorBox. Choose rdt-client only if you already use it.
+
+[Documentation](https://github.com/rogerfar/rdt-client) · [Zurg, for mounting Real-Debrid](https://github.com/debridmediamanager/zurg-testing)
+
+```yaml
+  rdtclient:
+    image: rogerfar/rdtclient:latest
+    environment: { PUID: "${PUID:-1000}", PGID: "${PGID:-1000}", TZ: "${TZ:-Etc/UTC}" }
+    volumes:
+      - ./rdtclient/db:/data/db
+      - ./rdtclient/downloads:/data/downloads
+    ports:
+      - "6500:6500"
+    restart: unless-stopped
+```
+
+1. Open rdt-client at port 6500 and choose a username and password.
+2. Choose your debrid service and enter its API key.
+3. In its settings, turn off automatic import and automatic delete, so it leaves the rest of your account alone. For what happens when a torrent is finished, choose **No Action**, and for downloading, **Don't download any files to host**.
+4. It doesn't show files by itself. Mount the same account under `/mounts`, with rclone or Zurg, and enter that folder below. For TorBox, follow the TorBox WebDAV instructions.
+
+### TorBox WebDAV
+
+TorBox takes several minutes to show new releases this way, and files read several times slower than through Decypharr. Use it for Usenet, or if you can't run Decypharr. Keep it read-only: deleting one file there deletes the whole release from TorBox.
+
+[Get your API key](https://torbox.app/settings) · [rclone's documentation](https://rclone.org/webdav/)
+
+```yaml
+  torbox-webdav:
+    image: rclone/rclone:latest
+    command: >
+      mount torbox: /mounts/torbox-webdav --read-only --allow-other
+      --uid ${PUID:-1000} --gid ${PGID:-1000} --umask 022
+      --dir-cache-time 5m --vfs-read-chunk-size 16M
+    volumes:
+      - ./rclone:/config/rclone
+      - type: bind
+        source: ${MOUNTS}
+        target: /mounts
+        bind: { propagation: rshared } # shares its mount with the others
+    devices: [/dev/fuse]
+    cap_add: [SYS_ADMIN]
+    security_opt: ["apparmor:unconfined"]
+    restart: unless-stopped
+```
+
+Before the first start:
+
+1. Create the mount folder on your server, such as `/srv/mounts/torbox-webdav`, and a folder named `rclone` beside `compose.yaml`.
+2. Run `docker compose run --rm torbox-webdav config`. Add a new remote named `torbox`, of the type `webdav`, with the address `https://webdav.torbox.app` and the vendor `other`. The username is `torbox` and the password is your API key.
+
+Then:
+
+1. Start it, and check that the folder on your server lists what's in your TorBox account.
+2. Enter `/mounts/torbox-webdav` as the mount folder below.
+
+## Indexers
+
+### Prowlarr
+
+The best choice for most people. It covers torrent and Usenet indexers.
+
+[Documentation](https://wiki.servarr.com/prowlarr)
+
+```yaml
+  prowlarr:
+    image: lscr.io/linuxserver/prowlarr:latest
+    environment: { PUID: "${PUID:-1000}", PGID: "${PGID:-1000}", TZ: "${TZ:-Etc/UTC}" }
+    volumes:
+      - ./prowlarr:/config
+    ports:
+      - "9696:9696"
+    restart: unless-stopped
+```
+
+1. Open Prowlarr at port 9696 and choose a sign-in.
+2. Open Indexers, choose **Add Indexer**, and add the ones you use.
+3. Open Settings, then General, and copy the API key.
+
+### Jackett
+
+Torrents only. If the same indexers are already in Prowlarr, adding them here only makes more requests.
+
+[Documentation](https://github.com/Jackett/Jackett)
+
+```yaml
+  jackett:
+    image: lscr.io/linuxserver/jackett:latest
+    environment: { PUID: "${PUID:-1000}", PGID: "${PGID:-1000}", TZ: "${TZ:-Etc/UTC}" }
+    volumes:
+      - ./jackett:/config
+    ports:
+      - "9117:9117"
+    restart: unless-stopped
+```
+
+1. Open Jackett at port 9117.
+2. Choose **Add indexer** and add the ones you use.
+3. Copy the API key at the top right.
+
+### NZBHydra2
+
+Mostly for Usenet, which needs TorBox Pro and the TorBox WebDAV mount.
+
+[Documentation](https://github.com/theotherp/nzbhydra2)
+
+```yaml
+  nzbhydra2:
+    image: lscr.io/linuxserver/nzbhydra2:latest
+    environment: { PUID: "${PUID:-1000}", PGID: "${PGID:-1000}", TZ: "${TZ:-Etc/UTC}" }
+    volumes:
+      - ./nzbhydra2:/config
+    ports:
+      - "5076:5076"
+    restart: unless-stopped
+```
+
+1. Open NZBHydra2 at port 5076.
+2. Open Config, then Indexers, and add the ones you use.
+3. Open Config, then Main, and copy the API key.
+
+### Rats Search
+
+It joins the BitTorrent network itself, so others there see your address. Think about running it behind a VPN. It works best beside another indexer.
+
+[Documentation](https://github.com/librats/rats-search)
+
+```yaml
+  rats-search: # has no sign-in, so its port isn't published
+    build: https://github.com/librats/rats-search.git
+    volumes:
+      - ./rats-search:/data
+    restart: unless-stopped
+```
+
+1. Start it once, so that it creates `rats-search/rats.json`, then stop it.
+2. In that file, set `"restApi": true`. To keep its collection to yourself, also set `"databaseSharing": false`.
+3. Start it again. It needs hours or days to collect enough torrents to be useful.
+
+## Titles and Artwork
+
+### TMDB
+
+[Sign up](https://www.themoviedb.org/signup) · [Get your API key](https://www.themoviedb.org/settings/api)
+
+1. Create a free account and confirm your email address.
+2. Open the API page in your account settings and request a key for personal use.
+3. Copy the API key. The longer read access token works too.
+
+## Media Servers
+
+### Plex
+
+[Get a claim code](https://www.plex.tv/claim) · [How to find your token](https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/)
+
+```yaml
+  plex:
+    image: lscr.io/linuxserver/plex:latest
+    environment: { PUID: "${PUID:-1000}", PGID: "${PGID:-1000}", TZ: "${TZ:-Etc/UTC}", VERSION: docker, PLEX_CLAIM: "${PLEX_CLAIM:-}" }
+    volumes:
+      - ./plex:/config
+      - ${LIBRARY}:/library:ro
+      - ${MOUNTS}:/mounts:ro,rslave
+    ports:
+      - "32400:32400"
+    restart: unless-stopped
+```
+
+Already running it? Add these to its `volumes`:
+
+```yaml
+      - ${LIBRARY}:/library:ro
+      - ${MOUNTS}:/mounts:ro,rslave
+```
+
+Before the first start:
+
+1. Get a claim code and add it to `.env` as `PLEX_CLAIM=`. It works for 4 minutes, and only the first start needs it.
+
+Then:
+
+1. Open Plex at port 32400, at `/web`, and sign in.
+2. Turn off the settings below **before** you add a library.
+3. Add `/library/movies` as a movie library and `/library/shows` as a TV library. Don't add `/mounts`: it would show everything in your account.
+4. Find your token, and enter it here.
+
+> [!WARNING]
+> **Turn these off first.** Your files aren't on your disk, so your debrid service has to send every file that gets read. Reading a whole library that way is terabytes, and it can get your account limited.
+>
+> - **Settings, then Library:** Set these to **Never**: Generate video preview thumbnails, Generate intro video markers, Generate credits video markers, Generate ad video markers, Generate voice activity data, Generate chapter thumbnails.
+> - **Settings, then Scheduled Tasks:** Turn off **Perform extensive media analysis during maintenance**.
+> - **Settings, then Library:** Turn off **Empty trash automatically after every scan**. With it on, Plex can drop titles while a mount is briefly down, and later add them again without your collections and posters.
+
+### Emby
+
+[Documentation](https://emby.media/support/articles/Home.html)
+
+```yaml
+  emby:
+    image: lscr.io/linuxserver/emby:latest
+    environment: { PUID: "${PUID:-1000}", PGID: "${PGID:-1000}", TZ: "${TZ:-Etc/UTC}" }
+    volumes:
+      - ./emby:/config
+      - ${LIBRARY}:/library:ro
+      - ${MOUNTS}:/mounts:ro,rslave
+    ports:
+      - "8096:8096"
+    restart: unless-stopped
+```
+
+Already running it? Add these to its `volumes`:
+
+```yaml
+      - ${LIBRARY}:/library:ro
+      - ${MOUNTS}:/mounts:ro,rslave
+```
+
+1. Open Emby at port 8096 and follow its setup.
+2. Add `/library/movies` as a movie library and `/library/shows` as a TV library. Don't add `/mounts`: it would show everything in your account. Choose the settings below while you add each one.
+3. In its settings, open API Keys under Advanced and create one for Cachearr.
+
+> [!WARNING]
+> **Turn these off first.** Your files aren't on your disk, so your debrid service has to send every file that gets read. Reading a whole library that way is terabytes, and it can get your account limited.
+>
+> - **In each library's options:** Set these to **Never**: Generate video preview thumbnails, Generate intro video markers, Generate credits video markers (from Emby 4.11).
+
+### Jellyfin
+
+[Documentation](https://jellyfin.org/docs/)
+
+```yaml
+  jellyfin:
+    image: lscr.io/linuxserver/jellyfin:latest
+    environment: { PUID: "${PUID:-1000}", PGID: "${PGID:-1000}", TZ: "${TZ:-Etc/UTC}" }
+    volumes:
+      - ./jellyfin:/config
+      - ${LIBRARY}:/library:ro
+      - ${MOUNTS}:/mounts:ro,rslave
+    ports:
+      - "8096:8096"
+    restart: unless-stopped
+```
+
+Already running it? Add these to its `volumes`:
+
+```yaml
+      - ${LIBRARY}:/library:ro
+      - ${MOUNTS}:/mounts:ro,rslave
+```
+
+1. Open Jellyfin at port 8096 and follow its setup.
+2. Add `/library/movies` as a movie library and `/library/shows` as a TV library. Don't add `/mounts`: it would show everything in your account. Choose the settings below while you add each one.
+3. In its dashboard, open API Keys and create one for Cachearr.
+
+> [!WARNING]
+> **Turn these off first.** Your files aren't on your disk, so your debrid service has to send every file that gets read. Reading a whole library that way is terabytes, and it can get your account limited.
+>
+> - **In each library's options:** Turn off **Enable trickplay image extraction** and **Enable chapter image extraction**.
+> - **Plugins:** Leave out plugins that look for intros or credits, such as Intro Skipper.
+
+### Silo
+
+[Documentation](https://github.com/Silo-Server/silo-server)
+
+```yaml
+  silo:
+    image: ghcr.io/silo-server/silo-server:latest
+    stop_grace_period: 2m
+    environment:
+      PUID: "${PUID:-1000}"
+      PGID: "${PGID:-1000}"
+      TZ: "${TZ:-Etc/UTC}"
+      SECRET_KEY: "${SILO_SECRET_KEY:?Set SILO_SECRET_KEY in .env}"
+      ENABLE_REDIS: "true"
+    volumes:
+      - ./silo/config:/config
+      - ./silo/transcode:/tmp/silo-transcode
+      - ./silo/downloads:/tmp/silo-download-artifacts
+      - ${LIBRARY}:/library:ro
+      - ${MOUNTS}:/mounts:ro,rslave
+    ports:
+      - "8090:8080"
+    restart: unless-stopped
+```
+
+Already running it? Add these to its `volumes`:
+
+```yaml
+      - ${LIBRARY}:/library:ro
+      - ${MOUNTS}:/mounts:ro,rslave
+```
+
+Before the first start:
+
+1. Run `openssl rand -base64 48` and add the result to `.env` as `SILO_SECRET_KEY=`. Keep a copy somewhere safe: without it, what Silo has encrypted can't be recovered.
+
+Then:
+
+1. Open Silo at port 8090 and follow its setup.
+2. Add `/library/movies` as a movie library and `/library/shows` as a TV library. Don't add `/mounts`: it would show everything in your account. Choose the settings below while you add each one.
+3. Sign in as an admin, open API Keys in your settings and create one for Cachearr.
+
+> [!WARNING]
+> **Turn these off first.** Your files aren't on your disk, so your debrid service has to send every file that gets read. Reading a whole library that way is terabytes, and it can get your account limited.
+>
+> - **In each library's advanced settings:** Turn off **Detect intro and credits markers**, which is on for new libraries, **Generate missing previews with FFmpeg** and **Generate chapter thumbnails**.
+
+## Subtitles and Notifications
+
+### Bazarr
+
+Optional. It finds subtitles and saves them beside each video, so it needs to write to the library.
+
+[Documentation](https://wiki.bazarr.media)
+
+```yaml
+  bazarr:
+    image: lscr.io/linuxserver/bazarr:latest
+    environment: { PUID: "${PUID:-1000}", PGID: "${PGID:-1000}", TZ: "${TZ:-Etc/UTC}" }
+    volumes:
+      - ./bazarr:/config
+      - ${LIBRARY}:/library
+      - ${MOUNTS}:/mounts:ro,rslave
+    ports:
+      - "6767:6767"
+    restart: unless-stopped
+```
+
+Already running it? Add these to its `volumes`:
+
+```yaml
+      - ${LIBRARY}:/library
+      - ${MOUNTS}:/mounts:ro,rslave
+```
+
+1. Open Bazarr at port 6767 and choose your languages and subtitle providers.
+2. In Cachearr, open Subtitles under Services. It shows what to enter in Bazarr.
+
+### ntfy
+
+Sends notifications to your phone. You can use the free ntfy.sh instead of running your own.
+
+[Documentation](https://docs.ntfy.sh)
+
+```yaml
+  ntfy:
+    image: binwiederhier/ntfy:latest
+    command: serve
+    user: "${PUID:-1000}:${PGID:-1000}"
+    environment: { TZ: "${TZ:-Etc/UTC}", NTFY_LISTEN_HTTP: ":8080", NTFY_CACHE_FILE: /data/cache.db }
+    volumes:
+      - ./ntfy:/data
+    ports:
+      - "2586:8080"
+    restart: unless-stopped
+```
+
+1. Install the ntfy app on your phone and subscribe to a topic. Use this server's address, or ntfy.sh if you don't run your own.
+2. Enter the same address and topic here.
+
+### Apprise
+
+Passes notifications on to over a hundred other services.
+
+[Documentation](https://github.com/caronc/apprise-api)
+
+```yaml
+  apprise:
+    image: caronc/apprise:latest
+    environment: { PUID: "${PUID:-1000}", PGID: "${PGID:-1000}", TZ: "${TZ:-Etc/UTC}", APPRISE_STATEFUL_MODE: simple }
+    volumes:
+      - ./apprise:/config
+    ports:
+      - "8000:8000"
+    restart: unless-stopped
+```
+
+1. Open Apprise at port 8000 and create a configuration with the services you want.
+2. Enter the name of that configuration here as its key.

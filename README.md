@@ -12,7 +12,9 @@ Real-Debrid and AllDebrid can't say what they have cached, so Cachearr tries the
 
 | Guide or file | For |
 |---|---|
+| [setup.sh](setup.sh) | Asks which services you use and writes the compose file |
 | [docs/install.md](docs/install.md) | Every step, starting from nothing |
+| [docs/services.md](docs/services.md) | How to set up each service, and what to turn off in media servers |
 | [docs/reverse-proxy.md](docs/reverse-proxy.md) | nginx, SWAG, Nginx Proxy Manager, Traefik and Caddy |
 | [compose.stack.example.yaml](compose.stack.example.yaml) | Cachearr with Prowlarr and Decypharr |
 | [compose.example.yaml](compose.example.yaml) | Cachearr alone, if you already run the others |

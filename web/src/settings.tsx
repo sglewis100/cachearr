@@ -30,7 +30,7 @@ export function Settings({ path, status, onStatus, go }: { path: string; status:
   const now = tabOf(path);
   return (
     <>
-      {now === "/settings" && <Library />}
+      {now === "/settings" && <><Library /><section><h2>Setup Wizard</h2><p className="muted">Goes through every service again, with instructions for each. What you have now stays.</p><button onClick={() => go("/wizard")}>Open the setup wizard</button></section></>}
       {now === "/settings/profiles" && <Profiles />}
       {now === "/settings/requests" && <RequestSettings />}
       {now === "/settings/import" && <Import go={go} />}

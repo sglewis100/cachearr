@@ -172,6 +172,18 @@ func (s *Server) routes() []route {
 		}},
 
 		{"GET", "/api/mounts", auth.ManageIntegrations, func(_ http.ResponseWriter, r *request) (any, error) { return s.Library.Spread(r.Context()) }},
+		{"GET", "/api/media-servers/setup", auth.ManageIntegrations, func(_ http.ResponseWriter, r *request) (any, error) { return s.Library.Inspect(r.Context()) }},
+		{"GET", "/api/wizard", auth.ManageSystem, func(_ http.ResponseWriter, r *request) (any, error) { return s.wizard(r.Context()) }},
+		{"PUT", "/api/wizard", auth.ManageSystem, func(_ http.ResponseWriter, r *request) (any, error) {
+			p, err := read[progress](r)
+			if err != nil {
+				return nil, err
+			}
+			if !stepRE.MatchString(p.Step) {
+				return nil, errBadRequest
+			}
+			return p, s.saveWizard(r.Context(), p)
+		}},
 		{"GET", "/api/folders", auth.ManageIntegrations, func(_ http.ResponseWriter, r *request) (any, error) {
 			return files.Suggest(r.Context(), r.URL.Query().Get("path")), nil
 		}},
@@ -815,7 +827,38 @@ func (s *Server) setup(w http.ResponseWriter, r *request) (any, error) {
 	if _, err := s.Auth.Setup(r.Context(), c.Username, c.Password); err != nil {
 		return nil, err
 	}
+	if err := s.saveWizard(r.Context(), progress{Step: "debrid"}); err != nil {
+		return nil, err
+	}
 	return s.start(w, r, signInInput{credentials: c})
+}
+
+// progress is how far an admin got in the setup wizard.
+type progress struct {
+	Step string `json:"step"`
+	Done bool   `json:"done"`
+}
+
+var stepRE = regexp.MustCompile(`^[a-z-]{0,20}$`)
+
+// wizard is finished for anyone who set up Cachearr before there was one.
+func (s *Server) wizard(ctx context.Context) (progress, error) {
+	p := progress{Done: true}
+	var v string
+	err := s.DB.QueryRowContext(ctx, "SELECT value FROM settings WHERE key='wizard'").Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return p, nil
+	}
+	if err == nil {
+		err = json.Unmarshal([]byte(v), &p)
+	}
+	return p, err
+}
+
+func (s *Server) saveWizard(ctx context.Context, p progress) error {
+	b, _ := json.Marshal(p)
+	_, err := s.DB.ExecContext(ctx, "INSERT INTO settings VALUES('wizard',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", string(b))
+	return err
 }
 
 func (s *Server) signIn(w http.ResponseWriter, r *request) (any, error) {

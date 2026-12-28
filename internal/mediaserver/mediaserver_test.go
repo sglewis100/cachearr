@@ -157,3 +157,41 @@ func TestEmbyAndJellyfin(t *testing.T) {
 		t.Errorf("Jellyfin was told %q", j.calls)
 	}
 }
+
+func inspected(t *testing.T, x adapter.Service) string {
+	wide, libs, err := x.(adapter.Inspector).Inspect(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := strings.Join(wide, ",")
+	for _, l := range libs {
+		out += "|" + l.Name + "@" + strings.Join(l.Folders, ",") + ":" + strings.Join(l.Risky, ",")
+	}
+	return out
+}
+
+func TestInspect(t *testing.T) {
+	prefs := func(kv ...any) o {
+		list := []o{}
+		for i := 0; i < len(kv); i += 2 {
+			list = append(list, o{"id": kv[i], "value": kv[i+1]})
+		}
+		return o{"MediaContainer": o{"Setting": list}}
+	}
+	sections := o{"MediaContainer": o{"Directory": []o{{"key": "1", "title": "Movies", "type": "movie", "Location": []o{{"path": "/library/movies"}}}}}}
+	own := prefs("enableBIFGeneration", true, "enableIntroMarkerGeneration", 1, "enableCreditsMarkerGeneration", false, "enableAdMarkerGeneration", "true")
+	s := start(t, "X-Plex-Token", "k", map[string]any{"GET /library/sections": sections, "GET /library/sections/1/prefs": own,
+		"GET /:/prefs": prefs("GenerateBIFBehavior", "never", "GenerateIntroMarkerBehavior", "scheduled", "GenerateCreditsMarkerBehavior", "asap", "GenerateChapterThumbBehavior", "asap", "ButlerTaskDeepMediaAnalysis", true, "autoEmptyTrash", false)})
+	if got := inspected(t, open(t, "plex", adapter.Values{"url": s.url, "token": "k"})); got != "Generate chapter thumbnails,Perform extensive media analysis during maintenance|Movies@/library/movies:Generate intro video markers" {
+		t.Error(got)
+	}
+	folders := []o{{"Name": "Films", "Locations": []string{"/library/movies"}, "ItemId": "1", "LibraryOptions": o{"EnableChapterImageExtraction": true, "EnableTrickplayImageExtraction": true, "EnableMarkerDetection": false, "EnableCreditsDetection": true}}}
+	s = start(t, "X-Emby-Token", "k", map[string]any{"GET /Library/VirtualFolders": folders})
+	if got := inspected(t, open(t, "emby", adapter.Values{"url": s.url, "api_key": "k"})); got != "|Films@/library/movies:Generate video preview thumbnails,Generate credits video markers" {
+		t.Error(got)
+	}
+	s = start(t, "Authorization", `MediaBrowser Token="k"`, map[string]any{"GET /Library/VirtualFolders": folders})
+	if got := inspected(t, open(t, "jellyfin", adapter.Values{"url": s.url, "api_key": "k"})); got != "|Films@/library/movies:Enable trickplay image extraction,Enable chapter image extraction" {
+		t.Error(got)
+	}
+}

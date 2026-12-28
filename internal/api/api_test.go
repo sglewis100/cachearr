@@ -605,3 +605,19 @@ func TestPreviewsAndFixes(t *testing.T) {
 	admin.want(404, "GET", "/api/clips/ZZZ", nil)
 	admin.want(404, "GET", "/api/clips/..%2f..%2ft.db", nil)
 }
+
+// Someone who has just made the first account is taken through the rest. An install from before the wizard isn't.
+func TestWizardProgress(t *testing.T) {
+	a := newApp(t)
+	b := a.admin()
+	if p := b.want(200, "GET", "/api/wizard", nil); p["step"] != "debrid" || p["done"] != false {
+		t.Errorf("after the first account: %v", p)
+	}
+	b.want(200, "PUT", "/api/wizard", o{"step": "servers", "done": false})
+	if p := b.want(200, "GET", "/api/wizard", nil); p["step"] != "servers" {
+		t.Errorf("not saved: %v", p)
+	}
+	if code, _ := b.do("PUT", "/api/wizard", o{"step": "<b>", "done": true}); code < 400 {
+		t.Errorf("a step that can't exist was saved: %d", code)
+	}
+}

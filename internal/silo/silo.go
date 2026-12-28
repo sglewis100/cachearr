@@ -31,6 +31,33 @@ type library struct {
 	Name  string   `json:"name"`
 	Paths []string `json:"paths"`
 	On    bool     `json:"enabled"`
+
+	Chapters bool `json:"chapter_thumbnails_enabled"`
+	Previews bool `json:"trickplay_enabled"`
+	Generate bool `json:"trickplay_generate"` // off, it only uses previews that are already there
+	Markers  bool `json:"intro_detection_enabled"`
+}
+
+func (s *client) Inspect(ctx context.Context) ([]string, []adapter.MediaLibrary, error) {
+	libs, status, err := s.libraries(ctx)
+	if err := s.c.Need(status, err); err != nil {
+		return nil, nil, err
+	}
+	var out []adapter.MediaLibrary
+	for _, x := range libs {
+		l := adapter.MediaLibrary{Name: x.Name, Folders: x.Paths}
+		if x.Previews && x.Generate {
+			l.Risky = append(l.Risky, "Generate missing previews with FFmpeg")
+		}
+		if x.Chapters {
+			l.Risky = append(l.Risky, "Generate chapter thumbnails")
+		}
+		if x.Markers {
+			l.Risky = append(l.Risky, "Detect intro and credits markers")
+		}
+		out = append(out, l)
+	}
+	return nil, out, nil
 }
 
 func (s *client) libraries(ctx context.Context) ([]library, int, error) {

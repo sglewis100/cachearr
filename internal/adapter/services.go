@@ -280,6 +280,20 @@ type LibraryRefresher interface {
 	Refresh(ctx context.Context, folder string) error
 }
 
+// MediaLibrary is one library of a media server. Risky names its settings that are on and make the
+// server read whole files, which a debrid service then has to send. The names are the server's own.
+type MediaLibrary struct {
+	Name    string
+	Folders []string
+	Risky   []string
+}
+
+// Inspector is a media server that can show how it's set up. The first list is settings of the whole server.
+type Inspector interface {
+	Service
+	Inspect(ctx context.Context) ([]string, []MediaLibrary, error)
+}
+
 // Playing is something being watched right now, paused or not.
 type Playing struct {
 	Episode        bool
