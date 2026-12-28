@@ -66,8 +66,8 @@ type own struct {
 }
 
 func (o *own) Check(context.Context) adapter.Health {
-	if o.v["webhook"] == "bad" {
-		return remote.Failed("Discord doesn't know that webhook.", "Create another one.")
+	if o.v["topic"] == "bad" {
+		return remote.Failed("ntfy doesn't allow this topic to be used.", "Check the topic.")
 	}
 	return adapter.Health{State: adapter.OK}
 }
@@ -99,10 +99,8 @@ func setup(t *testing.T) *rig {
 	reg.Register(adapter.Definition{Kind: adapter.Notifier, Type: "chat", Name: "Chat", New: func(adapter.Values) (adapter.Service, error) { return &chat{r.chat}, nil }})
 	reg.Register(adapter.Definition{Kind: adapter.Notifier, Type: "email", Name: "Email", Fields: []adapter.Field{{Key: "to", Type: adapter.Text}}, New: func(v adapter.Values) (adapter.Service, error) { return &post{chat{r.mail}, v["to"]}, nil }})
 	for typ, fields := range map[string][]adapter.Field{
-		"discord":  {{Key: "webhook", Label: "Webhook address", Type: adapter.Secret, Required: true}},
-		"telegram": {{Key: "token", Label: "Bot token", Type: adapter.Secret, Required: true}, {Key: "chat", Label: "Chat ID", Type: adapter.Text, Required: true}},
-		"ntfy":     {{Key: "url", Label: "Address", Type: adapter.URL, Required: true, Default: publicNtfy}, {Key: "topic", Label: "Topic", Type: adapter.Secret, Required: true}},
-		"webhook":  {{Key: "webhook", Label: "Address", Type: adapter.Secret, Required: true}},
+		"ntfy":    {{Key: "url", Label: "Address", Type: adapter.URL, Required: true, Default: publicNtfy}, {Key: "topic", Label: "Topic", Type: adapter.Secret, Required: true}},
+		"webhook": {{Key: "webhook", Label: "Address", Type: adapter.Secret, Required: true}},
 	} {
 		reg.Register(adapter.Definition{Kind: adapter.Notifier, Type: typ, Name: strings.ToUpper(typ[:1]) + typ[1:], Fields: fields, New: func(v adapter.Values) (adapter.Service, error) { return &own{r.own, typ, v}, nil }})
 	}
@@ -364,8 +362,7 @@ func TestOwnServices(t *testing.T) {
 	refused("apprise", adapter.Values{"token": "x"}, "can't be used")
 	refused("ntfy", adapter.Values{"topic": "x", "url": "http://192.168.1.1"}, "need attention")
 	refused("ntfy", adapter.Values{"topic": "x", "server": "elsewhere"}, "")
-	refused("telegram", adapter.Values{"chat": "5"}, "need attention") // there's no bot to share yet
-	refused("discord", adapter.Values{"webhook": "bad"}, "doesn't know that webhook")
+	refused("ntfy", adapter.Values{"topic": "bad"}, "doesn't allow this topic")
 
 	ask := func(id string) {
 		_, err := r.db.Exec("INSERT INTO requests(id,user_id,kind,tmdb_id,title,year,poster,get,status,created_at) VALUES(?,?,'movie',?,?,2010,'','','approved',1)", id, u.ID, len(id), "Film "+id)
@@ -380,60 +377,57 @@ func TestOwnServices(t *testing.T) {
 		slices.Sort(out)
 		return
 	}
-	r.must(r.SaveWay(ctx, u, "discord", WayInput{Values: adapter.Values{"webhook": "hook"}}))
 	r.must(r.SaveWay(ctx, u, "ntfy", WayInput{Values: adapter.Values{"topic": "mine"}}))
 	ask("A")
-	if got := to(); !slices.Equal(got, []string{"discord|||hook", "ntfy|" + publicNtfy + "||mine"}) {
+	if got := to(); !slices.Equal(got, []string{"ntfy|" + publicNtfy + "||mine"}) {
 		t.Fatalf("%q", got)
 	}
 	if got := r.mail.take(); len(got) != 0 {
 		t.Errorf("mail without an address: %+v", got)
 	}
 
-	// A person can lean on what an admin connected, without ever seeing its key.
-	bot := r.connect("telegram", adapter.Values{"token": "admin-bot", "chat": "1"})
+	// A person can use the server an admin connected, without ever seeing its address.
 	own := r.connect("ntfy", adapter.Values{"url": "http://ntfy", "topic": "all"})
-	for _, id := range []string{bot, own} { // so only personal messages are counted below
-		r.must(r.SaveChannel(ctx, "boss", id, Options{From: "22:00", To: "07:00", At: "09:00"}))
-	}
-	r.must(r.SaveWay(ctx, u, "telegram", WayInput{Values: adapter.Values{"chat": "5"}}))
-	refused("ntfy", adapter.Values{"server": own}, "need attention") // the saved topic doesn't move to another server
+	r.must(r.SaveChannel(ctx, "boss", own, Options{From: "22:00", To: "07:00", At: "09:00"})) // so only personal messages are counted below
+	refused("ntfy", adapter.Values{"server": own}, "need attention")                          // the saved topic doesn't move to another server
 	r.must(r.SaveWay(ctx, u, "ntfy", WayInput{Values: adapter.Values{"server": own, "topic": "kim"}}))
-	off := false
-	r.must(r.SaveWay(ctx, u, "discord", WayInput{Enabled: &off}))
+	on, off := true, false
+	r.must(r.SaveWay(ctx, u, "ntfy", WayInput{Enabled: &off}))
 	ask("BB")
-	if got := to(); !slices.Equal(got, []string{"ntfy|http://ntfy||kim", "telegram||admin-bot|5"}) {
+	if got := to(); len(got) != 0 {
+		t.Errorf("sent while off: %q", got)
+	}
+	r.must(r.SaveWay(ctx, u, "ntfy", WayInput{Enabled: &on}))
+	ask("CCC")
+	if got := to(); !slices.Equal(got, []string{"ntfy|http://ntfy||kim"}) {
 		t.Fatalf("%q", got)
 	}
 	m, err := r.Mine(ctx, u)
 	r.must(err)
-	if b, _ := json.Marshal(m); strings.Contains(string(b), "admin-bot") || strings.Contains(string(b), "http://ntfy") || strings.Contains(string(b), `"hook"`) || strings.Contains(string(b), `"kim"`) {
+	if b, _ := json.Marshal(m); strings.Contains(string(b), "http://ntfy") || strings.Contains(string(b), `"kim"`) {
 		t.Errorf("a key got out: %s", b)
 	}
-	if len(m.Ways) != 3 || m.Ways[0].Enabled || !slices.Equal(m.Ways[0].SecretsSet, []string{"webhook"}) || m.Ways[2].Settings["chat"] != "5" || m.Ways[2].SentAt == 0 {
+	if len(m.Ways) != 1 || !m.Ways[0].Enabled || !slices.Equal(m.Ways[0].SecretsSet, []string{"topic"}) || m.Ways[0].SentAt == 0 {
 		t.Errorf("%+v", m.Ways)
 	}
 
 	// What an admin disconnects stops working, and the person sees why.
-	r.must(r.conn.Delete(ctx, "boss", bot))
-	r.must(r.RemoveWay(ctx, u, "ntfy"))
-	ask("CCC")
+	r.must(r.conn.Delete(ctx, "boss", own))
+	ask("DDDD")
 	m, err = r.Mine(ctx, u)
 	r.must(err)
-	if got := to(); len(got) != 0 || !strings.Contains(m.Ways[1].Trouble, "no longer connected") {
-		t.Errorf("%q %+v", got, m.Ways[1])
+	if got := to(); len(got) != 0 || !strings.Contains(m.Ways[0].Trouble, "no longer connected") {
+		t.Errorf("%q %+v", got, m.Ways[0])
 	}
-	r.must(r.SaveWay(ctx, u, "telegram", WayInput{Values: adapter.Values{"token": "mine"}}))
+	refused("ntfy", adapter.Values{"server": own}, "need attention") // the topic it had was for the other server
+	r.must(r.SaveWay(ctx, u, "ntfy", WayInput{Values: adapter.Values{"server": own, "topic": "again"}}))
 	r.after(2 * time.Hour)
 	r.after(time.Minute)
-	if got := to(); !slices.Equal(got, []string{"telegram||mine|5"}) { // it waited
+	if got := to(); !slices.Equal(got, []string{"ntfy|" + publicNtfy + "||again"}) { // it waited
 		t.Errorf("%q", got)
 	}
-	if err := r.TestMine(ctx, u, "telegram"); err != nil || len(to()) != 1 {
+	if err := r.TestMine(ctx, u, "ntfy"); err != nil || len(to()) != 1 {
 		t.Error(err)
-	}
-	if r.TestMine(ctx, u, "discord") != nil { // each has its own minute
-		t.Error("another way counts as the same test")
 	}
 }
 

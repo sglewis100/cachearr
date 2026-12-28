@@ -198,7 +198,7 @@ func run(ctx context.Context, log *slog.Logger, addr, data string) (again bool, 
 	silo.Register(reg)
 	rdtclient.Register(reg)
 	mediaserver.Register(reg)
-	channels.Register(reg, fakes)
+	channels.Register(reg)
 	hub := live.New()
 	queue := jobs.New(d, log)
 	queue.Timeout = 8 * time.Minute // a search waits for indexers, the debrid service and the mount

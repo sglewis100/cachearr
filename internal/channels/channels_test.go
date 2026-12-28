@@ -21,10 +21,10 @@ import (
 
 var message = adapter.Message{Title: "Sintel <is> ready", Text: "Go & watch", Link: "https://c.example/movies/1", Events: []string{"ready"}, At: time.Unix(1_800_000_000, 0)}
 
-func open(t *testing.T, fakes map[string]string, typ string, v adapter.Values) adapter.NotifierService {
+func open(t *testing.T, typ string, v adapter.Values) adapter.NotifierService {
 	t.Helper()
 	reg := adapter.NewRegistry()
-	Register(reg, fakes)
+	Register(reg)
 	d, ok := reg.Get(typ)
 	if !ok {
 		t.Fatal("no", typ)
@@ -51,22 +51,18 @@ func TestChannels(t *testing.T) {
 		io.WriteString(w, reply)
 	}))
 	defer srv.Close()
-	fakes := map[string]string{"discord": srv.URL, "slack": srv.URL, "telegram": srv.URL}
 	for _, c := range []struct {
 		typ        string
 		v          adapter.Values
 		path, body string
 		key        string
 	}{
-		{"discord", adapter.Values{"webhook": srv.URL + "/api/webhooks/1/x"}, "/api/webhooks/1/x", `"allowed_mentions":{"parse":[]}`, ""},
-		{"slack", adapter.Values{"webhook": srv.URL + "/services/a"}, "/services/a", `Sintel \u0026lt;is\u0026gt; ready`, ""},
 		{"webhook", adapter.Values{"webhook": srv.URL + "/hook", "authorization": "Bearer abc"}, "/hook", `"events":["ready"]`, "Bearer abc"},
-		{"telegram", adapter.Values{"token": "12:ab", "chat": "-5"}, "/bot12:ab/sendMessage", `"chat_id":"-5"`, ""},
 		{"ntfy", adapter.Values{"url": srv.URL, "topic": "my-topic", "token": "t"}, "/", `"topic":"my-topic"`, "Bearer t"},
 		{"apprise", adapter.Values{"url": srv.URL, "key": "home", "tag": "tv"}, "/notify/home", `"tag":"tv"`, ""},
 	} {
 		t.Run(c.typ, func(t *testing.T) {
-			s := open(t, fakes, c.typ, c.v)
+			s := open(t, c.typ, c.v)
 			got.method = ""
 			if h := s.Check(t.Context()); h.State != adapter.OK {
 				t.Errorf("%+v", h)
@@ -87,13 +83,13 @@ func TestChannels(t *testing.T) {
 }
 
 func TestBadAddresses(t *testing.T) {
-	for typ, address := range map[string]string{"discord": "https://evil.example/api/webhooks/1/x", "slack": "http://hooks.slack.com/services/a", "webhook": "ftp://x/y"} {
-		s := open(t, nil, typ, adapter.Values{"webhook": address})
+	for _, address := range []string{"ftp://x/y", "example.com/hook", "https://"} {
+		s := open(t, "webhook", adapter.Values{"webhook": address})
 		if h := s.Check(t.Context()); h.State != adapter.Failed {
-			t.Error(typ, h)
+			t.Error(address, h)
 		}
 		if s.Send(t.Context(), message) == nil {
-			t.Error(typ, "sent to", address)
+			t.Error("sent to", address)
 		}
 	}
 	if got := cut(strings.Repeat("é", 100), 20); len(got) > 20 || !strings.HasSuffix(got, "é…") {
@@ -194,7 +190,7 @@ func TestEmail(t *testing.T) {
 	roots.AddCert(web.Certificate())
 	for _, c := range []struct{ security, ways, want string }{{"starttls", "PLAIN LOGIN", "auth |sam|pw"}, {"tls", "LOGIN", "login sam|pw"}} {
 		port, got := post(t, conf, c.security == "tls", c.ways)
-		s := open(t, nil, "email", adapter.Values{"host": "127.0.0.1", "port": port, "security": c.security, "username": "sam", "password": "pw", "from": "Cachearr <c@example.com>", "to": "a@example.com, b@example.com"}).(*email)
+		s := open(t, "email", adapter.Values{"host": "127.0.0.1", "port": port, "security": c.security, "username": "sam", "password": "pw", "from": "Cachearr <c@example.com>", "to": "a@example.com, b@example.com"}).(*email)
 		if h := s.Check(t.Context()); h.State != adapter.Failed {
 			t.Error("trusted an unknown certificate")
 		}
@@ -227,7 +223,7 @@ func TestEmail(t *testing.T) {
 		}
 	}
 	port, _ := post(t, nil, false, "PLAIN")
-	s := open(t, nil, "email", adapter.Values{"host": "127.0.0.1", "port": port, "from": "c@example.com"}).(*email)
+	s := open(t, "email", adapter.Values{"host": "127.0.0.1", "port": port, "from": "c@example.com"}).(*email)
 	if h := s.Check(t.Context()); h.State != adapter.Failed || s.Shared() { // never falls back to no encryption
 		t.Error(h)
 	}

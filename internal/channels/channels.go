@@ -1,4 +1,4 @@
-// Package channels sends notifications through chat, push and email services.
+// Package channels sends notifications by email and push, and to other services through webhooks and Apprise.
 package channels
 
 import (
@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
-	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -15,44 +14,17 @@ import (
 	"cachearr/internal/remote"
 )
 
-// Register adds every channel. fakes points some at a development server.
-func Register(r *adapter.Registry, fakes map[string]string) {
-	base := func(typ, real string) string {
-		if f := fakes[typ]; f != "" {
-			return f
-		}
-		return real
-	}
+// Register adds every channel.
+func Register(r *adapter.Registry) {
 	add := func(typ, name, about string, fields []adapter.Field, open func(adapter.Values) adapter.Service) {
 		r.Register(adapter.Definition{Kind: adapter.Notifier, Type: typ, Name: name, Description: about, Fields: fields,
 			New: func(v adapter.Values) (adapter.Service, error) { return open(v), nil }})
 	}
-	hook := func(help string) []adapter.Field {
-		return []adapter.Field{{Key: "webhook", Label: "Webhook address", Type: adapter.Secret, Required: true, Help: help}}
-	}
-	add("discord", "Discord", "Posts in a Discord channel.", hook("In Discord, open the channel's settings, then Integrations, Webhooks, New Webhook, Copy Webhook URL."), func(v adapter.Values) adapter.Service {
-		return &discord{hooked(v["webhook"], "Discord", fakes["discord"], "discord.com", "discordapp.com", "canary.discord.com", "ptb.discord.com")}
-	})
-	add("slack", "Slack", "Posts in a Slack channel.", hook("In Slack's app settings, turn on Incoming Webhooks and add one for the channel."), func(v adapter.Values) adapter.Service {
-		return &slack{hooked(v["webhook"], "Slack", fakes["slack"], "hooks.slack.com", "hooks.slack-gov.com")}
-	})
 	add("webhook", "Webhook", "Sends JSON to any address, such as Home Assistant or n8n.", []adapter.Field{
 		{Key: "webhook", Label: "Address", Type: adapter.Secret, Required: true, Help: "A full address, starting with http:// or https://."},
 		{Key: "authorization", Label: "Authorization header", Type: adapter.Secret, Help: "Optional. Sent as it is, for example Bearer and a token."},
 	}, func(v adapter.Values) adapter.Service {
-		h := hooked(v["webhook"], "The webhook", "")
-		h.c.Auth = func(r *http.Request) {
-			if a := v["authorization"]; a != "" {
-				r.Header.Set("Authorization", a)
-			}
-		}
-		return &webhook{h}
-	})
-	add("telegram", "Telegram", "Sends messages from your own Telegram bot.", []adapter.Field{
-		{Key: "token", Label: "Bot token", Type: adapter.Secret, Required: true, Help: "Create a bot with @BotFather in Telegram and copy its token."},
-		{Key: "chat", Label: "Chat ID", Type: adapter.Text, Required: true, Help: "The number of the chat, group or channel, or @channelname. Send your bot a message first, or add it to the group."},
-	}, func(v adapter.Values) adapter.Service {
-		return &telegram{remote.New("Telegram", base("telegram", "https://api.telegram.org")+"/bot"+url.PathEscape(v["token"]), false, nil), v["chat"]}
+		return newWebhook(v["webhook"], v["authorization"])
 	})
 	add("ntfy", "ntfy", "Sends push messages through ntfy.sh or your own ntfy server.", []adapter.Field{
 		{Key: "url", Label: "Address", Type: adapter.URL, Required: true, Default: "https://ntfy.sh"},
@@ -75,9 +47,6 @@ func connected(details ...adapter.Detail) adapter.Health {
 	return adapter.Health{State: adapter.OK, Message: "Connected", Details: details}
 }
 
-// untested is for services that can only be tried by sending something.
-var untested = adapter.Health{State: adapter.OK, Message: "Saved. Use Send a test to try it."}
-
 // cut shortens text to a service's limit, counted in bytes so it holds however they count.
 func cut(s string, limit int) string {
 	if len(s) <= limit {
@@ -90,170 +59,38 @@ func cut(s string, limit int) string {
 	return s + "…"
 }
 
-// hooked is a service reached through a secret address.
-type hook struct {
+type webhook struct {
 	c   *remote.Client
-	bad string // what's wrong with the address
+	bad bool // whether the address can't be one
 }
 
-func hooked(address, name, fake string, hosts ...string) hook {
+const badHook = "That isn't a full address, starting with http:// or https://."
+
+func newWebhook(address, authorization string) *webhook {
 	u, err := url.Parse(address)
-	ok := err == nil && u.Host != "" && (u.Scheme == "https" || u.Scheme == "http" && len(hosts) == 0)
-	if ok && len(hosts) > 0 {
-		ok = false
-		for _, h := range hosts {
-			ok = ok || strings.EqualFold(u.Host, h)
+	return &webhook{remote.New("The webhook", address, false, func(r *http.Request) {
+		if authorization != "" {
+			r.Header.Set("Authorization", authorization)
 		}
-	}
-	ok = ok || fake != "" && strings.HasPrefix(address, fake)
-	h := hook{c: remote.New(name, address, false, nil)}
-	if !ok {
-		h.bad = "That isn't a webhook address from " + name + "."
-		if len(hosts) == 0 {
-			h.bad = "That isn't a full address, starting with http:// or https://."
-		}
-	}
-	return h
+	}), err != nil || u.Host == "" || u.Scheme != "https" && u.Scheme != "http"}
 }
-
-func (h hook) check() (adapter.Health, bool) {
-	if h.bad != "" {
-		return remote.Failed(h.bad, "Copy the whole address again."), true
-	}
-	return adapter.Health{}, false
-}
-
-func (h hook) post(ctx context.Context, body any) error {
-	if h.bad != "" {
-		return &remote.Outage{Message: h.bad}
-	}
-	status, err := h.c.JSON(ctx, "POST", "", body, nil)
-	if status == 404 || status == 410 {
-		return &remote.Outage{Message: "That webhook no longer exists. Create another one and save its address here."}
-	}
-	return h.c.Need(status, err)
-}
-
-type discord struct{ hook }
-
-func (d *discord) Check(ctx context.Context) adapter.Health {
-	if h, bad := d.check(); bad {
-		return h
-	}
-	var r struct {
-		Name string `json:"name"`
-	}
-	status, err := d.c.JSON(ctx, "GET", "", nil, &r)
-	if status == 401 || status == 404 {
-		return remote.Failed("Discord doesn't know that webhook.", "It may have been deleted. Create another one and save its address here.")
-	}
-	if h, bad := d.c.Problem(status, err); bad {
-		return h
-	}
-	if status != 200 {
-		return remote.Failed(fmt.Sprintf("Discord refused the request (error %d).", status), "Copy the whole address again.")
-	}
-	return connected(adapter.Detail{Label: "Webhook", Value: r.Name})
-}
-
-func (d *discord) Send(ctx context.Context, m adapter.Message) error {
-	embed := map[string]any{"title": cut(m.Title, 256), "description": cut(m.Text, 4000)}
-	if m.Link != "" {
-		embed["url"] = m.Link
-	}
-	// No one is mentioned, whatever a title contains.
-	return d.post(ctx, map[string]any{"embeds": []any{embed}, "allowed_mentions": map[string]any{"parse": []string{}}})
-}
-
-type slack struct{ hook }
-
-func (s *slack) Check(context.Context) adapter.Health {
-	if h, bad := s.check(); bad {
-		return h
-	}
-	return untested
-}
-
-var slackSafe = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
-
-func (s *slack) Send(ctx context.Context, m adapter.Message) error {
-	text := "*" + slackSafe.Replace(strings.ReplaceAll(m.Title, "*", "")) + "*"
-	if m.Text != "" {
-		text += "\n" + slackSafe.Replace(cut(m.Text, 3000))
-	}
-	if m.Link != "" {
-		text += "\n<" + m.Link + "|Open Cachearr>"
-	}
-	return s.post(ctx, map[string]any{"text": text})
-}
-
-type webhook struct{ hook }
 
 func (w *webhook) Check(context.Context) adapter.Health {
-	if h, bad := w.check(); bad {
-		return h
+	if w.bad {
+		return remote.Failed(badHook, "Copy the whole address again.")
 	}
-	return untested
+	return adapter.Health{State: adapter.OK, Message: "Saved. Use Send a test to try it."}
 }
 
 func (w *webhook) Send(ctx context.Context, m adapter.Message) error {
-	return w.post(ctx, map[string]any{"title": m.Title, "message": m.Text, "link": m.Link, "events": m.Events, "at": m.At.UTC().Format(time.RFC3339)})
-}
-
-type telegram struct {
-	c    *remote.Client
-	chat string
-}
-
-type telegramReply struct {
-	OK     bool   `json:"ok"`
-	Why    string `json:"description"`
-	Result struct {
-		Title     string `json:"title"`
-		FirstName string `json:"first_name"`
-	} `json:"result"`
-}
-
-func (t *telegram) call(ctx context.Context, method string, body any) (telegramReply, adapter.Health, bool) {
-	var r telegramReply
-	status, err := t.c.JSON(ctx, "POST", "/"+method, body, &r)
-	if status == 401 || status == 404 {
-		return r, remote.Failed("Telegram didn't accept the bot token.", "Copy the token again from @BotFather."), true
+	if w.bad {
+		return &remote.Outage{Message: badHook}
 	}
-	if h, bad := t.c.Problem(status, err); bad {
-		return r, h, true
+	status, err := w.c.JSON(ctx, "POST", "", map[string]any{"title": m.Title, "message": m.Text, "link": m.Link, "events": m.Events, "at": m.At.UTC().Format(time.RFC3339)}, nil)
+	if status == 404 || status == 410 {
+		return &remote.Outage{Message: "That webhook no longer exists. Create another one and save its address here."}
 	}
-	if !r.OK {
-		return r, remote.Failed("Telegram can't write to that chat.", "Check the chat ID, and that your bot is in the chat. For a private chat, send the bot a message first."), true
-	}
-	return r, adapter.Health{}, false
-}
-
-func (t *telegram) Check(ctx context.Context) adapter.Health {
-	r, h, bad := t.call(ctx, "getChat", map[string]any{"chat_id": t.chat})
-	if bad {
-		return h
-	}
-	return connected(adapter.Detail{Label: "Chat", Value: r.Result.Title + r.Result.FirstName})
-}
-
-func (t *telegram) Send(ctx context.Context, m adapter.Message) error {
-	if _, h, bad := t.call(ctx, "sendMessage", map[string]any{"chat_id": t.chat, "text": cut(plain(m), 4000), "link_preview_options": map[string]bool{"is_disabled": true}}); bad {
-		return &remote.Outage{Message: h.Message}
-	}
-	return nil
-}
-
-// plain is a message as one piece of text, for services without separate titles.
-func plain(m adapter.Message) string {
-	out := m.Title
-	if m.Text != "" {
-		out += "\n\n" + m.Text
-	}
-	if m.Link != "" {
-		out = cut(out, 3500) + "\n\n" + m.Link
-	}
-	return out
+	return w.c.Need(status, err)
 }
 
 type ntfy struct {

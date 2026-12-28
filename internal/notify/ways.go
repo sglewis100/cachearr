@@ -16,7 +16,7 @@ import (
 // People add their own services here, whatever their role. So that nobody can point Cachearr at
 // other machines on its network, these only ever reach the service's own site, or a server an
 // admin connected. That's why webhooks and Apprise aren't offered.
-var ownTypes = []string{"discord", "slack", "telegram", "ntfy"}
+var ownTypes = []string{"ntfy"}
 
 const email = "email"
 
@@ -94,8 +94,6 @@ func (s *Service) offers(ctx context.Context) ([]Offer, error) {
 				if ok {
 					f.Default = servers[0].Value
 				}
-			case f.Key == "token" && len(o.shared) > 0 && typ == "telegram":
-				f.Required, f.Help = false, "Leave this empty to get messages from the bot this server already uses."
 			}
 			o.Fields = append(o.Fields, f)
 		}
@@ -136,13 +134,6 @@ func (o Offer) open(v adapter.Values) (adapter.NotifierService, error) {
 			return nil, &Failure{"The " + o.Name + " server this used is no longer connected. Choose another one."}
 		}
 		full["url"] = o.shared[n].Values["url"]
-	case "telegram":
-		if full["token"] == "" {
-			if len(o.shared) == 0 {
-				return nil, &Failure{"This server's own " + o.Name + " is no longer connected, so this needs a token of its own."}
-			}
-			full["token"] = o.shared[0].Values["token"]
-		}
 	}
 	svc, err := o.def.New(full)
 	if err != nil {
@@ -233,6 +224,9 @@ func (s *Service) SaveWay(ctx context.Context, u *auth.User, typ string, in WayI
 	v := adapter.Values{}
 	for k, x := range in.Values {
 		v[k] = strings.TrimSpace(x)
+	}
+	if old != nil && v["server"] == old.values["server"] && !slices.ContainsFunc(o.Fields, func(f adapter.Field) bool { return f.Key == "server" }) {
+		delete(v, "server") // the one it used is gone, and there's nothing left to choose
 	}
 	if old != nil {
 		moved := v["server"] != old.values["server"] // saved secrets never go to another server
