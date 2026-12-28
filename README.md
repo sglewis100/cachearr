@@ -89,7 +89,7 @@ Behind a reverse proxy, use HTTPS and pass on `X-Forwarded-Proto`. Serving Cache
 - **Plex** should have "Empty trash automatically after every scan" turned off, or Plex can drop titles while a mount is briefly down and add them again later as new, without your collections and custom posters. With it off, titles you remove keep a trash can in Plex until you choose Empty Trash for that library.
 - **Bazarr** reads a library only from Radarr and Sonarr, so Cachearr answers in their place, read-only, at `/radarr` and `/sonarr`. Add Bazarr in Services, and the Subtitles page shows what to enter. Bazarr needs to see the library folders at the same paths and be able to write there. It follows one Radarr and one Sonarr, so if yours follows real ones, run a second Bazarr. When a video is replaced by another release or removed, its subtitles go too, so that Bazarr finds matching ones. Turn that off in the Bazarr settings if you add your own.
 
-So far, only Silo, Decypharr, Bazarr and the indexers have been used fully with real servers. Plex, Emby and Jellyfin have picked up new titles and removals for real, but Cachearr hasn't yet been seen noticing what's playing on them. Emby shows new titles after about 90 seconds, which is its own default delay. rdt-client, TorBox WebDAV and the notification services are tested against stand-ins.
+So far, only Silo, Decypharr, Bazarr and the indexers have been used fully with real servers. Plex, Emby and Jellyfin have picked up new titles and removals for real, and Cachearr has noticed what's playing on all four media servers. Emby shows new titles after about 90 seconds, which is its own default delay. rdt-client, TorBox WebDAV and the notification services are tested against stand-ins.
 
 ## Requests
 
