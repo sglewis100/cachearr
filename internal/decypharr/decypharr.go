@@ -25,7 +25,7 @@ func Register(r *adapter.Registry) {
 			{Key: "url", Label: "Address", Type: adapter.URL, Required: true, Default: "http://decypharr:8282"},
 			{Key: "token", Label: "API token", Type: adapter.Secret, Help: "In Decypharr, open Settings, then Auth. Leave empty if sign-in is off there."},
 			{Key: "mount_path", Label: "Mount folder", Type: adapter.Folder, Required: true, Default: "/media/decypharr/torbox", Help: "The folder that contains __all__, as the Cachearr container sees it. Your media server must see it at this same path."},
-			{Key: "torbox", Label: "TorBox's name in Decypharr", Type: adapter.Text, Default: "torbox", Help: "Usually torbox. It's the name shown in Decypharr's debrid settings. Leave it empty if this Decypharr doesn't use TorBox."},
+			{Key: "torbox", Label: "TorBox's name in Decypharr", Type: adapter.Text, Help: "Usually torbox. It's the name shown in Decypharr's debrid settings. Leave it empty if this Decypharr doesn't use TorBox."},
 			{Key: "realdebrid", Label: "Real-Debrid's name in Decypharr", Type: adapter.Text, Help: "Usually realdebrid. Leave it empty if this Decypharr doesn't use Real-Debrid."},
 			{Key: "alldebrid", Label: "AllDebrid's name in Decypharr", Type: adapter.Text, Help: "Usually alldebrid. Leave it empty if this Decypharr doesn't use AllDebrid."},
 		},

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { api, useApi, type Adapter, type Health, type Integration, type LibrarySettings, type User } from "./api";
 import { servicePage, SetupNote } from "./movies";
-import { MountUse, type Start } from "./mounts";
+import { anotherDecypharr, MountUse, type Start } from "./mounts";
 import { ConnectBazarr } from "./subtitles";
 import { ChannelDialog, TestButton, type Channels } from "./notices";
 import { AdapterField, Check, Confirm, Dialog, HealthNote, Input, moment, Problem, StatusMark, Tabs, useAction } from "./ui";
@@ -36,7 +36,8 @@ export function Services({ me, path, go }: { me: User; path: string; go: (p: str
   });
   const find = (type: string) => adapters.data?.find((a) => a.type === type);
   const choices = (kind: string) => adapters.data?.filter((a) => a.kind === kind) ?? [];
-  const add = (kind: string) => { const c = choices(kind); setOpen(c.length === 1 ? { adapter: c[0]! } : { pick: kind }); };
+  const fresh = (a: Adapter) => setOpen({ adapter: a, start: a.type === "decypharr" ? anotherDecypharr(of("mount")) : undefined });
+  const add = (kind: string) => { const c = choices(kind); if (c.length === 1) fresh(c[0]!); else setOpen({ pick: kind }); };
   const card = (i: Integration, n: number, all: Integration[]) => (
     <li key={i.id}>
       <div className="service-top">
@@ -77,7 +78,7 @@ export function Services({ me, path, go }: { me: User; path: string; go: (p: str
       {open && "pick" in open && (
         <Dialog title={kinds.find((k) => k.kind === open.pick)!.add} onClose={() => setOpen(undefined)}>
           <div className="picker">
-            {choices(open.pick).map((a) => <button key={a.type} onClick={() => setOpen({ adapter: a })}><strong>{a.name}</strong><span>{a.description}</span></button>)}
+            {choices(open.pick).map((a) => <button key={a.type} onClick={() => fresh(a)}><strong>{a.name}</strong><span>{a.description}</span></button>)}
           </div>
           <div className="buttons"><button onClick={() => setOpen(undefined)}>Cancel</button></div>
         </Dialog>

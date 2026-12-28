@@ -14,6 +14,16 @@ export function ownDecypharr(x: Spread, saved: Integration[]): Start {
   };
 }
 
+// Another Decypharr has another address and folder, so the usual ones would be wrong.
+export function anotherDecypharr(saved: Integration[]): Start | undefined {
+  const near = saved.find((i) => i.type === "decypharr")?.settings.mount_path;
+  if (near === undefined) return undefined;
+  const names = saved.map((i) => i.name.toLowerCase());
+  let n = 2;
+  while (names.includes(`decypharr ${n}`)) n++;
+  return { name: `Decypharr ${n}`, values: { url: "", mount_path: near.replace(/\/+[^/]*\/*$/, "") + "/" } };
+}
+
 // Which mount each debrid service uses, and what changes with one Decypharr for each.
 export function MountUse({ saved, onOwn }: { saved: Integration[]; onOwn: (start: Start) => void }) {
   const list = useApi<Spread[]>("/api/mounts", "integrations");

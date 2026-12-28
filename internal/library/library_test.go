@@ -79,7 +79,7 @@ func newHome(t *testing.T, releases ...fake.Release) *home {
 	}
 	for typ, v := range map[string]adapter.Values{
 		"torbox": {"api_key": "good"}, "tmdb": {"api_key": "good"}, "prowlarr": {"url": srv.URL, "api_key": "good"},
-		"decypharr": {"url": srv.URL, "token": "good", "mount_path": w.Mount}, "silo": {"url": srv.URL, "api_key": "good"}} {
+		"decypharr": {"url": srv.URL, "token": "good", "mount_path": w.Mount, "torbox": "torbox"}, "silo": {"url": srv.URL, "api_key": "good"}} {
 		if health, err := conn.Test(t.Context(), "", integrations.Input{Type: typ, Values: v}); err != nil || health.State != adapter.OK {
 			t.Fatal(typ, health, err)
 		}
