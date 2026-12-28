@@ -352,7 +352,7 @@ func (s *Service) ShowDetails(ctx context.Context, id string) (*ShowDetails, err
 			if e.Copy == nil {
 				continue
 			}
-			e.Better = short(e.Copy, p) && e.Status != "old"
+			e.Better = short(e.Copy, p, s.gain(1)) && e.Status != "old"
 			e.Backups = byRef[e.ref()]
 			for _, b := range e.Backups {
 				b.Same = b.hash == e.Copy.Hash

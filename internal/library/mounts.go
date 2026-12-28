@@ -237,7 +237,9 @@ func (s *Service) lose(ctx context.Context, row int64) error {
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
-	return errors.Join(err, s.drop(ctx, s.db, row, id, season))
+	err = errors.Join(err, s.drop(ctx, s.db, row, id, season))
+	s.recounted(ctx, id)
+	return err
 }
 
 // rehome finds one release in a mount and moves its files there. It returns those it couldn't move, and

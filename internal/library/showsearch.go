@@ -264,7 +264,7 @@ func (s *Service) searchSeason(ctx context.Context, q showRequest, x *Show) (aga
 		case q.Repair:
 			ok = e.Copy != nil && e.Copy.bad() && (q.Episode == 0 || e.Number == q.Episode)
 		case q.Upgrade:
-			ok = e.Status != "old" && short(e.Copy, p) && !h.hold(ctx, e)
+			ok = e.Status != "old" && short(e.Copy, p, h.gain(1)) && !h.hold(ctx, e)
 		case q.Episode > 0:
 			ok = e.Number == q.Episode && aired
 		case q.Hash != "":
@@ -764,7 +764,7 @@ func (h *hunt) improves(ctx context.Context, c *candidate, e *Episode) bool {
 		}
 	}
 	v := h.series.Current(e.Copy.Title, e.Copy.Size/max(share, 1), e.ref(), h.profile, []string{"en"})
-	now := v.Score() + 7
+	now := v.Score() + h.held(e.Copy)
 	if v.Rejected != "" && e.Copy.Manual {
 		now = 100
 	}
@@ -918,6 +918,7 @@ func (h *hunt) place(ctx context.Context, c *candidate, dir string, names []stri
 	if err := tx.Commit(); err != nil {
 		return err
 	}
+	h.recounted(ctx, h.x.ID)
 	for _, e := range linked {
 		e.link = links[e]
 		delete(h.left, e.ref())

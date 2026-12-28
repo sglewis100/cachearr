@@ -646,7 +646,7 @@ func (s *Service) fillOn(ctx context.Context, t *tools, u *unit, d integrations.
 		if n < 0 {
 			c := &candidate{r: adapter.Release{Title: x.title, Hash: x.hash, Size: x.size}}
 			json.Unmarshal([]byte(x.points), &c.v.Points)
-			c.v.Points = slices.DeleteFunc(c.v.Points, func(p release.Point) bool { return p.Label == "Availability" })
+			c.v.Points = slices.DeleteFunc(c.v.Points, func(p release.Point) bool { return p.Label == availability })
 			same, n = append(same, c), len(same)
 		}
 		same[n].refs = append(same[n].refs, x.ref)
@@ -889,6 +889,7 @@ func (s *Service) fetchBackup(ctx context.Context, t, only *tools, u *unit, d in
 		x.have[d.ID], x.same[d.ID], x.score[d.ID] = true, x.hash == c.r.Hash, c.score
 		delete(x.poor, d.ID)
 	}
+	s.recounted(ctx, u.id)
 	s.hub.Publish(HealthTopic)
 	if u.show {
 		s.hub.Publish(ShowTopic)

@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"crypto/rand"
@@ -78,6 +79,7 @@ type Service struct {
 	related   map[int]lists    // by TMDB number, guarded by mu
 	beat      pulse            // the latest round of file checks, guarded by mu
 	round     sync.Mutex       // held during one
+	services  atomic.Int32     // debrid services that can hold a release
 	moving    sync.Mutex       // held while a link moves to another mount
 	strays    map[string]stray // releases that aren't in their service's mount, guarded by round
 	seek      string           // the title backups are being looked for, guarded by mu
@@ -119,7 +121,11 @@ func New(db *sql.DB, conn *integrations.Service, q *jobs.Queue, hub *live.Hub, l
 		}
 		return s.refresh(ctx)
 	})
-	q.Handle(jobHealth, func(ctx context.Context, _ json.RawMessage) error { return s.inspect(ctx) })
+	q.Handle(jobHealth, func(ctx context.Context, _ json.RawMessage) error {
+		err := s.inspect(ctx)
+		s.recounted(ctx, "")
+		return err
+	})
 	q.Every(round, jobs.Job{Type: jobHealth, Key: jobHealth})
 	q.Handle(jobUpgrades, func(ctx context.Context, _ json.RawMessage) error { return s.upgradeRound(ctx) })
 	q.Every(round, upgradeJob(0))
@@ -130,7 +136,10 @@ func New(db *sql.DB, conn *integrations.Service, q *jobs.Queue, hub *live.Hub, l
 		}
 		return s.lookFor(ctx, a)
 	})
-	q.Handle(jobBackups, func(ctx context.Context, _ json.RawMessage) error { return s.fillBackups(ctx) })
+	q.Handle(jobBackups, func(ctx context.Context, _ json.RawMessage) error {
+		s.recounted(ctx, "")
+		return s.fillBackups(ctx)
+	})
 	q.Every(round, jobs.Job{Type: jobBackups, Key: jobBackups})
 	q.Every(5*time.Minute, jobs.Job{Type: jobDue, Key: jobDue})
 	q.Every(6*time.Hour, jobs.Job{Type: jobRefresh, Key: jobRefresh})
@@ -507,7 +516,7 @@ func (s *Service) List(ctx context.Context) ([]Listed, error) {
 		if err := rows.Scan(&id, &f.Service, &title, &f.Size, &f.Score, &f.Manual, &f.Broken, &health); err != nil {
 			return nil, err
 		}
-		f.Better = health == "" && !f.Manual && improvable(f.Score, wants[id])
+		f.Better = health == "" && !f.Manual && improvable(f.Score, wants[id], s.gain(1))
 		i := release.Parse(title)
 		f.Resolution, f.HDR = i.Resolution, i.HDR != ""
 		files[id] = f
@@ -571,7 +580,7 @@ func (s *Service) Details(ctx context.Context, id string) (*Details, error) {
 	if err != nil {
 		return nil, err
 	}
-	d.Target, d.Better = p.Target, short(d.Copy, p)
+	d.Target, d.Better = p.Target, short(d.Copy, p, s.gain(1))
 	if d.Copy != nil {
 		list, err := s.backups(ctx, "b.title_id=?", id)
 		if err != nil {
@@ -595,6 +604,9 @@ func (s *Service) Details(ctx context.Context, id string) (*Details, error) {
 		}
 		if err := json.Unmarshal([]byte(points), &r.Points); err != nil {
 			return nil, err
+		}
+		if d.Copy != nil && r.Hash != "" && r.Hash == d.Copy.Hash && r.Reason == "" { // its backups count by now
+			r.Points, r.Score = d.Copy.Points, d.Copy.Score
 		}
 		d.Results = append(d.Results, r)
 	}

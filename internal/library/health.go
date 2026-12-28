@@ -825,6 +825,7 @@ func (s *Service) examine(ctx context.Context, actor, id string, season, number 
 	if f == nil {
 		return &Stop{"There's no file to fix any more."}
 	}
+	defer s.recounted(ctx, id)
 	if how == wrong {
 		now := s.Now()
 		f.health, f.trouble, f.since, f.dueAt, f.repairs = wrong, actor+" reported it as wrong.", now.Unix(), now.Add(time.Hour).Unix(), 0

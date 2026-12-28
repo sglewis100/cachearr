@@ -15,6 +15,7 @@ import (
 	"cachearr/internal/events"
 	"cachearr/internal/fake"
 	"cachearr/internal/integrations"
+	"cachearr/internal/release"
 )
 
 func (h *home) fill() {
@@ -126,17 +127,32 @@ func TestSameReleaseElsewhere(t *testing.T) {
 	h := newHome(t, main, better)
 	w := h.apart(main, better)
 	id := h.add(bunny).ID
-	h.look(id, hash("a"), true)
+	first := h.look(id, hash("a"), true)
+	both := func(d *Details, value string, got int) {
+		t.Helper()
+		n := slices.IndexFunc(d.Copy.Points, func(p release.Point) bool { return p.Label == availability })
+		if p := d.Copy.Points[n]; p.Value != value || p.Got != got || d.Copy.Score != first.Copy.Score-3+got {
+			t.Errorf("%+v %d", p, d.Copy.Score)
+		}
+		for _, r := range d.Results {
+			if r.Hash == d.Copy.Hash && r.Score != d.Copy.Score {
+				t.Errorf("listed with %d, not %d", r.Score, d.Copy.Score)
+			}
+		}
+	}
+	both(first, "Cached on 1 of 2", 3)
 	h.fill()
 	d := h.details(id)
 	if len(d.Backups) != 1 || !d.Backups[0].Same || !strings.HasPrefix(d.Backups[0].target, w.Mount) || d.Backups[0].Service != "Real-Debrid" {
 		t.Fatalf("%+v", d.Backups)
 	}
+	both(d, "Cached on 2 of 2", 7)
 	h.lose(main.Title)
 	h.twice()
 	if d = h.mend(id); d.Copy.Hash != hash("a") || d.Copy.Service != "Real-Debrid" || d.Copy.Health != "" {
 		t.Errorf("%+v", d.Copy)
 	}
+	both(d, "Cached on 1 of 2", 3) // TorBox lost it
 	// Reported as wrong, the same release is no use wherever it is.
 	if err := h.search(t.Context(), request{ID: id, Actor: "sam", Manual: true, Fix: wrong}); err != nil {
 		t.Fatal(err)

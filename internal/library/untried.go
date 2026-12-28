@@ -18,7 +18,7 @@ import (
 const (
 	guesses    = 3 // misses allowed in one go, beside a service that can be asked
 	allGuesses = 8 // misses allowed when no service can be asked
-	cachedGain = 7 // points for being cached
+	cachedGain = 7 // points for being cached on every service
 )
 
 // budget is how many misses are allowed in one go.
@@ -35,7 +35,7 @@ func (c *candidate) ready() bool { return c.service != nil || len(c.untried) > 0
 // hope is a release's score, or what it would be if it turns out to be cached.
 func (c *candidate) hope() int {
 	if c.service == nil && len(c.untried) > 0 {
-		return c.score + cachedGain
+		return c.score + c.gain
 	}
 	return c.score
 }
@@ -49,10 +49,10 @@ func (c *candidate) rank() int {
 	return c.score
 }
 
-// availability replaces that row of the score.
-func (c *candidate) availability(value string, got int) {
-	c.v.Points = slices.DeleteFunc(c.v.Points, func(p release.Point) bool { return p.Label == "Availability" })
-	c.v.Points = append(c.v.Points, release.Point{Label: "Availability", Value: value, Got: got, Max: cachedGain})
+// available replaces that row of the score.
+func (c *candidate) available(p release.Point) {
+	c.v.Points = slices.DeleteFunc(c.v.Points, func(p release.Point) bool { return p.Label == availability })
+	c.v.Points = append(c.v.Points, p)
 	c.score = c.v.Score()
 }
 
@@ -89,9 +89,9 @@ func (s *Service) guessed(ctx context.Context, c *candidate, err error, list []*
 		}
 		c.service, c.untried = nil, c.untried[1:]
 		if len(c.untried) == 0 {
-			c.availability("Not cached", uncached)
+			c.available(release.Point{Label: availability, Value: "Not cached", Got: uncached, Max: cachedGain})
 		} else {
-			c.availability("Not tried on "+names(c.untried)+" yet", 0)
+			c.available(release.Point{Label: availability, Value: "Not tried on " + names(c.untried) + " yet", Got: 0, Max: cachedGain})
 		}
 		return true, nil
 	case errors.As(err, &out): // the others can still be used, so this isn't the end of the search
@@ -100,7 +100,7 @@ func (s *Service) guessed(ctx context.Context, c *candidate, err error, list []*
 			if n := slices.IndexFunc(x.untried, func(o *integrations.Ready) bool { return o.ID == d.ID }); n >= 0 {
 				x.untried = slices.Delete(slices.Clone(x.untried), n, n+1)
 				if x.service == nil && len(x.untried) == 0 {
-					x.availability("Couldn't check every service", 0)
+					x.available(release.Point{Label: availability, Value: "Couldn't check every service", Got: 0, Max: cachedGain})
 				}
 			}
 		}

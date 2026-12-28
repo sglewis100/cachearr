@@ -118,7 +118,7 @@ func TestLeftAlone(t *testing.T) {
 		t.Error("replaced an unreadable file as if it were an upgrade")
 	}
 	p := release.BuiltIn()[0]
-	if improvable(p.Target, p) || !improvable(p.Target-1, p) || improvable(94, release.Profile{Base: "best4k", Target: 95}) {
+	if improvable(p.Target, p, 7) || !improvable(p.Target-1, p, 7) || improvable(94, release.Profile{Base: "best4k", Target: 95}, 7) {
 		t.Error("wrong limits")
 	}
 }

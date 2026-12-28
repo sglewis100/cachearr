@@ -206,12 +206,18 @@ form.narrow > fieldset legend { position: static; clip-path: none; width: auto; 
 @keyframes spin { to { transform: rotate(1turn); } }
 @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 4s; } }
 .release { overflow-wrap: anywhere; font-weight: 550; }
-.points { border-collapse: collapse; max-width: 34rem; font-size: 0.9375rem; }
-.points caption { text-align: left; padding-bottom: 0.25rem; }
-.points th { text-align: left; font-weight: 400; color: var(--muted); }
-.points th, .points td { padding: 0.375rem 1rem 0.375rem 0; border-bottom: 1px solid var(--line); vertical-align: top; }
-.points td:last-child { text-align: right; padding-right: 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.points tr:last-child > * { font-weight: 650; color: var(--text); border-bottom: 0; }
+/* Like a nutrition label: a box, a heavy title, thick rules and bold names. */
+.facts { box-sizing: border-box; width: fit-content; max-width: 100%; margin: 0.75rem 0; padding: 0.375rem 0.625rem 0.5rem; border: 2px solid var(--text); background: var(--surface); }
+.points { border-collapse: collapse; width: 26rem; max-width: 100%; font-size: 0.9375rem; }
+.points caption { text-align: left; font-size: 1.875rem; font-weight: 900; line-height: 1.2; letter-spacing: -0.02em; padding-bottom: 0.25rem; border-bottom: 0.625rem solid var(--text); }
+.points th, .points td { padding: 0.3125rem 0.75rem 0.3125rem 0; border-bottom: 1px solid var(--muted); vertical-align: top; text-align: left; }
+.points th { font-weight: 800; }
+.points td:last-child { text-align: right; padding-right: 0; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.points tbody tr:last-child > * { border-bottom: 0; }
+.points tfoot > tr > * { border-top: 0.3125rem solid var(--text); border-bottom: 0; padding-bottom: 0; vertical-align: baseline; }
+.points tfoot th { font-size: 1.25rem; font-weight: 900; }
+.points tfoot td { font-size: 1.75rem; font-weight: 900; line-height: 1.2; }
+.points tfoot small { font-size: 0.9375rem; font-weight: 700; }
 .releases { border-top: 1px solid var(--line); }
 .releases li { display: flex; align-items: start; justify-content: space-between; gap: 1rem; padding: 0.875rem 0; border-bottom: 1px solid var(--line); }
 /* Each uncached release is its own block, with the page showing between them. */

@@ -177,12 +177,18 @@ function AddMovie({ profile: start, pick, go, onClose }: { profile: string; pick
 
 const minus = (n: number) => String(n).replace("-", "\u2212"); // a true minus sign, which screen readers say
 
+const group = "Release group";
+
+// Laid out like a nutrition label. The release group only counts if the profile prefers some.
 export function Points({ points, score }: { points: Point[]; score: number }) {
+  const ruled = points.some((p) => p.label === group);
   return (
-    <table className="points"><caption className="muted">How it scored</caption><tbody>
+    <div className="facts"><table className="points"><caption>Score Facts</caption><tbody>
       {points.map((p, n) => <tr key={n}><th scope="row">{p.label}</th><td>{p.value}</td><td className={p.got < 0 ? "problem" : undefined}>{p.got < 0 ? minus(p.got) : `${p.got} of ${p.max}`}</td></tr>)}
-      <tr><th scope="row">Total</th><td /><td>{score < 0 ? <span className="problem">{minus(score)}</span> : `${score} of ${points.reduce((n, p) => n + p.max, 0)}`}</td></tr>
-    </tbody></table>
+      {!ruled && <tr><th scope="row">{group}</th><td>No preferred groups in this profile</td><td>N/A</td></tr>}
+    </tbody><tfoot>
+      <tr><th scope="row" colSpan={2}>Total</th><td>{score < 0 ? <span className="problem">{minus(score)}</span> : <>{score} <small>of {points.reduce((n, p) => n + p.max, 0)}</small></>}</td></tr>
+    </tfoot></table></div>
   );
 }
 

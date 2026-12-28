@@ -39,6 +39,7 @@ type candidate struct {
 	capped  bool          // a limit set for the service rules it out
 	refs    []release.Ref // the episodes in it, for shows
 	tried   bool
+	gain    int // points it gets once it turns out to be cached somewhere
 
 	from    adapter.IndexerService // for a Usenet release, who has its file
 	unasked bool                   // a Usenet release that wasn't looked up
@@ -72,6 +73,9 @@ func (s *Service) toolsFor(ctx context.Context, lacking func(context.Context) (s
 	}
 	t := &tools{}
 	var err error
+	if err = s.countServices(ctx); err != nil {
+		return nil, err
+	}
 	if t.set, err = s.Settings(ctx); err != nil {
 		return nil, err
 	}
@@ -264,7 +268,7 @@ func (s *Service) run(ctx context.Context, m *Movie, q request) error {
 	} else if works := current != nil && current.Health != wrong && files.Prove(ctx, m.link) == nil; !works && q.Upgrade {
 		return &remote.Outage{Message: "The current file can't be read right now."} // the health checks see to that
 	} else if works {
-		had, enough := len(usable), worth(current, &m.Info, profile)+betterBy
+		had, enough := len(usable), worth(current, &m.Info, profile, s.held(current))+betterBy
 		usable = slices.DeleteFunc(usable, func(c *candidate) bool { return c.r.Hash == current.Hash || c.hope() < enough })
 		if len(usable) == 0 {
 			note := "Nothing found is clearly better than the current file."
@@ -401,12 +405,12 @@ func (s *Service) failed(ctx context.Context, c *candidate, err error, id, title
 }
 
 // worth scores the current file by today's preferences, which may have changed since it was linked.
-func worth(c *Copy, m *adapter.Movie, p release.Profile) int {
+func worth(c *Copy, m *adapter.Movie, p release.Profile, held int) int {
 	v := release.Judge(adapter.Release{Title: c.Title, Size: c.Size}, m, p, []string{"en"})
 	if v.Rejected != "" && c.Manual {
 		return 100 // the person chose it knowingly
 	}
-	return v.Score() + 7
+	return v.Score() + held
 }
 
 // pause spaces out searches: often for new movies, rarely for old ones that keep missing.
@@ -630,15 +634,15 @@ func (s *Service) checkCache(ctx context.Context, t *tools, list []*candidate, f
 		}
 	}
 	for c, n := range count {
-		got := 7 * n / len(t.debrids)
-		c.v.Points = append(c.v.Points, release.Point{Label: "Availability", Value: fmt.Sprintf("Cached on %d of %d", n, len(t.debrids)), Got: got, Max: 7})
+		c.v.Points = append(c.v.Points, s.cachedOn(n))
 		c.score = c.v.Score()
 	}
 	for _, c := range list {
 		if c.service != nil || c.v.Rejected != "" {
 			continue
 		}
-		p := release.Point{Label: "Availability", Value: "Not cached", Got: uncached, Max: 7}
+		c.gain = s.gain(1)
+		p := release.Point{Label: availability, Value: "Not cached", Got: uncached, Max: 7}
 		if c.unasked {
 			p.Value, p.Got = "Usenet, not looked up yet", 0
 		} else if len(c.untried) > 0 {
@@ -838,6 +842,7 @@ func (s *Service) place(ctx context.Context, t *tools, m *Movie, c *candidate, t
 	if err := tx.Commit(); err != nil {
 		return err
 	}
+	s.recounted(ctx, m.ID)
 	if old != "" && old != m.link { // the file format changed, so the name did too
 		if err := files.Unlink(old); err != nil {
 			s.log.Error("could not remove the old link", "path", old, "error", err)
@@ -876,7 +881,7 @@ func (s *Service) obtain(ctx context.Context, t *tools, c *candidate) (dir strin
 			for n := range list {
 				if list[n].Type == on && on != c.service.Type {
 					c.service, c.untried = &list[n], nil
-					c.availability("Cached on "+c.service.Name, cachedGain)
+					c.available(s.cachedOn(1))
 				}
 			}
 		}
@@ -893,7 +898,7 @@ func (s *Service) obtain(ctx context.Context, t *tools, c *candidate) (dir strin
 		}
 	}
 	if len(c.untried) > 0 && c.service.ID == c.untried[0].ID { // now it's known
-		c.availability("Cached on "+c.service.Name, cachedGain)
+		c.available(s.cachedOn(1))
 		c.untried = nil
 	}
 	dir, list, err = s.appear(ctx, mount, c, c.r.Hash, dir)

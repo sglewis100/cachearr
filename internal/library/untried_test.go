@@ -48,7 +48,7 @@ func TestTriesRealDebrid(t *testing.T) {
 	if d.Copy == nil || d.Copy.Hash != hash("b") || d.Copy.Service != "Real-Debrid" || len(h.w.Tried) != 2 {
 		t.Fatalf("%+v %v", d.Copy, h.w.Tried)
 	}
-	if p := d.Copy.Points[len(d.Copy.Points)-1]; p.Value != "Cached on Real-Debrid" || p.Got != 7 {
+	if p := d.Copy.Points[len(d.Copy.Points)-1]; p.Value != "Cached on 1 of 2" || p.Got != 3 {
 		t.Errorf("%+v", p)
 	}
 	for _, r := range d.Results {

@@ -250,12 +250,13 @@ func (x *Season) playing(list []adapter.Playing, e *Episode) bool {
 }
 
 // short reports whether a file is worth improving, and still can be.
-func short(c *Copy, p release.Profile) bool {
-	return c != nil && c.Health == "" && !c.Manual && improvable(c.Score, p)
+func short(c *Copy, p release.Profile, first int) bool {
+	return c != nil && c.Health == "" && !c.Manual && improvable(c.Score, p, first)
 }
 
-func improvable(score int, p release.Profile) bool {
-	return score < p.Target && score+betterBy <= p.Best()+cachedGain
+// improvable also takes the points a new release gets for being cached on its first service.
+func improvable(score int, p release.Profile, first int) bool {
+	return score < p.Target && score+betterBy <= p.Best()+first
 }
 
 // better is one movie or season with files worth improving.
@@ -321,7 +322,7 @@ func (s *Service) improvables(ctx context.Context) ([]*better, error) {
 		if !ok {
 			p = all[0]
 		}
-		if !improvable(score, p) {
+		if !improvable(score, p, s.gain(1)) {
 			continue
 		}
 		b.old = set.UpgradeDays > 0 && came < s.Now().AddDate(0, 0, -set.UpgradeDays).Unix()
@@ -494,7 +495,7 @@ func (s *Service) upgradeSpares(ctx context.Context, x *better) error {
 	for _, o := range u.slots {
 		o.poor = map[string]int{}
 		for _, b := range list {
-			if b.ref == o.ref && improvable(b.Score, p) {
+			if b.ref == o.ref && improvable(b.Score, p, s.gain(1)) {
 				o.poor[b.serviceID] = b.Score
 			}
 		}
@@ -550,7 +551,7 @@ func (s *Service) upgradeMovie(ctx context.Context, id string) error {
 		return err
 	}
 	c, err := s.current(ctx, id)
-	if err != nil || !short(c, p) || m.Status != "available" {
+	if err != nil || !short(c, p, s.gain(1)) || m.Status != "available" {
 		return err
 	}
 	q := request{ID: id, Upgrade: true}
