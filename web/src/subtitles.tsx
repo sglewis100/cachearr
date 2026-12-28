@@ -22,7 +22,7 @@ export function ConnectBazarr() {
           <dl>
             <div><dt>Address</dt><dd><code>{location.hostname}</code>, or <code>cachearr</code> if both are on the same Docker network</dd></div>
             <div><dt>Port</dt><dd><code>{port}</code>, or <code>8484</code> on the same Docker network</dd></div>
-            <div><dt>Base URL</dt><dd><code>/radarr</code> on the Radarr page, <code>/sonarr</code> on the Sonarr page</dd></div>
+            <div><dt>Base URL</dt><dd><code>radarr</code> on the Radarr page, <code>sonarr</code> on the Sonarr page. Bazarr adds the slash in front itself.</dd></div>
             <div><dt>API key</dt><dd>{shown ? <code>{data.key}</code> : <button onClick={() => setShown(true)}>Show key</button>}</dd></div>
           </dl>
         </li>
