@@ -343,3 +343,7 @@ p.status, p > .status { white-space: normal; }
 .mount-use h3 { margin-top: 1.5rem; }
 .bullets { display: grid; gap: 0.5rem; margin: 0.75rem 0; padding-left: 1.25rem; list-style: disc; max-width: 46rem; }
 ol.bullets { list-style: decimal; }
+
+.arrange li { flex-wrap: nowrap; }
+.arrange .check { flex: 1; min-width: 0; }
+.arrange input { flex: none; }

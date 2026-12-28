@@ -352,6 +352,8 @@ func (s *Server) routes() []route {
 			return events.Find(r.Context(), s.DB, f, 50)
 		}},
 		{"PUT", "/api/settings/appearance", auth.ManageSystem, s.setDefaults},
+		{"GET", "/api/settings/home", signedIn, s.home}, // it arranges Home for everybody
+		{"PUT", "/api/settings/home", auth.ManageSystem, s.saveHome},
 	}
 }
 

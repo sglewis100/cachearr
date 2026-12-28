@@ -12,6 +12,7 @@ export type Point = { label: string; value: string; got: number; max: number };
 export type Rule = { kind: string; value: string; block: boolean; points: number };
 export type RuleKind = { id: string; label: string; options: { value: string; label: string }[] };
 export type Profile = { id: string; name: string; description: string; base: string; maxGB: number; highest: number; lowest: number; target: number; preferred: string[]; rules: Rule[]; builtIn: boolean; changed: boolean; movies: number; shows: number; default: boolean };
+export type HomeBlock = { id: string; on: boolean };
 export type LibrarySettings = { folder: string; shows: string; profile: string; available: "digital" | "physical" | "cinema"; missing: string; missingShows: string };
 export type Activity = { id: number; at: number; actor: string; action: string; subject: string; detail: string; actorName?: string; subjectName?: string; actorId?: string; subjectId?: string; title?: string };
 

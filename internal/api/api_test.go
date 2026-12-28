@@ -354,6 +354,13 @@ func TestBrowserProtections(t *testing.T) {
 		t.Errorf("request from another site: %d", code)
 	}
 	b.want(400, "PUT", "/api/settings/appearance", o{"mode": "day", "skin": "standby", "x": 1})
+	arranged := []o{{"id": "library", "on": true}, {"id": "playing", "on": false}, {"id": "coming", "on": true}, {"id": "services", "on": true}}
+	b.want(400, "PUT", "/api/settings/home", arranged[:3])
+	b.want(400, "PUT", "/api/settings/home", append(slices.Clone(arranged[:3]), o{"id": "library", "on": true}))
+	b.want(200, "PUT", "/api/settings/home", arranged)
+	if _, x := b.do("GET", "/api/settings/home", nil); !strings.HasPrefix(x, `[{"id":"library","on":true},{"id":"playing","on":false}`) {
+		t.Errorf("home: %v", x)
+	}
 	b.want(422, "PUT", "/api/settings/appearance", o{"mode": "day", "skin": "<script>"})
 	b.want(200, "PUT", "/api/settings/appearance", o{"mode": "night", "skin": "slate"})
 	b.want(200, "PUT", "/api/me/appearance", o{"mode": "", "skin": ""})

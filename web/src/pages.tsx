@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { api, message, useApi, type LibrarySettings, type Integration, type Status, type User } from "./api";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { api, message, useApi, type LibrarySettings, type HomeBlock, type Integration, type Status, type User } from "./api";
 import { skins, type Appearance, type Colors, type Mode } from "./skins";
 import { TwoFactor } from "./twofactor";
 import { MyNotices } from "./notices";
@@ -95,74 +95,93 @@ export function Home({ me, go }: { me: User; go: (p: string) => void }) {
   const coming = shows.data?.flatMap((s) => (s.next ? [{ ...s.next, id: s.id, show: s.info.title }] : [])).sort((a, b) => a.airAt - b.airAt).slice(0, 8) ?? [];
   const n = (s: string[]) => movies.data?.filter((m) => s.includes(m.status)).length ?? 0;
   const admin = can(me, "integrations.manage"), pending = usePending(me);
+  const layout = useApi<HomeBlock[]>("/api/settings/home");
+  const services = useApi<Integration[]>(admin ? "/api/integrations" : "", "integrations");
+  const some = !!movies.data && (movies.data.length > 0 || !admin);
+  const parts: Record<string, ReactNode> = {
+    playing: can(me, "library.manage") && <NowPlaying go={go} />,
+    coming: shows.data && (
+      <section>
+        <h2>Coming Up</h2>
+        {coming.length ? <ul className="rows">{coming.map((e) => <li key={e.id}><span><a href={`/shows/${e.id}`} onClick={follow(`/shows/${e.id}`, go)}>{e.show}</a> {code(e)}</span><time className="muted">{date(e.aired)}</time></li>)}</ul>
+          : <p className="muted">No new episodes are scheduled.</p>}
+      </section>
+    ),
+    services: !!services.data?.length && (
+      <section>
+        <h2>Service Health</h2>
+        <ul className="rows two">{services.data.map((i) => <li key={i.id}><strong>{i.name}</strong><StatusMark state={i.health.state} off={!i.enabled} /></li>)}</ul>
+        <button onClick={() => go("/services")}>Manage services</button>
+      </section>
+    ),
+    library: (some || !!shows.data?.length) && (
+      <section>
+        <h2>Library Statistics</h2>
+        <div className="library">
+          {some && (
+            <section>
+              <h3><a className="quiet" href="/movies" onClick={follow("/movies", go)}>Movies</a></h3>
+              {movies.data!.length ? <>
+                <ul className="rows counts">
+                  <Count {...{ go }} to="/movies?status=ready" label="Ready to watch" n={n(["available"])} />
+                  <Count {...{ go }} to="/movies?status=missing" label="Being looked for" n={n(["wanted", "working"])} />
+                  <Count {...{ go }} to="/movies?status=unreleased" label="Not released yet" n={n(["waiting"])} />
+                  <Count {...{ go }} to="/movies?status=better" label="Could use an upgrade" n={movies.data!.filter((m) => m.file?.better).length} />
+                </ul>
+                <Charts page="/movies" go={go} files={movies.data!.flatMap((m) => (m.file ? [{ ...m.file, count: 1 }] : []))} />
+              </> : <p className="muted">Movies will appear here once they've been added.</p>}
+            </section>
+          )}
+          {!!shows.data?.length && (
+            <section>
+              <h3><a className="quiet" href="/shows" onClick={follow("/shows", go)}>TV Shows</a></h3>
+              <ul className="rows counts">
+                <Count {...{ go }} to="/shows?status=ready" label="Episodes ready to watch" n={sum((s) => s.ready)} />
+                <Count {...{ go }} to="/shows?status=missing" label="Episodes being looked for" n={sum((s) => s.missing)} />
+                <Count {...{ go }} to="/shows?status=unreleased" label="Episodes not released yet" n={sum((s) => s.unaired)} />
+                <Count {...{ go }} to="/shows?status=better" label="Episodes that could use an upgrade" n={sum((s) => s.better)} />
+              </ul>
+              <Charts page="/shows" go={go} files={shows.data.flatMap((s) => s.files)} />
+            </section>
+          )}
+        </div>
+      </section>
+    ),
+  };
   return (
     <>
       <header className="head"><div><h1>Home</h1></div></header>
       {admin && set.data?.missing && <SetupNote me={me} missing={set.data.missing} go={go} />}
       {can(me, "library.manage") && <FileAlert me={me} go={go} />}
       {pending > 0 && <section className="setup"><h2>{pending === 1 ? "1 request is waiting" : `${pending} requests are waiting`}</h2><button onClick={() => go("/requests")}>Open requests</button></section>}
-      {can(me, "library.manage") && <NowPlaying go={go} />}
-      {movies.error && <Problem>{movies.error}</Problem>}
-      {shows.error && <Problem>{shows.error}</Problem>}
-      <div className="library">
-        {movies.data && (movies.data.length > 0 || !admin) && (
-          <section>
-            <h2><a className="quiet" href="/movies" onClick={follow("/movies", go)}>Movies</a></h2>
-            {movies.data.length ? <>
-              <ul className="rows counts">
-                <Count {...{ go }} to="/movies?status=ready" label="Ready to watch" n={n(["available"])} />
-                <Count {...{ go }} to="/movies?status=missing" label="Being looked for" n={n(["wanted", "working"])} />
-                <Count {...{ go }} to="/movies?status=unreleased" label="Not released yet" n={n(["waiting"])} />
-                <Count {...{ go }} to="/movies?status=better" label="Could use an upgrade" n={movies.data.filter((m) => m.file?.better).length} />
-              </ul>
-              <Charts page="/movies" go={go} files={movies.data.flatMap((m) => (m.file ? [{ ...m.file, count: 1 }] : []))} />
-            </> : <p className="muted">Movies will appear here once they've been added.</p>}
-          </section>
-        )}
-        {!!shows.data?.length && (
-          <section>
-            <h2><a className="quiet" href="/shows" onClick={follow("/shows", go)}>TV Shows</a></h2>
-            <ul className="rows counts">
-              <Count {...{ go }} to="/shows?status=ready" label="Episodes ready to watch" n={sum((s) => s.ready)} />
-              <Count {...{ go }} to="/shows?status=missing" label="Episodes being looked for" n={sum((s) => s.missing)} />
-              <Count {...{ go }} to="/shows?status=unreleased" label="Episodes not released yet" n={sum((s) => s.unaired)} />
-              <Count {...{ go }} to="/shows?status=better" label="Episodes that could use an upgrade" n={sum((s) => s.better)} />
-            </ul>
-            <Charts page="/shows" go={go} files={shows.data.flatMap((s) => s.files)} />
-          </section>
-        )}
-      </div>
-      {coming.length > 0 && (
-        <section>
-          <h2>Coming Up</h2>
-          <ul className="rows">{coming.map((e) => <li key={e.id}><span><a href={`/shows/${e.id}`} onClick={follow(`/shows/${e.id}`, go)}>{e.show}</a> {code(e)}</span><time className="muted">{date(e.aired)}</time></li>)}</ul>
-        </section>
-      )}
-      {admin && <ServiceSummary go={go} />}
+      {[movies, shows, services, layout].map((x, k) => x.error && <Problem key={k}>{x.error}</Problem>)}
+      {services.data && <Attention services={services.data} go={go} />}
+      {layout.data?.filter((b) => b.on).map((b) => <Fragment key={b.id}>{parts[b.id]}</Fragment>)}
     </>
   );
 }
 
 type Playing = { server: string; trouble?: string; items: { title: string; episode: boolean; season: number; number: number; movie?: string; show?: string }[] };
 
-// Only there while something is playing, or when a media server can't tell.
 function NowPlaying({ go }: { go: (p: string) => void }) {
-  const { data, reload } = useApi<Playing[]>("/api/playing", "integrations");
+  const { data, error, reload } = useApi<Playing[]>("/api/playing", "integrations");
   useEffect(() => {
     const t = setInterval(() => { if (!document.hidden) void reload(); }, 5_000);
     return () => clearInterval(t);
   }, [reload]);
-  if (!data?.some((s) => s.trouble || s.items.length)) return null;
+  const some = data?.some((s) => s.trouble || s.items.length);
   return (
     <section>
       <h2>Now Playing</h2>
-      <ul className="rows">
+      {error && <Problem>{error}</Problem>}
+      {data && !some && <p className="muted">{data.length ? "Nothing is currently playing." : "Connect a media server under Services to see what's playing."}</p>}
+      {data && some && <ul className="rows two">
         {data.flatMap((s) => s.items.map((x, n) => {
           const to = x.movie ? `/movies/${x.movie}` : x.show ? `/shows/${x.show}` : "", title = x.title || "A title it didn't name";
           return <li key={s.server + n}><span>{to ? <a href={to} onClick={follow(to, go)}>{title}</a> : title}{x.episode && ` ${code(x)}`}{!to && <span className="muted"> (not in Cachearr)</span>}</span><span className="muted">On {s.server}</span></li>;
         }))}
         {data.map((s) => s.trouble && <li key={s.server}><span className="muted">{s.trouble}</span></li>)}
-      </ul>
+      </ul>}
     </section>
   );
 }
@@ -176,23 +195,11 @@ function FileAlert({ me, go }: { me: User; go: (p: string) => void }) {
   return bad ? <section className="setup"><h2>{bad === 1 ? "1 broken file" : `${bad} broken files`}</h2><p>{data.settings.repair ? "Cachearr is looking for replacements." : "Automatic replacement is off."}</p><button onClick={() => go("/files")}>Open File Health</button></section> : null;
 }
 
-function ServiceSummary({ go }: { go: (p: string) => void }) {
-  const { data, error } = useApi<Integration[]>("/api/integrations", "integrations");
-  if (error) return <Problem>{error}</Problem>;
-  if (!data) return null;
-  if (!data.length) return <div className="empty"><h2>Connect a debrid service to begin</h2><p>Cachearr finds and links media that's already cached there.</p><button className="primary" onClick={() => go("/services")}>Set up services</button></div>;
-  const active = data.filter((i) => i.enabled);
-  const trouble = active.filter((i) => i.health.state === "warning" || i.health.state === "error");
-  return (
-    <>
-      {trouble.length > 0 && <section><h2>Needs Attention</h2>{trouble.map((i) => <div className="attention" key={i.id}><h3>{i.name}</h3><HealthNote health={i.health} /></div>)}</section>}
-      <section>
-        <h2>Service Health</h2>
-        <ul className="rows two">{data.map((i) => <li key={i.id}><strong>{i.name}</strong><StatusMark state={i.health.state} off={!i.enabled} /></li>)}</ul>
-        <button onClick={() => go("/services")}>Manage services</button>
-      </section>
-    </>
-  );
+// Always at the top of Home, whatever is turned off there.
+function Attention({ services, go }: { services: Integration[]; go: (p: string) => void }) {
+  if (!services.length) return <div className="empty"><h2>Connect a debrid service to begin</h2><p>Cachearr finds and links media that's already cached there.</p><button className="primary" onClick={() => go("/services")}>Set up services</button></div>;
+  const trouble = services.filter((i) => i.enabled && (i.health.state === "warning" || i.health.state === "error"));
+  return trouble.length ? <section><h2>Needs Attention</h2>{trouble.map((i) => <div className="attention" key={i.id}><h3>{i.name}</h3><HealthNote health={i.health} /></div>)}</section> : null;
 }
 
 // A small drawing of the app in the skin's own colors.

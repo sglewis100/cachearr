@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, message, useApi, type LibrarySettings, type Status } from "./api";
+import { api, message, useApi, type HomeBlock, type LibrarySettings, type Status } from "./api";
 import { AppearancePicker } from "./pages";
 import { RequestSettings } from "./requests";
 import { Quality } from "./movies";
@@ -11,7 +11,7 @@ import { same, SaveLine, useUnsaved } from "./unsaved";
 const tabs = [
   { path: "/settings", name: "Library" }, { path: "/settings/profiles", name: "Quality Profiles" },
   { path: "/settings/requests", name: "Requests" }, { path: "/settings/links", name: "Links in Notifications" },
-  { path: "/settings/theme", name: "Theme" },
+  { path: "/settings/home", name: "Home" }, { path: "/settings/theme", name: "Theme" },
 ];
 
 export function Settings({ path, go, status, onStatus }: { path: string; go: (p: string) => void; status: Status; onStatus: (s: Status) => void }) {
@@ -24,6 +24,7 @@ export function Settings({ path, go, status, onStatus }: { path: string; go: (p:
       {now === "/settings/profiles" && <Profiles />}
       {now === "/settings/requests" && <RequestSettings />}
       {now === "/settings/links" && <Address />}
+      {now === "/settings/home" && <HomeLayout />}
       {now === "/settings/theme" && <Theme {...{ status, onStatus }} />}
     </>
   );
@@ -60,6 +61,46 @@ function Library() {
         {act.error && <Problem>{act.error}</Problem>}
         <SaveLine dirty={dirty} saved={saved} busy={act.busy} />
       </form>
+    </section>
+  );
+}
+
+const blocks: Record<string, [string, string]> = {
+  playing: ["Now Playing", "What's playing on your media servers. Shown to people who can manage the library."],
+  coming: ["Coming Up", "The next episodes of your shows."],
+  services: ["Service Health", "Whether each service works. Shown to admins."],
+  library: ["Library Statistics", "Counts and charts for movies and TV shows."],
+};
+
+// What Home shows, and in which order.
+function HomeLayout() {
+  const { data, error, reload } = useApi<HomeBlock[]>("/api/settings/home");
+  const [mine, setMine] = useState<HomeBlock[]>();
+  const [saved, setSaved] = useState(false);
+  const act = useAction();
+  const list = mine ?? data;
+  const save = async (next: HomeBlock[]) => {
+    setMine(next); // show it at once, and go back if saving fails
+    setSaved(false);
+    if (await act.run(() => api("PUT", "/api/settings/home", next))) setSaved(true); else { setMine(undefined); void reload(); }
+  };
+  const move = (from: number, by: number) => { const next = [...list!]; next.splice(from + by, 0, ...next.splice(from, 1)); void save(next); };
+  return (
+    <section>
+      <h2>Home</h2>
+      <p className="muted">Choose what Home shows, and in which order. This is the same for everyone. Anything that needs attention always stays at the top.</p>
+      {error && <Problem>{error}</Problem>}
+      {list && <ol className="rows arrange">{list.map((b, n) => {
+        const [name, about] = blocks[b.id] ?? [b.id, ""];
+        return (
+          <li key={b.id}>
+            <label className="check"><input type="checkbox" checked={b.on} disabled={act.busy} onChange={() => save(list.map((x) => (x === b ? { ...b, on: !b.on } : x)))} /><span><strong>{name}</strong><br /><span className="muted">{about}</span></span></label>
+            <div className="buttons"><button disabled={act.busy || n === 0} aria-label={`Move ${name} up`} onClick={() => move(n, -1)}>Up</button><button disabled={act.busy || n === list.length - 1} aria-label={`Move ${name} down`} onClick={() => move(n, 1)}>Down</button></div>
+          </li>
+        );
+      })}</ol>}
+      <p role="status">{act.busy ? <><span className="spinner" aria-hidden="true" />Saving.</> : saved && "Saved."}</p>
+      {act.error && <Problem>{act.error}</Problem>}
     </section>
   );
 }
