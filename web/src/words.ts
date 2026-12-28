@@ -3,6 +3,10 @@ import type { Activity } from "./api";
 // Someone's name with the username they sign in with, or just the username.
 export const person = (username: string, name?: string) => (name && name !== username ? `${name} (${username})` : username);
 
+// The same for someone in the history, who may be gone by now.
+export const former = (username: string, name: string | undefined, deleted: boolean) => person(username, name) + (deleted ? " (Deleted)" : "");
+export const actor = (e: Activity) => former(e.actor, e.actorName, !e.actorId && e.actor !== "Cachearr");
+
 // How much of a show is there, as in "204 episodes ready (0 episodes missing, 7 specials missing)".
 // Specials are off unless asked for, so all that have aired without a file count as missing.
 export function tally(list: { season: number; status: string; airAt: number; copy?: { health: string } | null }[], now = Date.now() / 1000) {
@@ -158,7 +162,7 @@ export function around(e: Activity): { before: string; name: string; after: stri
   if (!say) return { before: `${e.action} ${e.subject}`, name: "", after: "" };
   if (!e.subject || (user && e.actor === e.subject)) return { before: say(e), name: "", after: "" };
   const [before = "", after] = say({ ...e, subject: "\u0001", subjectName: undefined }).split("\u0001");
-  return after === undefined ? { before: say(e), name: "", after: "" } : { before, name: user ? person(e.subject, e.subjectName) : e.subject, after };
+  return after === undefined ? { before: say(e), name: "", after: "" } : { before, name: user ? former(e.subject, e.subjectName, !e.subjectId && e.action !== "user.deleted") : e.subject, after };
 }
 
 // Kinds of activity to choose from, by the start of their actions. The first that fits counts.

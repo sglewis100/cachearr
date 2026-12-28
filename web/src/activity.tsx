@@ -3,7 +3,7 @@ import { api, message, useApi, type Activity as Item, type User } from "./api";
 import { Choice, Input, moment, Problem, useAction } from "./ui";
 import { Line } from "./log";
 import { can } from "./movies";
-import { actionsOf, activityKinds, person, searchWords } from "./words";
+import { actionsOf, activityKinds, former, searchWords } from "./words";
 
 const none = { text: "", who: "", kind: "", when: "", from: "", to: "" };
 const seconds = (local: string) => (local ? Math.floor(new Date(local).getTime() / 1000) || 0 : 0);
@@ -15,7 +15,7 @@ const query = (f: typeof none, before = 0) => ({
 });
 
 export function Activity({ me, go }: { me: User; go: (p: string) => void }) {
-  const people = useApi<{ username: string; name: string }[]>("/api/activity/people");
+  const people = useApi<{ username: string; name: string; deleted?: boolean }[]>("/api/activity/people");
   const [f, setF] = useState(none);
   const [list, setList] = useState<Item[]>();
   const [end, setEnd] = useState(false);
@@ -40,7 +40,7 @@ export function Activity({ me, go }: { me: User; go: (p: string) => void }) {
       <section className="browse" aria-label="Search and filter activity">
         <div className="filters">
           <Input label="Search" type="search" value={f.text} onChange={(text) => set({ text })} />
-          <Choice label="Who" value={f.who} onChange={(who) => set({ who })} options={[{ value: "", label: "Everyone" }, ...(people.data ?? []).map((p) => ({ value: p.username, label: person(p.username, p.name) }))]} />
+          <Choice label="Who" value={f.who} onChange={(who) => set({ who })} options={[{ value: "", label: "Everyone" }, ...(people.data ?? []).map((p) => ({ value: p.username, label: former(p.username, p.name, !!p.deleted) }))]} />
           <Choice label="Type" value={f.kind} onChange={(kind) => set({ kind })} options={[{ value: "", label: "Everything" }, ...activityKinds.map((k) => ({ value: k, label: k }))]} />
           <Choice label="When" value={f.when} onChange={(when) => set({ when })} options={[{ value: "", label: "Any time" }, { value: "1", label: "Last hour" }, { value: "24", label: "Last 24 hours" }, { value: "168", label: "Last 7 days" }, { value: "720", label: "Last 30 days" }, { value: "own", label: "Between two times" }]} />
         </div>

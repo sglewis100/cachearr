@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { outcome, tally, upcoming, pace, clock, language, lengthNote, listed, counts, brightness, requestState, words, activityKind, activityKinds, actionsOf, searchWords, around } from "./words";
+import { actor, outcome, tally, upcoming, pace, clock, language, lengthNote, listed, counts, brightness, requestState, words, activityKind, activityKinds, actionsOf, searchWords, around } from "./words";
 
 const some = (n: number, season: number, status: string, airAt = 1) => Array.from({ length: n }, () => ({ season, status, airAt }));
 
@@ -82,11 +82,20 @@ test("finds activity by how it reads", () => {
 });
 
 test("cuts an entry around the name it's about", () => {
-  const cut = (action: string, actor: string, subject: string, detail = "", subjectName = "") => { const x = around({ id: 1, at: 0, action, actor, subject, detail, subjectName }); return [x.before, x.name, x.after]; };
+  const cut = (action: string, actor: string, subject: string, detail = "", subjectName = "", subjectId = "") => { const x = around({ id: 1, at: 0, action, actor, subject, detail, subjectName, subjectId }); return [x.before, x.name, x.after]; };
   expect(cut("show.wanted", "fay", "24", "Season 24")).toEqual(["chose to get Season 24 of ", "24", ""]);
   expect(cut("movie.linked", "Cachearr", "Elf", "Elf.2003")).toEqual(["linked ", "Elf", ": Elf.2003"]);
-  expect(cut("user.details_changed", "ann", "sam", "name", "Sam")).toEqual(["changed the name of ", "Sam (sam)", ""]);
+  expect(cut("user.details_changed", "ann", "sam", "name", "Sam", "1")).toEqual(["changed the name of ", "Sam (sam)", ""]);
+  expect(cut("user.details_changed", "ann", "sam", "name", "Sam")).toEqual(["changed the name of ", "Sam (sam) (Deleted)", ""]);
+  expect(cut("user.deleted", "ann", "sam")).toEqual(["removed the user ", "sam", ""]);
   expect(cut("user.details_changed", "sam", "sam", "name")).toEqual(["changed their name", "", ""]);
   expect(cut("user.signed_in", "sam", "")).toEqual(["signed in", "", ""]);
   expect(cut("movie.server_told", "Cachearr", "", "Silo")).toEqual(["told Silo about the change", "", ""]);
+});
+
+test("marks people who are gone, but never Cachearr itself", () => {
+  const e = { id: 1, at: 0, action: "user.signed_in", subject: "", detail: "" };
+  expect(actor({ ...e, actor: "Test" })).toBe("Test (Deleted)");
+  expect(actor({ ...e, actor: "sam", actorName: "Sam", actorId: "1" })).toBe("Sam (sam)");
+  expect(actor({ ...e, actor: "Cachearr" })).toBe("Cachearr");
 });

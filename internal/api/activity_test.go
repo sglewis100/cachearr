@@ -46,6 +46,7 @@ func TestFindActivity(t *testing.T) {
 		{events.Filter{Words: []events.Word{word("elf"), word("linked", "movie.linked")}}, linked},
 		{events.Filter{Words: []events.Word{word("0%_")}}, wolf},
 		{events.Filter{Words: []events.Word{word("f_y")}}, ""},
+		{events.Filter{Words: []events.Word{word("(deleted)")}}, up},
 		{events.Filter{To: 1000}, ""},
 		{events.Filter{From: 1000, Words: []events.Word{word("release")}, Actor: "gone"}, up},
 	} {
@@ -64,7 +65,7 @@ func TestFindActivity(t *testing.T) {
 			t.Errorf("%+v", e)
 		}
 	}
-	if _, x := admin.do("GET", "/api/activity/people", nil); !strings.Contains(x, `"gone"`) || !strings.Contains(x, `"Cachearr"`) {
+	if _, x := admin.do("GET", "/api/activity/people", nil); !strings.Contains(x, `{"username":"gone","name":"","deleted":true}`) || strings.Count(x, "deleted") != 1 || !strings.Contains(x, `"Cachearr"`) {
 		t.Error(x)
 	}
 }

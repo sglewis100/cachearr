@@ -120,7 +120,9 @@ func Find(ctx context.Context, d *sql.DB, f Filter, limit int) ([]Event, error) 
 	for _, w := range f.Words {
 		c, a := in(w.Actions)
 		like := "%" + literal.Replace(w.Text) + "%"
-		add(`(actor||' '||who||' '||subject||' '||whom||' '||detail LIKE ? ESCAPE '\' OR `+c+")", append([]any{like}, a...)...)
+		// "(Deleted)" is how the interface marks people who are gone.
+		add(`(actor||' '||who||' '||subject||' '||whom||' '||detail||
+			CASE WHEN actor<>'`+System+`' AND actor_id='' OR action LIKE 'user.%' AND action<>'user.deleted' AND subject<>'' AND subject_id='' THEN ' (Deleted)' ELSE '' END LIKE ? ESCAPE '\' OR `+c+")", append([]any{like}, a...)...)
 	}
 	return query(ctx, d, q+" ORDER BY id DESC LIMIT ?", append(args, limit)...)
 }
@@ -129,12 +131,14 @@ func Find(ctx context.Context, d *sql.DB, f Filter, limit int) ([]Event, error) 
 type Person struct {
 	Username string `json:"username"`
 	Name     string `json:"name"`
+	Deleted  bool   `json:"deleted,omitempty"`
 }
 
 // People lists everyone who has done something, including those who are gone.
 func People(ctx context.Context, d *sql.DB) ([]Person, error) {
-	rows, err := d.QueryContext(ctx, `SELECT a.actor,COALESCE((SELECT NULLIF(name,'') FROM users WHERE username=a.actor),(SELECT actor_name FROM events WHERE id=a.last)) FROM
-		(SELECT actor,MAX(id) AS last FROM events GROUP BY actor) a ORDER BY a.actor COLLATE NOCASE`)
+	rows, err := d.QueryContext(ctx, `SELECT a.actor,COALESCE((SELECT NULLIF(name,'') FROM users WHERE username=a.actor),(SELECT actor_name FROM events WHERE id=a.last)),
+		a.actor<>? AND NOT EXISTS(SELECT 1 FROM users WHERE username=a.actor) FROM
+		(SELECT actor,MAX(id) AS last FROM events GROUP BY actor) a ORDER BY a.actor COLLATE NOCASE`, System)
 	if err != nil {
 		return nil, err
 	}
@@ -142,7 +146,7 @@ func People(ctx context.Context, d *sql.DB) ([]Person, error) {
 	out := []Person{}
 	for rows.Next() {
 		var p Person
-		if err := rows.Scan(&p.Username, &p.Name); err != nil {
+		if err := rows.Scan(&p.Username, &p.Name, &p.Deleted); err != nil {
 			return nil, err
 		}
 		out = append(out, p)

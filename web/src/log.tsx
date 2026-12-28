@@ -3,7 +3,7 @@ import type { Activity, User } from "./api";
 import { has } from "./filter";
 import { can } from "./movies";
 import { Choice, follow, Input, moment } from "./ui";
-import { around, person, words } from "./words";
+import { actor, around } from "./words";
 
 export const orders = [{ value: "down", label: "Descending (newest first)" }, { value: "up", label: "Ascending (oldest first)" }];
 
@@ -13,7 +13,7 @@ export const Name = ({ text, path, go }: { text: string; path?: string | false; 
 // One entry. People lead to their settings for those who manage users, and titles to their page.
 export function Line({ e, users, titles, go }: { e: Activity; users: boolean; titles: boolean; go: (p: string) => void }) {
   const { before, name, after } = around(e);
-  return <span><strong><Name text={person(e.actor, e.actorName)} path={users && !!e.actorId && `/users/${e.actorId}`} go={go} /></strong> {before}<Name text={name} path={e.action.startsWith("user.") ? users && !!e.subjectId && `/users/${e.subjectId}` : titles && !!e.title && `/${e.title}`} go={go} />{after}</span>;
+  return <span><strong><Name text={actor(e)} path={users && !!e.actorId && `/users/${e.actorId}`} go={go} /></strong> {before}<Name text={name} path={e.action.startsWith("user.") ? users && !!e.subjectId && `/users/${e.subjectId}` : titles && !!e.title && `/${e.title}`} go={go} />{after}</span>;
 }
 
 // What happened to a title, newest first as given, with a search and a sort.
@@ -21,7 +21,7 @@ export function Log({ entries, me, go }: { entries: Activity[]; me: User; go: (p
   const [text, setText] = useState("");
   const [order, setOrder] = useState("down");
   const list = useMemo(() => {
-    const lines = entries.map((e) => ({ e, who: person(e.actor, e.actorName), what: words[e.action]?.(e) ?? e.action, when: moment(e.at) })).filter((x) => has(`${x.who} ${x.what} ${x.when}`, text));
+    const lines = entries.map((e) => ({ e, who: actor(e), what: Object.values(around(e)).join(""), when: moment(e.at) })).filter((x) => has(`${x.who} ${x.what} ${x.when}`, text));
     return order === "up" ? lines.reverse() : lines;
   }, [entries, text, order]);
   if (!entries.length) return <p className="muted">Nothing has happened yet.</p>;
