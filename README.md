@@ -2,9 +2,9 @@
 
 Finds, links and looks after movies and TV that are already cached on your debrid services.
 
-**Status: early development.** Today it handles movies and TV shows that are cached on TorBox, Real-Debrid or AllDebrid: it searches Prowlarr, scores the results, links the best one through Decypharr and tells Silo. It doesn't yet replace files that go missing.
+**Status: early development.** Today it handles movies and TV shows that are cached on TorBox, Real-Debrid or AllDebrid: it searches Prowlarr, scores the results, links the best one through your mount and tells your media server. It checks files regularly, replaces broken ones and keeps backup copies. People can request titles, and you can be notified by email, chat or push. It never starts a download on purpose: only releases that are already cached are used.
 
-Real-Debrid and AllDebrid can't say what they have cached, so Cachearr tries the best few releases there and leaves the rest for later searches. Decypharr does the adding, so each service must also be set up there, and its name entered in Cachearr's Decypharr settings. Both are for personal use and don't allow dedicated, VPS or cloud servers.
+Real-Debrid and AllDebrid can't say what they have cached, so Cachearr tries the best few releases there and leaves the rest for later searches. A mount does the adding (see [Services](#services)). With Decypharr, each debrid service must also be set up there, and its name entered in Cachearr's Decypharr settings. Both are for personal use and don't allow dedicated, VPS or cloud servers.
 
 ## Run it
 
@@ -53,7 +53,7 @@ docker compose -f compose.stack.example.yaml up -d --build
 
 Links won't play if these paths differ from Cachearr's, because each link stores the full path of its file.
 
-**4. Set up Cachearr.** Open `http://your-server:8484` and create the first admin account. Do this right away: until then, anyone who can reach the page can create it. In **Services**, connect TorBox, TMDB, Prowlarr, Decypharr and Silo. TMDB keys are free from your TMDB account settings. Then add a movie. The folders are already filled in.
+**4. Set up Cachearr.** Open `http://your-server:8484` and create the first admin account. Do this right away: until then, anyone who can reach the page can create it. In **Services**, connect a debrid service, TMDB, Prowlarr, a mount and your media server. TMDB keys are free from your TMDB account settings. Then add a movie. The folders are already filled in.
 
 Everything is kept in `data`. Back up the whole folder. `secret.key` unlocks your saved API keys, and without it they have to be entered again.
 
@@ -70,17 +70,40 @@ docker exec cachearr cachearr reset-two-factor <username>
 
 Behind a reverse proxy, use HTTPS and pass on `X-Forwarded-Proto`. Serving Cachearr from a subfolder isn't supported yet.
 
+## Services
+
+| Kind | Choices |
+|---|---|
+| Debrid | TorBox, Real-Debrid, AllDebrid |
+| Mount | Decypharr, rdt-client, TorBox WebDAV |
+| Media server | Silo, Plex, Emby, Jellyfin |
+| Notifications | Email, Discord, Slack, Telegram, Pushover, ntfy, Gotify, Apprise, webhooks |
+
+- **Mounts** must be visible to Cachearr and your media server at the same path. Add a volume for each one you use beside Decypharr's, such as `/srv/torbox:/media/torbox`.
+- **Usenet** needs a TorBox plan that includes it, the TorBox WebDAV mount and a Usenet indexer in Prowlarr. Only releases TorBox already has are used.
+- **Plex** should have "Empty trash automatically after every scan" turned off, or a mount that's briefly down can cost you watch history. Cachearr warns you if it's on.
+
+So far, only Silo and Decypharr have been used with real servers. The other media servers, rdt-client, TorBox WebDAV and the notification services are tested against stand-ins.
+
+## Requests
+
+People with the Limited role can search for titles and request them. Admins and people with the Full role approve or decline requests, with a reason if they like. Under Settings you can limit how many each person makes in a week, or approve everything automatically, and under Users you can choose differently for one person.
+
+## Notifications
+
+Add a notification service under Services, then choose which events it sends, quiet hours or one message a day. Things that happen within two minutes of each other arrive as one message. With an email service, people can also get news about their own requests at the address in Your settings. Times follow the container's `TZ`. For links in messages, enter Cachearr's address under Settings.
+
 ## Backup copies
 
 With two or more debrid services, Cachearr can keep a second copy of each movie and episode on the others. The media server sees only the linked file. When that breaks, a backup takes over without a search. Choose how many under File health.
 
-A Decypharr can hold each release only once. If your services share one, a backup is a different release, so its quality or subtitles can differ. With one Decypharr per service, a backup can be the same release. Backups count toward your accounts' limits, and Cachearr doesn't delete anything from them.
+A mount can hold each release only once. If your services share one, a backup is a different release, so its quality or subtitles can differ. With one mount for each service, a backup can be the same release. Backups count toward your accounts' limits, and Cachearr doesn't delete anything from them.
 
 ## Upgrades
 
 Each quality profile says how many points are good enough (80 to start with). Until a file scores that much, Cachearr looks for a better release now and then, and uses one if it's cached and at least 10 points better. Backups are upgraded the same way. The old copy stays until the new one has been read.
 
-- A file that's playing is never swapped, so upgrades of linked files need a media server that can say what's playing. For now that's Silo, with an administrator's API key.
+- A file that's playing is never swapped, so upgrades of linked files need a media server that can say what's playing. Silo, Plex, Emby and Jellyfin all can, with an administrator's key.
 - A file you chose by hand stays.
 - A release you report as wrong is never used for that movie or episode again, unless you allow it under File health.
 - Under File health, you can turn upgrades off, or stop them some days after a title's release.
@@ -114,7 +137,7 @@ go test -race ./...
 cd web && npm ci && npm test && npm run build
 ```
 
-`go run ./cmd/fakeservices` imitates the debrid services, TMDB, Prowlarr, Decypharr and Silo on port 9000, so you can work without real accounts. Point Cachearr at it with `CACHEARR_DEV_SERVICES=torbox=http://127.0.0.1:9000,realdebrid=http://127.0.0.1:9000,alldebrid=http://127.0.0.1:9000`. The API keys it understands are listed in `internal/fake/fake.go`.
+`go run ./cmd/fakeservices` imitates the debrid services, TMDB, Prowlarr, Decypharr and Silo on port 9000, and keeps webhook notifications sent to `/caught`, so you can work without real accounts. Point Cachearr at it with `CACHEARR_DEV_SERVICES=torbox=http://127.0.0.1:9000,realdebrid=http://127.0.0.1:9000,alldebrid=http://127.0.0.1:9000`. The API keys it understands are listed in `internal/fake/fake.go`.
 
 To add a service, write an adapter that describes its settings and capabilities and register it. The settings form is built from that description.
 

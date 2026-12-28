@@ -241,7 +241,7 @@ legend { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; ove
   nav { position: static; height: auto; min-width: 0; max-width: none; padding: 0.75rem 1rem 0; gap: 0.5rem; border-right: 0; border-bottom: 1px solid var(--line); flex-flow: row wrap; align-items: center; justify-content: space-between; }
   nav ul { order: 3; width: 100%; display: flex; overflow-x: auto; }
   .rows li:has(> time) { flex-wrap: wrap; }
-  .requests li { grid-template-columns: 3.5rem minmax(0, 1fr); }
+  .requests li { grid-template-columns: 3.5rem minmax(0, 1fr); row-gap: 0.75rem; }
   .requests .buttons { grid-column: 1 / -1; }
   .movie { grid-template-columns: 1fr; gap: 1.25rem; }
   .movie .poster { width: 9rem; }

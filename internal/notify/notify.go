@@ -220,6 +220,8 @@ func kindsFor(u *auth.User) []Kind {
 	out := []Kind{}
 	for _, k := range slices.Concat(personal, shared) {
 		if u.Can(k.need) {
+			// The library's news would fill an inbox, so people choose that themselves.
+			k.Usual = k.Usual && (strings.HasPrefix(k.ID, mine) || k.ID == "requested")
 			out = append(out, k)
 		}
 	}
@@ -394,12 +396,12 @@ func (s *Service) pass(ctx context.Context, service, user string, svc adapter.No
 		}
 		o = load(saved, nil)
 	}
-	const mine = " WHERE integration_id=? AND COALESCE(user_id,'')=?"
+	const theirs = " WHERE integration_id=? AND COALESCE(user_id,'')=?"
 	if at := o.allowed(now); at.After(now) { // quiet hours began while it waited
-		_, err := s.db.ExecContext(ctx, "UPDATE notices SET send_at=?"+mine, at.Unix(), service, user)
+		_, err := s.db.ExecContext(ctx, "UPDATE notices SET send_at=?"+theirs, at.Unix(), service, user)
 		return err
 	}
-	rows, err := s.db.QueryContext(ctx, "SELECT id,kind,title,text,link,tries FROM notices"+mine+" ORDER BY id", service, user)
+	rows, err := s.db.QueryContext(ctx, "SELECT id,kind,title,text,link,tries FROM notices"+theirs+" ORDER BY id", service, user)
 	if err != nil {
 		return err
 	}
@@ -436,10 +438,10 @@ func (s *Service) pass(ctx context.Context, service, user string, svc adapter.No
 	trouble, sent := "", now.Unix()
 	if err != nil {
 		trouble, sent = explain(err), 0
-		if _, err := s.db.ExecContext(ctx, "UPDATE notices SET tries=?,send_at=?"+mine+" AND id<=?", tries+1, now.Add(min(time.Hour, time.Minute<<min(tries, 6))).Unix(), service, user, last); err != nil {
+		if _, err := s.db.ExecContext(ctx, "UPDATE notices SET tries=?,send_at=?"+theirs+" AND id<=?", tries+1, now.Add(min(time.Hour, time.Minute<<min(tries, 6))).Unix(), service, user, last); err != nil {
 			return err
 		}
-	} else if _, err := s.db.ExecContext(ctx, "DELETE FROM notices"+mine+" AND id<=?", service, user, last); err != nil {
+	} else if _, err := s.db.ExecContext(ctx, "DELETE FROM notices"+theirs+" AND id<=?", service, user, last); err != nil {
 		return err
 	}
 	if user != "" && trouble != "" { // the address may be the problem, which isn't the service's fault
@@ -482,9 +484,11 @@ func compose(list []notice, address string, now time.Time) adapter.Message {
 		if x.path != path {
 			path = "/"
 		}
-		if n := slices.IndexFunc(all, func(l *line) bool { return l.kind == x.kind && l.title == x.title }); n >= 0 {
-			all[n].count++
-			all[n].text = x.text
+		if n := slices.IndexFunc(all, func(l *line) bool { return l.title == x.title }); n >= 0 {
+			if all[n].kind == x.kind { // otherwise it's the same news, as someone's request and as the library's
+				all[n].count++
+				all[n].text = x.text
+			}
 		} else {
 			all = append(all, &line{x, 1})
 		}

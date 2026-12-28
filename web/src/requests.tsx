@@ -129,8 +129,8 @@ export function Ask({ kind: only, pick, go, onClose }: { kind?: Kind; pick?: Inf
   return (
     <Dialog key="find" title={only ? `Request a ${nouns[only]}` : "Request a title"} onClose={onClose}>
       <form onSubmit={act.submit(async () => { if (q.trim()) setFound(await api("GET", `/api/lookup/${kind}s?q=${encodeURIComponent(q.trim())}`)); })}>
-        {!only && <div className="segments" role="radiogroup" aria-label="Kind">{(["movie", "show"] as const).map((k) => <label key={k}><input type="radio" name="kind" checked={kind === k} onChange={() => { setKind(k); setFound(undefined); }} /><span>{k === "movie" ? "Movie" : "TV show"}</span></label>)}</div>}
         <Input label="Title" value={q} onChange={setQ} help="Add the year to narrow it down." autoFocus />
+        {!only && <div className="segments" role="radiogroup" aria-label="Kind">{(["movie", "show"] as const).map((k) => <label key={k}><input type="radio" name="kind" checked={kind === k} onChange={() => { setKind(k); setFound(undefined); }} /><span>{k === "movie" ? "Movie" : "TV show"}</span></label>)}</div>}
         {act.error && <Problem>{act.error}</Problem>}
         <div className="buttons"><button type="submit" className="primary" disabled={act.busy}>{act.busy ? "Searching…" : "Search"}</button><button type="button" onClick={onClose}>Cancel</button></div>
       </form>

@@ -275,7 +275,7 @@ func TestPeople(t *testing.T) {
 			mine = append(mine, m)
 		}
 	}
-	if len(mine) != 1 || strings.Contains(mine[0].Text, "updates. The latest") && strings.Contains(mine[0].Title, "You asked") {
+	if len(mine) != 1 || mine[0].Title != "Sintel is ready to watch" || mine[0].Text != "You asked for it, and it's here." {
 		t.Fatalf("%+v", mine)
 	}
 	ask("R22", sam)
