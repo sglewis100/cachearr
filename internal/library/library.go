@@ -141,7 +141,7 @@ func New(db *sql.DB, conn *integrations.Service, q *jobs.Queue, hub *live.Hub, l
 		return s.fillBackups(ctx)
 	})
 	q.Every(round, jobs.Job{Type: jobBackups, Key: jobBackups})
-	q.Every(5*time.Minute, jobs.Job{Type: jobDue, Key: jobDue})
+	q.Every(time.Minute, jobs.Job{Type: jobDue, Key: jobDue})
 	q.Every(6*time.Hour, jobs.Job{Type: jobRefresh, Key: jobRefresh})
 	return s
 }

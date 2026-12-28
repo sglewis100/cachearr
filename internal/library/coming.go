@@ -21,7 +21,7 @@ type Coming struct {
 }
 
 // lookAgain is how soon the mount alone is checked for it.
-const lookAgain = 4 * time.Minute
+const lookAgain = 2 * time.Minute
 
 var aMovie = release.Ref{Season: -1}
 
@@ -114,4 +114,4 @@ func slowNote(service string) string {
 	return service + " has the release, but its mount takes up to 15 minutes to show new ones."
 }
 
-const checksOften = " Cachearr checks for it every few minutes."
+const checksOften = " Cachearr checks for it every couple of minutes."
