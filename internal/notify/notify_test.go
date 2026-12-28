@@ -510,6 +510,24 @@ func TestInbox(t *testing.T) {
 	if len(his) != 1 || his[0].Kind != "mine_ready" || his[0].Read || his[0].Link != "/movies/M1" {
 		t.Fatalf("%+v", his)
 	}
+	// Everyone's own choice comes before the default, which leaves out upgrades.
+	if x := titles(boss, 1); len(x) != 1 || x[0].Kind != "ready" {
+		t.Fatalf("%+v", x)
+	}
+	r.must(r.SavePageDefault(ctx, "boss", []string{"upgraded"}))
+	if x := titles(boss, 1); len(x) != 1 || x[0].Kind != "upgraded" {
+		t.Fatalf("%+v", x)
+	}
+	r.must(r.SavePage(ctx, boss, []string{}))
+	titles(boss, 0)
+	if p, err := r.Page(ctx, boss); err != nil || !p.Own || len(p.Events) != 0 {
+		t.Error(p, err)
+	}
+	if r.SavePage(ctx, sam, []string{"service_down"}) == nil {
+		t.Error("sam chose news that isn't for him")
+	}
+	r.must(r.SavePage(ctx, boss, nil))
+	r.must(r.SavePageDefault(ctx, "boss", []string{"mine_ready", "ready", "upgraded"}))
 	all := titles(boss, 2)
 	if len(all) != 2 || all[0].Kind != "upgraded" || all[1].Kind != "ready" {
 		t.Fatalf("%+v", all)

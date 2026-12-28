@@ -19,6 +19,8 @@ services:
         target: /media/decypharr
         read_only: true
         bind: { create_host_path: false, propagation: rslave } # follows the mount when it restarts
+      # To keep backups of Cachearr in a folder, create one that this user can write to and add it as /backups:
+      # - /mnt/nas/cachearr-backups:/backups
     ports:
       - "8484:8484"
     read_only: true

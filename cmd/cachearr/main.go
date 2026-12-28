@@ -14,11 +14,13 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
 	"cachearr/internal/adapter"
 	"cachearr/internal/api"
+	"cachearr/internal/appbackup"
 	"cachearr/internal/arr"
 	"cachearr/internal/auth"
 	"cachearr/internal/bazarr"
@@ -26,6 +28,7 @@ import (
 	"cachearr/internal/db"
 	"cachearr/internal/debrid"
 	"cachearr/internal/decypharr"
+	"cachearr/internal/events"
 	"cachearr/internal/imports"
 	"cachearr/internal/integrations"
 	"cachearr/internal/jackett"
@@ -42,6 +45,7 @@ import (
 	"cachearr/internal/secret"
 	"cachearr/internal/servarr"
 	"cachearr/internal/silo"
+	"cachearr/internal/storage"
 	"cachearr/internal/tmdb"
 	"cachearr/internal/tvmaze"
 	"cachearr/web"
@@ -88,9 +92,16 @@ func main() {
 	log := slog.New(slog.NewTextHandler(os.Stdout, nil))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx, log, addr, env("CACHEARR_DATA", "/data")); err != nil {
-		log.Error("Cachearr stopped", "error", err)
-		os.Exit(1)
+	for {
+		again, err := run(ctx, log, addr, env("CACHEARR_DATA", "/data"))
+		if err != nil {
+			log.Error("Cachearr stopped", "error", err)
+			os.Exit(1)
+		}
+		if !again || ctx.Err() != nil {
+			return
+		}
+		log.Info("starting again")
 	}
 }
 
@@ -132,25 +143,37 @@ func healthcheck(addr string) int {
 	return 0
 }
 
-func run(ctx context.Context, log *slog.Logger, addr, data string) error {
+// run returns true if Cachearr has to start again, with a restored backup.
+func run(ctx context.Context, log *slog.Logger, addr, data string) (again bool, _ error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	if err := os.MkdirAll(data, 0o700); err != nil {
-		return fmt.Errorf("data folder: %w", err)
+		return false, fmt.Errorf("data folder: %w", err)
+	}
+	restored, err := appbackup.Apply(data)
+	if err != nil {
+		return false, fmt.Errorf("restore the backup: %w", err)
 	}
 	d, err := db.Open(ctx, filepath.Join(data, "cachearr.db"))
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer d.Close()
 	box, err := secret.LoadOrCreate(filepath.Join(data, "secret.key"), func() (bool, error) {
 		a, err1 := integrations.HasSecrets(ctx, d)
 		b, err2 := auth.HasSecrets(ctx, d)
 		c, err3 := notify.HasSecrets(ctx, d)
-		return !a && !b && !c, errors.Join(err1, err2, err3)
+		e, err4 := appbackup.HasSecrets(ctx, d)
+		return !a && !b && !c && !e, errors.Join(err1, err2, err3, err4)
 	})
 	if err != nil {
-		return err
+		return false, err
+	}
+	if restored != nil {
+		log.Info("the backup is restored", "made", restored.At.UTC())
+		if err := events.Add(ctx, d, restored.By, "app_backup.restored", "", restored.At.UTC().Format(time.RFC3339)); err != nil {
+			return false, err
+		}
 	}
 	// For development only: "torbox=http://127.0.0.1:9000,..." points services at a fake server.
 	fakes := map[string]string{}
@@ -168,6 +191,7 @@ func run(ctx context.Context, log *slog.Logger, addr, data string) error {
 	jackett.Register(reg)
 	bazarr.Register(reg)
 	servarr.Register(reg)
+	storage.Register(reg, data)
 	nzbhydra.Register(reg)
 	ratssearch.Register(reg)
 	decypharr.Register(reg)
@@ -186,6 +210,9 @@ func run(ctx context.Context, log *slog.Logger, addr, data string) error {
 		return len(list) > 0, err
 	})
 	incoming := imports.New(d, services, movies, hub, log)
+	copies := appbackup.New(d, box, services, hub, log, data, version)
+	var restart atomic.Bool
+	copies.Restart = func() { restart.Store(true); cancel() }
 	news := notify.New(d, box, reg, services, users, hub, log)
 	movies.Times = tvmaze.New(fakes["tvmaze"]).Times
 	queue.Handle("maintenance", func(ctx context.Context, _ json.RawMessage) error {
@@ -197,12 +224,14 @@ func run(ctx context.Context, log *slog.Logger, addr, data string) error {
 
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
-		return err
+		return false, err
 	}
 	server := &http.Server{ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, BaseContext: func(net.Listener) context.Context { return ctx },
-		Handler: (&api.Server{DB: d, Auth: users, Integrations: services, Library: movies, Requests: requests.New(d, movies, hub), Notify: news, Imports: incoming, Registry: reg, Hub: hub, Arr: imitation, Log: log, Web: web.Files(), Version: version}).Handler()}
+		Handler: (&api.Server{DB: d, Auth: users, Integrations: services, Library: movies, Requests: requests.New(d, movies, hub), Notify: news, Imports: incoming, Copies: copies, Registry: reg, Hub: hub, Arr: imitation, Log: log, Web: web.Files(), Version: version}).Handler()}
 	brought := make(chan struct{})
 	go func() { defer close(brought); incoming.Run(ctx) }()
+	copied := make(chan struct{})
+	go func() { defer close(copied); copies.Run(ctx) }()
 	told := make(chan struct{})
 	go func() { defer close(told); news.Run(ctx) }()
 	worked := make(chan error, 1)
@@ -218,8 +247,9 @@ func run(ctx context.Context, log *slog.Logger, addr, data string) error {
 	err = <-served
 	<-told
 	<-brought
+	<-copied
 	if errors.Is(err, http.ErrServerClosed) {
 		err = nil
 	}
-	return errors.Join(err, shut, <-worked)
+	return restart.Load(), errors.Join(err, shut, <-worked)
 }

@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"cachearr/internal/adapter"
+	"cachearr/internal/appbackup"
 	"cachearr/internal/arr"
 	"cachearr/internal/auth"
 	"cachearr/internal/bazarr"
@@ -79,7 +80,7 @@ func newApp(t *testing.T) *app {
 		list, err := conn.Ready(ctx, adapter.Subtitles)
 		return len(list) > 0, err
 	}), Log: log, Version: "test",
-		Integrations: conn, Library: lib, Imports: imports.New(d, conn, lib, hub, log),
+		Integrations: conn, Library: lib, Imports: imports.New(d, conn, lib, hub, log), Copies: appbackup.New(d, box, conn, hub, log, t.TempDir(), "test"),
 		Web: fstest.MapFS{"index.html": {Data: []byte("<html>app")}, "assets/a-1.js": {Data: []byte("js")}}}
 	a := &app{t: t, db: d, s: s, log: buf, srv: httptest.NewServer(s.Handler())}
 	t.Cleanup(a.srv.Close)
@@ -222,7 +223,7 @@ func TestKeysNeverLeave(t *testing.T) {
 func TestEveryRouteForEveryRole(t *testing.T) {
 	a := newApp(t)
 	admin := a.admin()
-	open := []string{"/api/health", "/api/status", "/api/setup", "/api/session"}
+	open := []string{"/api/health", "/api/status", "/api/setup", "/api/session", "/api/setup/upload", "/api/setup/restore"}
 	roles := map[string]*browser{"": a.browser(), "admin": admin}
 	for _, r := range []string{"full", "limited", "readonly"} {
 		roles[r], _ = a.user(admin, "user-"+r, r)

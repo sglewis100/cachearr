@@ -3,6 +3,7 @@ package adapter
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"math"
 	"time"
 )
@@ -330,4 +331,20 @@ type Mailer interface {
 	NotifierService
 	Shared() bool // has addresses of its own to send to
 	SendTo(ctx context.Context, address string, m Message) error
+}
+
+// Stored is one file in a storage.
+type Stored struct {
+	Name string `json:"name"`
+	Size int64  `json:"size"`
+	At   int64  `json:"at"`
+}
+
+// Store keeps files. Names have no folders in them.
+type Store interface {
+	Service
+	Put(ctx context.Context, name, path string) error // path is the local file to copy
+	Files(ctx context.Context) ([]Stored, error)
+	Get(ctx context.Context, name string) (io.ReadCloser, error)
+	Delete(ctx context.Context, name string) error
 }

@@ -7,6 +7,53 @@ export type NoticeKind = { id: string; label: string; group: string };
 export type NoticeOptions = { events: string[]; quiet: boolean; from: string; to: string; digest: boolean; at: string };
 export type Channels = { kinds: NoticeKind[]; channels: { id: string; options: NoticeOptions; shared: boolean; sentAt: number; trouble: string; waiting: number; nextAt: number }[]; zone: string };
 
+// Checkboxes for kinds of news, in their groups.
+function Events({ kinds, on, onChange }: { kinds: NoticeKind[]; on: string[]; onChange: (on: string[]) => void }) {
+  return [...new Set(kinds.map((k) => k.group))].map((g) => (
+    <fieldset key={g}><legend>{g}</legend>{kinds.filter((k) => k.group === g).map((k) => (
+      <Check key={k.id} label={k.label} checked={on.includes(k.id)} onChange={(x) => onChange(x ? [...on, k.id] : on.filter((e) => e !== k.id))} />
+    ))}</fieldset>
+  ));
+}
+
+type PageChoice = { kinds: NoticeKind[]; events: string[]; own?: boolean };
+
+// What the Notifications page has. There's no "when" here: news is on it as soon as it happens.
+function PageForm({ path, mine }: { path: string; mine?: boolean }) {
+  const { data, error, reload } = useApi<PageChoice>(path, "notices");
+  const [on, setOn] = useState<string[]>(), [saved, setSaved] = useState(false);
+  const act = useAction();
+  const now = on ?? data?.events ?? [], dirty = !!on && !!data && !same([...on].sort(), [...data.events].sort());
+  const put = (events: string[] | null) => act.run(async () => { await api("PUT", path, { events }); await reload(); setOn(undefined); setSaved(true); });
+  const save = () => put(now);
+  useUnsaved(dirty, save);
+  if (!data) return error ? <Problem>{error}</Problem> : null;
+  return (
+    <form noValidate className="narrow" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+      <Events kinds={data.kinds} on={now} onChange={(x) => { setOn(x); setSaved(false); }} />
+      {act.error && <Problem>{act.error}</Problem>}
+      <SaveLine dirty={dirty} saved={saved} busy={act.busy} />
+      {mine && data.own && <div><button type="button" disabled={act.busy} onClick={() => void put(null)}>Go back to the default</button></div>}
+    </form>
+  );
+}
+
+export const MyPage = () => (
+  <section>
+    <h2>Notifications Page</h2>
+    <p className="muted">What you see on the Notifications page and in its unread count. It doesn't change what's sent to you.</p>
+    <PageForm path="/api/me/inbox" mine />
+  </section>
+);
+
+export const PageDefault = () => (
+  <section>
+    <h2>Notifications Page Default</h2>
+    <p className="muted">What people see on Cachearr's own Notifications page, as far as their role allows, unless they choose for themselves in My Profile.</p>
+    <PageForm path="/api/settings/inbox" />
+  </section>
+);
+
 // Which events to send, and when.
 function NoticeForm({ kinds, options, zone, onSave, onClose }: { kinds: NoticeKind[]; options: NoticeOptions; zone: string; onSave: (o: NoticeOptions) => Promise<unknown>; onClose?: () => void }) {
   const [o, setO] = useState(options);
@@ -18,14 +65,9 @@ function NoticeForm({ kinds, options, zone, onSave, onClose }: { kinds: NoticeKi
   const dirty = !same(plain(o), plain(kept));
   const save = () => act.run(async () => { await onSave(o); setKept(o); setSaved(true); });
   useUnsaved(dirty && !onClose, save);
-  const groups = [...new Set(kinds.map((k) => k.group))];
   return (
     <form noValidate className={onClose ? undefined : "narrow"} onSubmit={(e) => { e.preventDefault(); void save(); }}>
-      {groups.map((g) => (
-        <fieldset key={g}><legend>{g}</legend>{kinds.filter((k) => k.group === g).map((k) => (
-          <Check key={k.id} label={k.label} checked={o.events.includes(k.id)} onChange={(on) => set({ events: on ? [...o.events, k.id] : o.events.filter((e) => e !== k.id) })} />
-        ))}</fieldset>
-      ))}
+      <Events kinds={kinds} on={o.events} onChange={(events) => set({ events })} />
       <fieldset><legend>When</legend>
         <Check label="Send everything once a day" checked={o.digest} onChange={(digest) => set({ digest })} />
         {o.digest ? <Input label="At" type="time" value={o.at} onChange={(at) => set({ at })} error={act.fields.at} /> : <>
@@ -116,7 +158,7 @@ export function MyNotices({ me }: { me: User }) {
   const some = !!data && (mail && data.email.enabled || data.ways.some((w) => w.enabled));
   return (
     <section>
-      <h2>Notifications</h2>
+      <h2>Sent to You</h2>
       {error && <Problem>{error}</Problem>}
       {data && <>
         <p className="muted">News for you alone, such as when something you asked for is ready. Everything you turn on here gets the same messages.</p>

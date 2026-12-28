@@ -60,12 +60,15 @@ var deeds = map[string]deed{
 	"profile.reset":               {"settings", "reset the quality profile {s}", "/settings/profiles"},
 	"profile.restored":            {"settings", "restored the original quality profiles", "/settings/profiles"},
 	"import.started":              {"added", "started importing {d} from {s}", "/settings/import"},
+	"app_backup.settings_changed": {"settings", "changed the backup settings", "/settings/backups"},
+	"app_backup.restored":         {"settings", "restored a backup of Cachearr", "/settings/backups"},
 	"release.allowed":             {"settings", "allowed a release again: {s}", "/files"},
 	"settings.library_changed":    {"settings", "changed the library settings", "/settings"},
 	"settings.requests_changed":   {"settings", "changed the request settings", "/settings/requests"},
 	"settings.health_changed":     {"settings", "changed the file check settings", "/files"},
 	"settings.appearance_changed": {"settings", "changed the default theme", "/settings/theme"},
 	"settings.home_changed":       {"settings", "changed what Home shows", "/settings/home"},
+	"settings.inbox_changed":      {"settings", "changed what the Notifications page shows", "/settings/services/notifications"},
 	"settings.address_changed":    {"settings", "changed Cachearr's address", "/settings/services/notifications"},
 }
 

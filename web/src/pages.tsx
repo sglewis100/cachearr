@@ -2,7 +2,8 @@ import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { api, message, useApi, type LibrarySettings, type HomeBlock, type Integration, type Status, type User } from "./api";
 import { skins, type Appearance, type Colors, type Mode } from "./skins";
 import { TwoFactor } from "./twofactor";
-import { MyNotices } from "./notices";
+import { MyNotices, MyPage } from "./notices";
+import { Restore } from "./appbackups";
 import { usePending } from "./requests";
 import { can, date, gb, SetupNote } from "./movies";
 import { code, type Listed } from "./shows";
@@ -15,7 +16,7 @@ import { follow, HealthNote, Input, Logo, Problem, StatusMark, useAction } from 
 export function Entry({ setup, onDone }: { setup: boolean; onDone: (u: User) => void }) {
   const [who, setWho] = useState({ username: "", password: "" });
   const [mismatch, setMismatch] = useState("");
-  const [needsCode, setNeedsCode] = useState(false);
+  const [needsCode, setNeedsCode] = useState(false), [restoring, setRestoring] = useState(false);
   const act = useAction();
   const send = async (body: { username: string; password: string; code?: string }) => {
     const r = await api<User & { needsCode?: boolean }>("POST", setup ? "/api/setup" : "/api/session", body);
@@ -51,7 +52,9 @@ export function Entry({ setup, onDone }: { setup: boolean; onDone: (u: User) => 
         {setup && <Input label="Password again" name="password-again" type="password" autoComplete="new-password" error={mismatch} />}
         {act.error && <Problem>{act.error}</Problem>}
         <button type="submit" className="primary" disabled={act.busy}>{setup ? "Create account" : "Sign in"}</button>
+        {setup && <button type="button" aria-haspopup="dialog" onClick={() => setRestoring(true)}>Restore a backup instead</button>}
       </form>
+      {restoring && <Restore fresh upload="/api/setup/upload" send="/api/setup/restore" onClose={() => setRestoring(false)} />}
     </main>
   );
 }
@@ -277,6 +280,7 @@ export function Personal({ me, status, onMe }: { me: User; status: Status; onMe:
         <AppearancePicker legend="Your theme" value={mine} onChange={pick} fallback={status.appearance} />
         {(me.mode || me.skin) && <button onClick={() => pick({ mode: "", skin: "" })}>Use the default</button>}
       </section>
+      <MyPage />
       <MyNotices me={me} />
       <TwoFactor me={me} onMe={onMe} />
       <section>

@@ -52,6 +52,8 @@ var shared = []Kind{
 	{"service_down", "A service stops working", "System", true, auth.ManageIntegrations},
 	{"service_up", "A service works again", "System", true, auth.ManageIntegrations},
 	{"expiring", "A debrid plan is about to end", "System", true, auth.ManageIntegrations},
+	{"backup_failed", "A backup of Cachearr fails", "System", true, auth.ManageIntegrations},
+	{"backup_made", "A backup of Cachearr is made", "System", false, auth.ManageIntegrations},
 	{"settings", "Someone changes settings or services", "System", false, auth.ManageSystem},
 }
 
@@ -151,6 +153,13 @@ func (s *Service) read(ctx context.Context, tx *sql.Tx, e event) ([]item, error)
 	case "import":
 		if what == "finished" {
 			return []item{{kind: "imported", title: "The import is finished", text: e.detail, path: "/settings/import"}}, nil
+		}
+	case "app_backup":
+		switch what {
+		case "failed":
+			return []item{{kind: "backup_failed", title: "Cachearr couldn't be backed up", text: e.subject + ": " + e.detail, path: "/settings/backups"}}, nil
+		case "made":
+			return []item{{kind: "backup_made", title: "Cachearr is backed up", text: "Kept in " + e.subject + ".", path: "/settings/backups"}}, nil
 		}
 	case "release":
 		if what == "blocked" {

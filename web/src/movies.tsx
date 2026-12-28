@@ -183,9 +183,9 @@ const group = "Release group";
 export function Points({ points, score }: { points: Point[]; score: number }) {
   const ruled = points.some((p) => p.label === group);
   return (
-    <div className="facts"><table className="points"><caption>Score Facts</caption><tbody>
+    <div className="score-label"><table className="points"><caption>Score Facts</caption><tbody>
       {points.map((p, n) => <tr key={n}><th scope="row">{p.label}</th><td>{p.value}</td><td className={p.got < 0 ? "problem" : undefined}>{p.got < 0 ? minus(p.got) : `${p.got} of ${p.max}`}</td></tr>)}
-      {!ruled && <tr><th scope="row">{group}</th><td>No preferred groups in this profile</td><td>N/A</td></tr>}
+      {!ruled && <tr><th scope="row">{group}</th><td>None preferred</td><td>N/A</td></tr>}
     </tbody><tfoot>
       <tr><th scope="row" colSpan={2}>Total</th><td>{score < 0 ? <span className="problem">{minus(score)}</span> : <>{score} <small>of {points.reduce((n, p) => n + p.max, 0)}</small></>}</td></tr>
     </tfoot></table></div>

@@ -25,7 +25,7 @@ export function Notifications({ go }: { go: (p: string) => void }) {
   const labels = new Map(data?.kinds.map((k) => [k.id, k.label]));
   return (
     <>
-      <header className="head"><div><h1>Notifications</h1><p>Everything from the last 90 days, including what you've chosen not to be sent. Choose what's sent to you in My Profile.</p></div></header>
+      <header className="head"><div><h1>Notifications</h1><p>News from the last 90 days. Choose what you see here, and what's sent to you, in My Profile.</p></div></header>
       {error && <Problem>{error}</Problem>}
       {data && !items.length && <div className="empty"><h2>No notifications yet</h2><p>News about your library and requests will appear here.</p></div>}
       {items.length > 0 && <>

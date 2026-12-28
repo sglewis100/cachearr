@@ -44,6 +44,12 @@ func Open(ctx context.Context, path string) (*sql.DB, error) {
 	return d, nil
 }
 
+// Latest is the newest layout this version knows.
+func Latest() int {
+	list, _ := migrations(files)
+	return len(list)
+}
+
 type migration struct{ name, sql string }
 
 func migrations(f fs.FS) ([]migration, error) {

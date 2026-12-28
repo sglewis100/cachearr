@@ -79,20 +79,22 @@ const visible = ` FROM news n WHERE n.at>=(SELECT created_at FROM users WHERE id
 
 const seen = "EXISTS(SELECT 1 FROM news_read r WHERE r.user_id=?1 AND r.news_id=n.id)"
 
-func mayKnow(u *auth.User) string { b, _ := json.Marshal(ids(kindsFor(u))); return string(b) }
-
-// Inbox lists everything a person may know about, whatever they chose to be sent.
+// Inbox lists what a person chose to see here, whatever they chose to be sent.
 func (s *Service) Inbox(ctx context.Context, u *auth.User) (*Inbox, error) {
 	waits, err := s.waits(ctx, u)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, "SELECT n.id,n.kind,n.title,n.text,CASE WHEN n.user_id IS NULL AND NOT ?4 THEN '' ELSE n.by END,n.link,n.at,"+seen+visible+" ORDER BY n.id DESC LIMIT ?3", u.ID, mayKnow(u), mostNews, slices.Contains(u.Permissions, auth.ApproveRequests)) // who asked for what is for those who handle requests
+	on, kinds, err := s.onPage(ctx, u)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, "SELECT n.id,n.kind,n.title,n.text,CASE WHEN n.user_id IS NULL AND NOT ?4 THEN '' ELSE n.by END,n.link,n.at,"+seen+visible+" ORDER BY n.id DESC LIMIT ?3", u.ID, on, mostNews, slices.Contains(u.Permissions, auth.ApproveRequests)) // who asked for what is for those who handle requests
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := &Inbox{Kinds: kindsFor(u), Items: []News{}}
+	out := &Inbox{Kinds: kinds, Items: []News{}}
 	for rows.Next() {
 		var n News
 		if err := rows.Scan(&n.ID, &n.Kind, &n.Title, &n.Text, &n.By, &n.Link, &n.At, &n.Read); err != nil {
@@ -106,7 +108,11 @@ func (s *Service) Inbox(ctx context.Context, u *auth.User) (*Inbox, error) {
 
 // Unread counts what a person hasn't marked as read, for the menu.
 func (s *Service) Unread(ctx context.Context, u *auth.User) (n int, err error) {
-	err = s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM (SELECT 1"+visible+" AND NOT "+seen+" ORDER BY n.id DESC LIMIT ?3)", u.ID, mayKnow(u), mostNews).Scan(&n)
+	on, _, err := s.onPage(ctx, u)
+	if err != nil {
+		return 0, err
+	}
+	err = s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM (SELECT 1"+visible+" AND NOT "+seen+" ORDER BY n.id DESC LIMIT ?3)", u.ID, on, mostNews).Scan(&n)
 	return n, err
 }
 
@@ -116,7 +122,11 @@ func (s *Service) MarkRead(ctx context.Context, u *auth.User, list []int64) erro
 	if err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx, "INSERT OR IGNORE INTO news_read SELECT ?1,n.id"+visible+" AND n.id IN (SELECT value FROM json_each(?3))", u.ID, mayKnow(u), string(b))
+	on, _, err := s.onPage(ctx, u)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, "INSERT OR IGNORE INTO news_read SELECT ?1,n.id"+visible+" AND n.id IN (SELECT value FROM json_each(?3))", u.ID, on, string(b))
 	s.hub.Publish(InboxTopic)
 	return err
 }

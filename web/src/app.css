@@ -14,6 +14,8 @@ a { color: var(--accent); }
 
 button { font: inherit; font-size: 0.9375rem; font-weight: 550; min-height: 2.5rem; padding: 0 0.875rem; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--text); cursor: pointer; }
 button:hover:not(:disabled) { background: var(--raised); }
+a.button { display: inline-flex; align-items: center; box-sizing: border-box; font-size: 0.9375rem; font-weight: 550; min-height: 2.5rem; padding: 0 0.875rem; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--text); text-decoration: none; }
+a.button:hover { background: var(--raised); }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 button.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 88%, var(--text)); }
 button.danger { border-color: var(--bad); color: var(--bad); }
@@ -91,7 +93,7 @@ button.bare:hover strong { text-decoration: underline; }
 .about > div { display: grid; gap: 0.625rem; }
 
 .tabs { margin-bottom: 1.75rem; border-bottom: 1px solid var(--line); }
-.tabs ul { position: relative; display: flex; overflow-x: auto; }
+.tabs ul { position: relative; display: flex; overflow-x: auto; scrollbar-width: thin; }
 .tabs a { display: flex; align-items: center; gap: 0.375rem; padding: 0.625rem 0.75rem; border-bottom: 3px solid transparent; color: var(--muted); font-weight: 550; text-decoration: none; white-space: nowrap; }
 .tabs a:hover { color: var(--text); }
 .tabs a[aria-current] { color: var(--text); border-color: var(--accent); }
@@ -207,8 +209,8 @@ form.narrow > fieldset legend { position: static; clip-path: none; width: auto; 
 @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 4s; } }
 .release { overflow-wrap: anywhere; font-weight: 550; }
 /* Like a nutrition label: a box, a heavy title, thick rules and bold names. */
-.facts { box-sizing: border-box; width: fit-content; max-width: 100%; margin: 0.75rem 0; padding: 0.375rem 0.625rem 0.5rem; border: 2px solid var(--text); background: var(--surface); }
-.points { border-collapse: collapse; width: 26rem; max-width: 100%; font-size: 0.9375rem; }
+.score-label { box-sizing: border-box; width: min(27.5rem, 100vw - 2rem); margin: 0.75rem 0; padding: 0.375rem 0.625rem 0.5rem; border: 2px solid var(--text); background: var(--surface); }
+.points { border-collapse: collapse; width: 100%; font-size: 0.9375rem; }
 .points caption { text-align: left; font-size: 1.875rem; font-weight: 900; line-height: 1.2; letter-spacing: -0.02em; padding-bottom: 0.25rem; border-bottom: 0.625rem solid var(--text); }
 .points th, .points td { padding: 0.3125rem 0.75rem 0.3125rem 0; border-bottom: 1px solid var(--muted); vertical-align: top; text-align: left; }
 .points th { font-weight: 800; }

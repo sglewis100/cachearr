@@ -101,7 +101,20 @@ Connect them under Services in Settings, then choose titles under Import. You ca
 
 ## Notifications
 
-Services and Users are tabs in Settings. Add a notification service under Services, then choose which events it sends, quiet hours or one message a day. Cachearr waits two minutes before sending, so things that happen close together arrive as one message; the Notifications page shows what is still waiting, and when it goes out. Each one says who did it or asked for it. People can also be told about sign-ins, account changes, added and removed titles, and changed settings; those start turned off, except removed titles. Each person can also get news about their own requests: by email, if an email service is connected, or through their own Discord, Slack, Telegram, Pushover, ntfy or Gotify, which they add in My Profile. The Notifications page lists everything a person may know about for 90 days, whatever they chose to be sent. Those only reach the service's own site or a server an admin connected, so nobody can use them to reach other machines on your network. Someone who leaves the Telegram or Pushover token empty uses the bot or application connected under Services, if there is one. Times follow the container's `TZ`. For links in messages, enter Cachearr's address under Settings.
+Services and Users are tabs in Settings. Add a notification service under Services, then choose which events it sends, quiet hours or one message a day. Cachearr waits two minutes before sending, so things that happen close together arrive as one message; the Notifications page shows what is still waiting, and when it goes out. Each one says who did it or asked for it. People can also be told about sign-ins, account changes, added and removed titles, and changed settings; those start turned off, except removed titles. Each person can also get news about their own requests: by email, if an email service is connected, or through their own Discord, Slack, Telegram, Pushover, ntfy or Gotify, which they add in My Profile. Those only reach the service's own site or a server an admin connected, so nobody can use them to reach other machines on your network. Someone who leaves the Telegram or Pushover token empty uses the bot or application connected under Services, if there is one. Times follow the container's `TZ`. For links in messages, enter Cachearr's address under Services, then Notifications.
+
+The Notifications page keeps news for 90 days. Each person chooses what they see there in My Profile, separately from what's sent to them. Admins set what everyone sees until they choose, also under Services, then Notifications.
+
+## Backups of Cachearr
+
+Cachearr can back up its own data: the library list, users, settings, history and saved keys. The videos and links aren't included.
+
+1. Under Services, then Backup Storage, add a folder or S3 storage (Amazon S3, or anything that speaks the same language). You can add several, and each gets every backup. A folder must be one that Cachearr's container can see and write to, so add a volume for it, such as `/mnt/nas/cachearr-backups:/backups`. Keep it on another disk or machine than Cachearr's own data.
+2. Under App Backups in Settings, choose a backup password, a schedule and how many backups to keep.
+
+Backups are encrypted with AES-256-GCM, with a key made from the backup password by Argon2id. **Don't lose that password.** Without it nobody can open the backups. Keep a copy outside Cachearr. If you change it, older backups still need the old one.
+
+Restore from the App Backups page, or on a new install from its welcome screen, with a backup file and the password. A backup can be restored by the same version of Cachearr or a newer one. What it replaces stays in the data folder as `cachearr.db.before-restore.bak` and `secret.key.before-restore.bak`; those hold your data unencrypted or the key to it, so delete them when you don't need them.
 
 ## Backup Copies
 

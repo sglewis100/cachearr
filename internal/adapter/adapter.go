@@ -23,6 +23,7 @@ const (
 	Metadata    Kind = "metadata"
 	Notifier    Kind = "notifier"
 	Manager     Kind = "manager" // another app whose library can be imported
+	Storage     Kind = "storage" // where copies of Cachearr's own data are kept
 )
 
 type Capability string

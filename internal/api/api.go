@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"cachearr/internal/adapter"
+	"cachearr/internal/appbackup"
 	"cachearr/internal/arr"
 	"cachearr/internal/auth"
 	"cachearr/internal/events"
@@ -39,6 +41,7 @@ type Server struct {
 	Library      *library.Service
 	Requests     *requests.Service
 	Imports      *imports.Service
+	Copies       *appbackup.Service
 	Notify       *notify.Service
 	Registry     *adapter.Registry
 	Hub          *live.Hub
@@ -58,6 +61,7 @@ type request struct {
 	*http.Request
 	user  *auth.User // nil on public routes
 	token string
+	whole io.ReadCloser // the body without the usual limit, for files
 }
 
 type handler func(http.ResponseWriter, *request) (any, error)
@@ -97,6 +101,26 @@ func (s *Server) routes() []route {
 		{"GET", "/api/inbox/unread", signedIn, func(_ http.ResponseWriter, r *request) (any, error) {
 			n, err := s.Notify.Unread(r.Context(), r.user)
 			return map[string]int{"count": n}, err
+		}},
+		{"GET", "/api/me/inbox", signedIn, func(_ http.ResponseWriter, r *request) (any, error) { return s.Notify.Page(r.Context(), r.user) }},
+		{"PUT", "/api/me/inbox", signedIn, func(_ http.ResponseWriter, r *request) (any, error) {
+			b, err := read[struct {
+				Events []string `json:"events"` // null to follow the default
+			}](r)
+			if err != nil {
+				return nil, err
+			}
+			return done{true}, s.Notify.SavePage(r.Context(), r.user, b.Events)
+		}},
+		{"GET", "/api/settings/inbox", auth.ManageSystem, func(_ http.ResponseWriter, r *request) (any, error) { return s.Notify.PageDefault(r.Context()) }},
+		{"PUT", "/api/settings/inbox", auth.ManageSystem, func(_ http.ResponseWriter, r *request) (any, error) {
+			b, err := read[struct {
+				Events []string `json:"events"`
+			}](r)
+			if err != nil {
+				return nil, err
+			}
+			return done{true}, s.Notify.SavePageDefault(r.Context(), r.user.Username, b.Events)
 		}},
 		{"POST", "/api/inbox/read", signedIn, func(_ http.ResponseWriter, r *request) (any, error) {
 			b, err := read[struct {
@@ -243,6 +267,36 @@ func (s *Server) routes() []route {
 		{"GET", "/api/calendar", auth.ViewLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
 			return s.Library.Calendar(r.Context(), r.URL.Query().Get("from"), r.URL.Query().Get("to"))
 		}},
+		{"GET", "/api/app-backups", auth.ManageIntegrations, func(_ http.ResponseWriter, r *request) (any, error) { return s.Copies.State(r.Context()) }},
+		{"PUT", "/api/app-backups", auth.ManageIntegrations, func(_ http.ResponseWriter, r *request) (any, error) {
+			b, err := read[appbackup.Input](r)
+			if err != nil {
+				return nil, err
+			}
+			return done{true}, s.Copies.Save(r.Context(), r.user.Username, b)
+		}},
+		{"POST", "/api/app-backups", auth.ManageIntegrations, func(_ http.ResponseWriter, r *request) (any, error) {
+			return done{true}, s.Copies.Make(r.Context(), r.user.Username)
+		}},
+		{"GET", "/api/app-backups/files", auth.ManageIntegrations, func(_ http.ResponseWriter, r *request) (any, error) { return s.Copies.Files(r.Context()) }},
+		{"GET", "/api/app-backups/files/{place}/{name}", auth.ManageIntegrations, s.download},
+		{"POST", "/api/app-backups/upload", auth.ManageIntegrations, s.upload},
+		{"POST", "/api/app-backups/restore", auth.ManageIntegrations, func(_ http.ResponseWriter, r *request) (any, error) {
+			b, err := read[appbackup.Pick](r)
+			if err != nil {
+				return nil, err
+			}
+			return done{true}, s.Copies.Restore(r.Context(), r.user.Username, b)
+		}},
+		// Before there's an admin, whoever sets Cachearr up can bring back a backup instead.
+		{"POST", "/api/setup/upload", public, s.fresh(s.upload)},
+		{"POST", "/api/setup/restore", public, s.fresh(func(_ http.ResponseWriter, r *request) (any, error) {
+			b, err := read[appbackup.Pick](r)
+			if err != nil {
+				return nil, err
+			}
+			return done{true}, s.Copies.Restore(r.Context(), events.System, appbackup.Pick{Password: b.Password})
+		})},
 		{"GET", "/api/imports", auth.ManageIntegrations, func(_ http.ResponseWriter, r *request) (any, error) { return s.Imports.State(r.Context()) }},
 		{"GET", "/api/imports/titles/{id}", auth.ManageIntegrations, func(_ http.ResponseWriter, r *request) (any, error) {
 			return s.Imports.Titles(r.Context(), r.PathValue("id"))
@@ -466,6 +520,7 @@ func (s *Server) serve(rt route) http.HandlerFunc {
 			}
 			r.user = u
 		}
+		r.whole = hr.Body
 		hr.Body = http.MaxBytesReader(w, hr.Body, 1<<20)
 		v, err := rt.do(w, r)
 		if err != nil {
@@ -527,6 +582,38 @@ func read[T any](r *request) (T, error) {
 		return v, errBadRequest
 	}
 	return v, nil
+}
+
+// fresh lets a route be used only until there's an admin.
+func (s *Server) fresh(do handler) handler {
+	return func(w http.ResponseWriter, r *request) (any, error) {
+		if need, err := s.Auth.SetupRequired(r.Context()); err != nil {
+			return nil, err
+		} else if !need {
+			return nil, auth.ErrSetupDone
+		}
+		return do(w, r)
+	}
+}
+
+func (s *Server) upload(w http.ResponseWriter, r *request) (any, error) {
+	return s.Copies.Upload(r.Context(), http.MaxBytesReader(w, r.whole, 8<<30))
+}
+
+func (s *Server) download(w http.ResponseWriter, r *request) (any, error) {
+	name := r.PathValue("name")
+	f, err := s.Copies.Open(r.Context(), r.PathValue("place"), name)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
+	w.Header().Set("Cache-Control", "no-store")
+	if _, err := io.Copy(w, f); err != nil {
+		panic(http.ErrAbortHandler) // so the browser doesn't take half a file for a whole one
+	}
+	return nil, nil
 }
 
 func importRows(do func(context.Context, []int64) error) handler {

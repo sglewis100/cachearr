@@ -3,7 +3,7 @@ import { api, useApi, type Adapter, type Health, type Integration, type LibraryS
 import { servicePage, SetupNote } from "./movies";
 import { anotherDecypharr, MountUse, type Start } from "./mounts";
 import { ConnectBazarr } from "./subtitles";
-import { Address, ChannelDialog, TestButton, type Channels } from "./notices";
+import { Address, PageDefault, ChannelDialog, TestButton, type Channels } from "./notices";
 import { AdapterField, Check, Confirm, Dialog, HealthNote, Input, moment, Problem, StatusMark, Tabs, useAction } from "./ui";
 
 // Several services of a kind can work side by side, unless there's only one to choose from.
@@ -14,8 +14,9 @@ const kinds: { kind: string; path: string; tab?: string; title: string; about: s
   { kind: "mount", path: "/settings/services/mounts", title: "Mounts", about: "Show cached releases as files that your media server can play. TorBox's own WebDAV is needed for Usenet releases.", add: "Add mount" },
   { kind: "media_server", path: "/settings/services/media-servers", title: "Media Servers", about: "Told about each new title as soon as it's linked, and asked what's playing before a file is replaced.", add: "Add media server" },
   { kind: "subtitles", path: "/settings/services/subtitles", title: "Subtitles", about: "Finds subtitles for what's in your library.", add: "Add Bazarr", one: true },
-  { kind: "manager", path: "/settings/services/import", title: "Sonarr and Radarr", about: "Where titles can be imported from. Choose them under Import in Settings. You can remove these when you've finished importing.", add: "Add Sonarr or Radarr" },
+  { kind: "storage", path: "/settings/services/storage", title: "Backup Storage", about: "Where copies of Cachearr's own data are kept. With several, each one gets every backup.", add: "Add backup storage" },
   { kind: "notifier", path: "/settings/services/notifications", title: "Notifications", about: "Tell you or your group what happens. Each one can send different events.", add: "Add notification service" },
+  { kind: "manager", path: "/settings/services/import", tab: "Import", title: "Sonarr and Radarr", about: "Where titles can be imported from. Choose them under Import in Settings. You can remove these when you've finished importing.", add: "Add Sonarr or Radarr" },
 ];
 
 export function Services({ me, path, go }: { me: User; path: string; go: (p: string) => void }) {
@@ -71,12 +72,13 @@ export function Services({ me, path, go }: { me: User; path: string; go: (p: str
           <h2>{k.title}</h2><p className="muted">{k.about}</p>
           {of(k.kind).length > 0 && <ol className="services">{of(k.kind).map(card)}</ol>}
           {(!k.one || of(k.kind).length === 0) && <button className={of(k.kind).length ? "" : "primary"} onClick={() => add(k.kind)}>{k.add}</button>}
+          {k.kind === "storage" && of(k.kind).length > 0 && <button className="primary" onClick={() => go("/settings/backups")}>Set up backups</button>}
           {k.kind === "manager" && of(k.kind).length > 0 && <button className="primary" onClick={() => go("/settings/import")}>Choose what to import</button>}
           {k.kind === "subtitles" && of(k.kind).length > 0 && <ConnectBazarr />}
           {k.kind === "mount" && find("decypharr") && <MountUse saved={of("mount")} onOwn={(start) => setOpen({ adapter: find("decypharr")!, start })} />}
         </section>
       ))}
-      {now.kind === "notifier" && <Address />}
+      {now.kind === "notifier" && <><PageDefault /><Address /></>}
       {open && "pick" in open && (
         <Dialog title={kinds.find((k) => k.kind === open.pick)!.add} onClose={() => setOpen(undefined)}>
           <div className="picker">

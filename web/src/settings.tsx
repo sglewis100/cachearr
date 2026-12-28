@@ -4,6 +4,7 @@ import { AppearancePicker } from "./pages";
 import { RequestSettings } from "./requests";
 import { Quality } from "./movies";
 import { Profiles } from "./profiles";
+import { AppBackups } from "./appbackups";
 import { Import } from "./imports";
 import { Choice, PathInput, Problem, Tabs, useAction } from "./ui";
 import type { Appearance } from "./skins";
@@ -12,7 +13,7 @@ import { same, SaveLine, useUnsaved } from "./unsaved";
 const tabs = [
   { path: "/settings", name: "Library" }, { path: "/settings/services", name: "Services" }, { path: "/settings/users", name: "Users" },
   { path: "/settings/profiles", name: "Quality Profiles" }, { path: "/settings/requests", name: "Requests" },
-  { path: "/settings/import", name: "Import" }, { path: "/settings/home", name: "Home" }, { path: "/settings/theme", name: "Theme" },
+  { path: "/settings/import", name: "Import" }, { path: "/settings/backups", name: "App Backups" }, { path: "/settings/home", name: "Home" }, { path: "/settings/theme", name: "Theme" },
 ];
 
 const tabOf = (path: string) => tabs.find((t) => t.path === path || (t.path !== "/settings" && path.startsWith(t.path + "/")))?.path ?? "/settings";
@@ -33,6 +34,7 @@ export function Settings({ path, status, onStatus, go }: { path: string; status:
       {now === "/settings/profiles" && <Profiles />}
       {now === "/settings/requests" && <RequestSettings />}
       {now === "/settings/import" && <Import go={go} />}
+      {now === "/settings/backups" && <AppBackups go={go} />}
       {now === "/settings/home" && <HomeLayout />}
       {now === "/settings/theme" && <Theme {...{ status, onStatus }} />}
     </>
