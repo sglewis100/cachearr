@@ -528,6 +528,13 @@ func (s *Service) Delete(ctx context.Context, actor, id string) error {
 		if err := events.Add(ctx, tx, actor, "user.deleted", u.Username, ""); err != nil { // while the name is still known
 			return err
 		}
+		// What they asked for and someone decided stays in the history, under their name.
+		if _, err := tx.ExecContext(ctx, "DELETE FROM requests WHERE user_id=? AND status='pending'", id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE requests SET username=?,name=? WHERE user_id=?", u.Username, u.Name, id); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, "DELETE FROM users WHERE id=?", id); err != nil {
 			return err
 		}

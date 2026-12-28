@@ -124,11 +124,30 @@ func TestRequests(t *testing.T) {
 	if r := sam.want(200, "POST", "/api/requests", bunny); r["status"] != "approved" || r["titleId"] == "" {
 		t.Error(r)
 	}
-	admin.want(200, "DELETE", "/api/users/"+samID, nil) // and their requests with them
+	// Whoever leaves takes along what nobody decided. The rest stays, under their name.
+	admin.want(200, "PATCH", "/api/users/"+samID, o{"autoApprove": false, "name": "Sam Example"})
+	open := sam.want(200, "POST", "/api/requests", o{"kind": "show", "tmdbId": 777, "get": "all"})["id"].(string)
+	admin.want(200, "DELETE", "/api/users/"+samID, nil)
+	left := 0
 	for _, r := range full.requests().List {
-		if r.Username == "sam" {
-			t.Error("still there")
+		if r.ID == open {
+			t.Error("a request nobody decided is still there")
 		}
+		if r.Username == "sam" {
+			left++
+			if r.Status != "approved" || r.Name != "Sam Example" || r.UserID != "" || r.Mine || r.DecidedAt == 0 {
+				t.Errorf("%+v", r)
+			}
+		}
+	}
+	if left != 2 {
+		t.Errorf("%d decided requests left, want 2", left)
+	}
+	full.want(200, "GET", "/api/requests/"+id, nil)
+	// Someone new with the same name doesn't inherit them.
+	heir, _ := a.user(admin, "sam", "limited")
+	if l := heir.requests().List; len(l) != 0 {
+		t.Errorf("%+v", l)
 	}
 }
 

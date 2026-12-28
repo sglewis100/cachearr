@@ -133,3 +133,32 @@ func TestNeedsNoTemporaryFolder(t *testing.T) {
 		t.Error("temporary data isn't kept in memory", n, err)
 	}
 }
+
+// Requests used to go with the person who made them. The new table keeps every one there is.
+func TestRequestsOutliveUsers(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "old.db")
+	d, _ := sql.Open("sqlite", p+"?_pragma=foreign_keys(1)")
+	defer d.Close()
+	list, _ := migrations(files)
+	if err := migrate(t.Context(), d, p, list[:18]); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		"INSERT INTO users(id,username,password_hash,role_id,created_at) VALUES('1','sam','h','limited',0)",
+		"INSERT INTO requests(id,user_id,kind,tmdb_id,title,year,poster,get,status,title_id,decided_by,decided_at,created_at) VALUES('r','1','movie',5,'Elf',2003,'','','approved','m','ann',7,6)"} {
+		if _, err := d.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := migrate(t.Context(), d, p, list); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec("DELETE FROM users"); err != nil {
+		t.Fatal(err)
+	}
+	var title, by, m string
+	var at int
+	if err := d.QueryRow("SELECT title,decided_by,title_id,created_at FROM requests").Scan(&title, &by, &m, &at); err != nil || title != "Elf" || by != "ann" || m != "m" || at != 6 {
+		t.Error(title, by, m, at, err)
+	}
+}

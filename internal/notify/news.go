@@ -132,7 +132,7 @@ func arrival(area string) string {
 
 // arrived lists who asked for a title and hasn't been told that it's there.
 func (s *Service) arrived(ctx context.Context, tx *sql.Tx, title string) (out []string, err error) {
-	rows, err := tx.QueryContext(ctx, "UPDATE requests SET ready_at=? WHERE status='approved' AND ready_at=0 AND title_id=? RETURNING user_id", s.Now().Unix(), title)
+	rows, err := tx.QueryContext(ctx, "UPDATE requests SET ready_at=? WHERE status='approved' AND ready_at=0 AND title_id=? AND user_id IN (SELECT id FROM users) RETURNING user_id", s.Now().Unix(), title)
 	if err != nil {
 		return nil, err
 	}

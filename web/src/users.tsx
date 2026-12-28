@@ -32,7 +32,7 @@ export function Users({ me, path, go }: { me: User; path: string; go: (p: string
       </ul>
       {id && users.data && !chosen && <Problem>This person's account no longer exists.</Problem>}
       {(open || chosen) && roles.data && <UserForm key={chosen?.id} user={chosen} self={chosen?.id === me.id} roles={roles.data} onClose={close} onSaved={() => { close(); void users.reload(); }} />}
-      {removing && <Confirm title={`Remove ${removing.username}?`} text="They'll be signed out and won't be able to sign in again. Their past activity stays in the history." action="Remove user"
+      {removing && <Confirm title={`Remove ${removing.username}?`} text="They'll be signed out and won't be able to sign in again. Requests that are still waiting for approval are removed. Decided ones and their past activity stay in the history." action="Remove user"
         onConfirm={async () => { await api("DELETE", `/api/users/${removing.id}`); await users.reload(); }} onClose={() => setRemoving(undefined)} />}
     </>
   );

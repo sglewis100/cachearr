@@ -112,12 +112,12 @@ func (s *Service) List(ctx context.Context, u *auth.User) (*Page, error) {
 	if p.Limit, p.Used, p.Auto, err = s.allowance(ctx, u); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT r.id,r.kind,r.tmdb_id,r.title,r.year,r.poster,r.get,r.status,r.reason,r.title_id,r.created_at,r.decided_at,r.decided_by,COALESCE(d.name,''),COALESCE(d.id,''),u.id,u.username,u.name,r.user_id=?1,
+	rows, err := s.db.QueryContext(ctx, `SELECT r.id,r.kind,r.tmdb_id,r.title,r.year,r.poster,r.get,r.status,r.reason,r.title_id,r.created_at,r.decided_at,r.decided_by,COALESCE(d.name,''),COALESCE(d.id,''),COALESCE(u.id,''),COALESCE(u.username,r.username),COALESCE(u.name,r.name),r.user_id=?1,
 		CASE WHEN r.status<>'approved' THEN ''
 		WHEN r.kind='movie' THEN COALESCE((SELECT CASE WHEN m.link<>'' THEN 'ready' WHEN m.status='waiting' THEN 'waiting' ELSE 'looking' END FROM movies m WHERE m.id=r.title_id),'removed')
 		WHEN NOT EXISTS(SELECT 1 FROM shows h WHERE h.id=r.title_id) THEN 'removed'
 		WHEN EXISTS(SELECT 1 FROM episodes e WHERE e.show_id=r.title_id AND e.link<>'') THEN 'ready' ELSE 'looking' END
-		FROM requests r JOIN users u ON u.id=r.user_id LEFT JOIN users d ON d.username=r.decided_by AND d.created_at<=r.decided_at WHERE ?2 OR r.user_id=?1
+		FROM requests r LEFT JOIN users u ON u.id=r.user_id LEFT JOIN users d ON d.username=r.decided_by AND d.created_at<=r.decided_at WHERE ?2 OR r.user_id=?1
 		ORDER BY r.status<>'pending', CASE WHEN r.status='pending' THEN r.created_at ELSE -r.decided_at END, r.rowid LIMIT 500`, u.ID, u.Can(auth.ApproveRequests))
 	if err != nil {
 		return nil, err
@@ -250,7 +250,7 @@ func (s *Service) Create(ctx context.Context, u *auth.User, n Input) (*Request, 
 
 func (s *Service) get(ctx context.Context, id string) (*Request, error) {
 	r := &Request{}
-	err := s.db.QueryRowContext(ctx, "SELECT r.id,r.kind,r.tmdb_id,r.title,r.year,r.poster,r.get,r.status,r.reason,r.title_id,r.created_at,r.decided_at,r.decided_by,u.username,u.name FROM requests r JOIN users u ON u.id=r.user_id WHERE r.id=?", id).
+	err := s.db.QueryRowContext(ctx, "SELECT r.id,r.kind,r.tmdb_id,r.title,r.year,r.poster,r.get,r.status,r.reason,r.title_id,r.created_at,r.decided_at,r.decided_by,COALESCE(u.username,r.username),COALESCE(u.name,r.name) FROM requests r LEFT JOIN users u ON u.id=r.user_id WHERE r.id=?", id).
 		Scan(&r.ID, &r.Kind, &r.TMDB, &r.Title, &r.Year, &r.Poster, &r.Get, &r.Status, &r.Reason, &r.TitleID, &r.CreatedAt, &r.DecidedAt, &r.DecidedBy, &r.Username, &r.Name)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, library.ErrNotFound
