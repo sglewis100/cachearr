@@ -88,10 +88,10 @@ func Walk(ctx context.Context, dir string) ([]adapter.File, error) {
 	})
 }
 
-// spots are where Prove reads: the start, somewhere in between and the end. The one in between is different
+// spots are where Prove reads: the start, two places in between and the end. Those in between are different
 // each time, because mounts keep what was read before and would go on serving that from a file that's gone.
 func spots(size, length int64) []int64 {
-	return []int64{0, rand.Int64N(size - length + 1), size - length}
+	return []int64{0, rand.Int64N(size - length + 1), rand.Int64N(size - length + 1), size - length}
 }
 
 // Prove reads a few parts of a video to show that it can really be streamed.
