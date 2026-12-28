@@ -1,7 +1,32 @@
-# Cachearr with Prowlarr and Decypharr, ready to use together.
+# Cachearr with Prowlarr and Decypharr, ready to use together. Save it as compose.yaml, with .env beside it.
+# The steps are in docs/install.md.
 services:
   cachearr:
-    extends: { file: compose.example.yaml, service: cachearr }
+    image: ghcr.io/sglewis100/cachearr:latest
+    user: "${PUID:-1000}:${PGID:-1000}"
+    environment:
+      TZ: ${TZ:-Etc/UTC}
+    volumes:
+      - ./data:/data
+      - type: bind # Cachearr's links, which your media server reads
+        source: ${LIBRARY:?Set LIBRARY in .env}
+        target: /library
+        bind: { create_host_path: false }
+      - type: bind # every debrid mount, each in a folder of its own
+        source: ${MOUNTS:?Set MOUNTS in .env}
+        target: /mounts
+        read_only: true
+        bind: { create_host_path: false, propagation: rslave } # follows a mount when it restarts
+      - type: bind # backups of Cachearr itself
+        source: ${BACKUP:?Set BACKUP in .env}
+        target: /backup
+        bind: { create_host_path: false }
+    ports:
+      - "${CACHEARR_PORT:-8484}:8484"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
 
   prowlarr:
     image: lscr.io/linuxserver/prowlarr:latest
@@ -9,21 +34,20 @@ services:
     volumes:
       - ./prowlarr:/config
     ports:
-      - "9696:9696"
+      - "${PROWLARR_PORT:-9696}:9696"
     restart: unless-stopped
 
-  # In Decypharr's settings, set the mount path to /media/decypharr/torbox.
-  decypharr:
+  decypharr: # in its settings, set the mount path to /mounts/torbox, or whichever service you use
     image: cy01/blackhole:latest
     environment: { PUID: "${PUID:-1000}", PGID: "${PGID:-1000}", TZ: "${TZ:-Etc/UTC}" }
     volumes:
       - ./decypharr:/app
       - type: bind
-        source: ${DEBRID:?Set DEBRID in .env}
-        target: /media/decypharr
-        bind: { create_host_path: false, propagation: rshared } # shares the mount with the others
+        source: ${MOUNTS:?Set MOUNTS in .env}
+        target: /mounts
+        bind: { create_host_path: false, propagation: rshared } # shares its mount with the others
     ports:
-      - "8282:8282"
+      - "${DECYPHARR_PORT:-8282}:8282"
     devices: [/dev/fuse]
     cap_add: [SYS_ADMIN]
     security_opt: ["apparmor:unconfined"]

@@ -35,7 +35,7 @@ func RegisterMount(r *adapter.Registry, override map[string]string) {
 	r.Register(adapter.Definition{Kind: adapter.Mount, Type: "torbox_mount", Name: "TorBox WebDAV", Description: "Adds cached Usenet releases straight to TorBox. Needs an rclone mount of TorBox's WebDAV.", Capabilities: []adapter.Capability{adapter.Usenet},
 		Fields: []adapter.Field{
 			{Key: "api_key", Label: "TorBox API key", Type: adapter.Secret, Required: true, Help: "The same key as under Debrid services.", Link: "https://torbox.app/settings"},
-			{Key: "mount_path", Label: "Mount folder", Type: adapter.Folder, Required: true, Default: "/media/torbox", Help: "Where rclone mounts webdav.torbox.app, as the Cachearr container sees it. Your media server must see it at this same path. Make the mount read-only, because deleting one file there deletes the whole release from TorBox."},
+			{Key: "mount_path", Label: "Mount folder", Type: adapter.Folder, Required: true, Default: "/mounts/torbox-webdav", Help: "Where rclone mounts webdav.torbox.app, as the Cachearr container sees it. Your media server must see it at this same path. Make the mount read-only, because deleting one file there deletes the whole release from TorBox."},
 			{Key: "daily", Label: "NZB files to download a day", Type: adapter.Number, Default: "50", Help: "Cachearr has to download a release's NZB file from the indexer to find out if it's cached. Many indexers limit that. Enter 0 to stop using Usenet."},
 			{Key: "torrents", Label: "Also use this mount for torrents", Type: adapter.Bool, Default: "false"},
 		},

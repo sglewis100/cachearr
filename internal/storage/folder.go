@@ -17,7 +17,7 @@ import (
 // Register adds both kinds. Data is Cachearr's own data folder, which is a poor place for its backups.
 func Register(reg *adapter.Registry, data string) {
 	reg.Register(adapter.Definition{Kind: adapter.Storage, Type: "backup_folder", Name: "Folder", Description: "A folder on another disk, a network share or any other mount.",
-		Fields: []adapter.Field{{Key: "folder", Label: "Folder", Type: adapter.Folder, Required: true, Help: "It has to exist, and Cachearr's container must be able to write to it. Best on another disk or computer."}},
+		Fields: []adapter.Field{{Key: "folder", Label: "Folder", Type: adapter.Folder, Required: true, Default: "/backup", Help: "It has to exist, and Cachearr's container must be able to write to it. Best on another disk or computer."}},
 		New: func(v adapter.Values) (adapter.Service, error) {
 			f := v["folder"]
 			if !filepath.IsAbs(f) {

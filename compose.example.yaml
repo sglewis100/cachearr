@@ -1,33 +1,33 @@
-# Cachearr on its own, for people who already run Prowlarr and Decypharr.
+# Cachearr on its own, for people who already run Prowlarr and Decypharr. Save it as compose.yaml, with .env beside it.
 # Starting from nothing? Use compose.stack.example.yaml.
 services:
   cachearr:
-    image: cachearr:dev
-    build: .
-    container_name: cachearr
+    image: ghcr.io/sglewis100/cachearr:latest
     user: "${PUID:-1000}:${PGID:-1000}"
     environment:
       TZ: ${TZ:-Etc/UTC}
     volumes:
       - ./data:/data
-      - type: bind
+      - type: bind # Cachearr's links, which your media server reads
         source: ${LIBRARY:?Set LIBRARY in .env}
         target: /library
         bind: { create_host_path: false }
-      - type: bind
-        source: ${DEBRID:?Set DEBRID in .env}
-        target: /media/decypharr
+      - type: bind # every debrid mount, each in a folder of its own
+        source: ${MOUNTS:?Set MOUNTS in .env}
+        target: /mounts
         read_only: true
-        bind: { create_host_path: false, propagation: rslave } # follows the mount when it restarts
-      # To keep backups of Cachearr in a folder, create one that this user can write to and add it as /backups:
-      # - /mnt/nas/cachearr-backups:/backups
+        bind: { create_host_path: false, propagation: rslave } # follows a mount when it restarts
+      - type: bind # backups of Cachearr itself
+        source: ${BACKUP:?Set BACKUP in .env}
+        target: /backup
+        bind: { create_host_path: false }
     ports:
-      - "8484:8484"
+      - "${CACHEARR_PORT:-8484}:8484"
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     restart: unless-stopped
-    # To reach Prowlarr, Decypharr and Silo by name, join the Docker network they share:
+    # To reach Prowlarr, Decypharr and your media server by name, join the Docker network they share:
     # networks: [media]
 # networks:
 #   media:

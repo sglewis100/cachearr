@@ -26,7 +26,7 @@ func Register(r *adapter.Registry) {
 			{Key: "username", Label: "Username", Type: adapter.Text, Help: "The one you sign in to rdt-client with. Leave it empty if sign-in is off there."},
 			{Key: "password", Label: "Password", Type: adapter.Secret},
 			{Key: "service", Label: "Debrid service it uses", Type: adapter.Select, Required: true, Default: "realdebrid", Options: []adapter.Option{{Value: "realdebrid", Label: "Real-Debrid"}, {Value: "alldebrid", Label: "AllDebrid"}, {Value: "torbox", Label: "TorBox"}}},
-			{Key: "mount_path", Label: "Mount folder", Type: adapter.Folder, Required: true, Default: "/media/rdtclient", Help: "The folder that shows your debrid account's files, as the Cachearr container sees it. Your media server must see it at this same path."},
+			{Key: "mount_path", Label: "Mount folder", Type: adapter.Folder, Required: true, Default: "/mounts/realdebrid", Help: "The folder that shows your debrid account's files, as the Cachearr container sees it. Your media server must see it at this same path."},
 		},
 		New: func(v adapter.Values) (adapter.Service, error) {
 			c := remote.New("rdt-client", v["url"], true, nil)

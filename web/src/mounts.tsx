@@ -7,7 +7,7 @@ export type Start = { name: string; values: Record<string, string> };
 
 // What to fill in for a Decypharr that serves only one debrid service.
 export function ownDecypharr(x: Spread, saved: Integration[]): Start {
-  const near = saved.find((i) => i.type === "decypharr")?.settings.mount_path ?? "/media/decypharr/torbox";
+  const near = saved.find((i) => i.type === "decypharr")?.settings.mount_path ?? "/mounts/torbox";
   return {
     name: `Decypharr for ${x.service}`.slice(0, 64),
     values: { url: `http://decypharr-${x.type}:8282`, mount_path: `${near.replace(/\/+[^/]*\/*$/, "")}/${x.type}`, torbox: "", [x.type]: x.type },

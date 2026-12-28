@@ -8,67 +8,36 @@ Real-Debrid and AllDebrid can't say what they have cached, so Cachearr tries the
 
 ## Run it
 
-Every container uses the same two paths, whatever the folders are called on your server:
+**[Install Cachearr](docs/install.md)** goes from nothing to a movie playing: Cachearr, Decypharr, Prowlarr and your media server, with every folder and setting.
+
+| Guide or file | For |
+|---|---|
+| [docs/install.md](docs/install.md) | Every step, starting from nothing |
+| [docs/reverse-proxy.md](docs/reverse-proxy.md) | nginx, SWAG, Nginx Proxy Manager, Traefik and Caddy |
+| [compose.stack.example.yaml](compose.stack.example.yaml) | Cachearr with Prowlarr and Decypharr |
+| [compose.example.yaml](compose.example.yaml) | Cachearr alone, if you already run the others |
+
+Every container uses the same paths, whatever the folders are called on your server. Links won't play if they differ, because each link stores the full path of its file.
 
 | Inside the containers | What it holds |
 |---|---|
 | `/library/movies` | Cachearr's movie links, which your media server reads |
 | `/library/shows` | The same for TV shows |
-| `/media/decypharr/torbox` | Decypharr's TorBox mount |
-
-Other services can sit beside TorBox, such as `/media/decypharr/alldebrid`. See [One Decypharr or several](#one-decypharr-or-several).
-
-**1. Create the folders and settings.** `/srv/library` and `/srv/debrid` are the defaults. To use others, change them here and in `.env`.
-
-```bash
-sudo mkdir -p /srv/library /srv/debrid
-```
-
-```bash
-sudo chown "$(id -u):$(id -g)" /srv/library /srv/debrid
-```
-
-```bash
-mkdir -p data && cp .env.example .env
-```
-
-**2. Start it.** If you already run Prowlarr and Decypharr, set `DEBRID` in `.env` to the folder one level above your existing mount. You don't need to change Decypharr. If you use Docker networks, join theirs, as shown at the end of the file.
-
-```bash
-docker compose -f compose.example.yaml up -d --build
-```
-
-If you're starting from nothing, this also runs Prowlarr and Decypharr. In Decypharr, set the mount path to `/media/decypharr/torbox`.
-
-```bash
-docker compose -f compose.stack.example.yaml up -d --build
-```
-
-**3. Give your media server the same two paths.** Add these lines to its `volumes`, then add `/library/movies` to a movie library and `/library/shows` to a TV library. Don't add the debrid mount as a library.
-
-```yaml
-      - /srv/library:/library:ro
-      - /srv/debrid:/media/decypharr:ro,rslave
-```
-
-Links won't play if these paths differ from Cachearr's, because each link stores the full path of its file.
-
-**4. Set up Cachearr.** Open `http://your-server:8484` and create the first admin account. Do this right away: until then, anyone who can reach the page can create it. In **Services**, connect a debrid service, TMDB, an indexer, a mount and your media server. TMDB keys are free from your TMDB account settings. Then add a movie. The folders are already filled in.
-
-Everything is kept in `data`. Back up the whole folder. `secret.key` unlocks your saved API keys, and without it they have to be entered again.
+| `/mounts/torbox` | Decypharr's TorBox mount. Others go beside it, such as `/mounts/alldebrid` |
+| `/backup` | Backups of Cachearr itself |
 
 | Setting | Default | |
 |---|---|---|
 | `CACHEARR_ADDR` | `:8484` | Address and port to listen on |
 | `CACHEARR_DATA` | `/data` | Folder for the database and key |
 
-Each user can turn on two-step sign-in under **Profile**. If the only admin loses both their app and their recovery keys, turn it off from the server:
+Each user can turn on two-step sign-in under **My Profile**. If the only admin loses both their app and their recovery keys, turn it off from the server:
 
 ```bash
-docker exec cachearr cachearr reset-two-factor <username>
+docker compose exec cachearr cachearr reset-two-factor <username>
 ```
 
-Behind a reverse proxy, use HTTPS and pass on `X-Forwarded-Proto`. Serving Cachearr from a subfolder isn't supported yet.
+To reach Cachearr from outside, put it behind a [reverse proxy](docs/reverse-proxy.md).
 
 ## Services
 
@@ -83,7 +52,7 @@ Behind a reverse proxy, use HTTPS and pass on `X-Forwarded-Proto`. Serving Cache
 
 - **Indexers:** one is enough. If you add several, Cachearr searches them all at the same time and lists each torrent once. One that's down doesn't stop the rest. If Prowlarr already has your indexers, adding Jackett or NZBHydra2 with the same ones only makes more requests.
 - **[Rats Search](https://github.com/librats/rats-search)** collects torrents by joining the BitTorrent network itself, so others there see the address it runs from. Think about running it behind a VPN. It has no sign-in, and anyone who can reach its port can change or delete what it holds, so don't publish the port. It also shares its collection with others unless you turn off `databaseSharing`.
-- **Mounts** must be visible to Cachearr and your media server at the same path. Add a volume for each one you use beside Decypharr's, such as `/srv/torbox:/media/torbox`.
+- **Mounts** must be visible to Cachearr and your media server at the same path. Keep them all under `/mounts`, each in a folder of its own, and one volume covers them.
 - **Limits:** each debrid service can have a number of GB that Cachearr may add in 30 days (no limit unless you set one). TorBox also has a largest download, 200 GB unless you change it. A release over one service's limit can still come from another.
 - **Usenet** is off until you turn it on in the TorBox settings. It needs TorBox Pro, the TorBox WebDAV mount and a Usenet indexer in Prowlarr or NZBHydra2. Only releases TorBox already has are used.
 - **Plex** should have "Empty trash automatically after every scan" turned off, or Plex can drop titles while a mount is briefly down and add them again later as new, without your collections and custom posters. With it off, titles you remove keep a trash can in Plex until you choose Empty Trash for that library.
@@ -109,7 +78,7 @@ The Notifications page keeps news for 90 days. Each person chooses what they see
 
 Cachearr can back up its own data: the library list, users, settings, history and saved keys. The videos and links aren't included.
 
-1. Under Services, then Backup Storage, add a folder or S3 storage (Amazon S3, or anything that speaks the same language). You can add several, such as a local folder and S3. A folder must be one that Cachearr's container can see and write to, so add a volume for it, such as `/mnt/nas/cachearr-backups:/backups`. Keep it on another disk or machine than Cachearr's own data.
+1. Under Services, then Backup Storage, add a folder or S3 storage (Amazon S3, or anything that speaks the same language). You can add several, such as a local folder and S3. The example Docker files give Cachearr `/backup` for this. For another folder, add a volume that its container can write to. Keep it on another disk or machine than Cachearr's own data.
 2. Under App Backups in Settings, choose a backup password. Then give each place its own schedule and number of backups to keep, such as daily keeping 7 in a local folder and weekly keeping 12 on S3. For two schedules in the same storage, add it twice with different folders.
 
 Backups are encrypted with AES-256-GCM, with a key made from the backup password by Argon2id. **Don't lose that password.** Without it nobody can open the backups. Keep a copy outside Cachearr. If you change it, older backups still need the old one.
@@ -170,7 +139,11 @@ This product uses the TMDB API but is not endorsed or certified by TMDB. Exact a
 
 ## Develop
 
-Needs Go 1.27 and Node 24.
+Needs Go 1.27 and Node 24. To build the image yourself instead of downloading it:
+
+```bash
+docker build -t ghcr.io/sglewis100/cachearr:latest .
+```
 
 ```bash
 go test -race ./...

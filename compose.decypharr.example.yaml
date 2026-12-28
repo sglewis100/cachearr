@@ -17,26 +17,26 @@ x-decypharr: &decypharr
   # networks: [media]
 
 services:
-  decypharr-realdebrid: # mount path: /media/decypharr/realdebrid
+  decypharr-realdebrid: # mount path: /mounts/realdebrid
     <<: *decypharr
     container_name: decypharr-realdebrid
     volumes:
       - ./decypharr-realdebrid:/app
       - type: bind
-        source: ${DEBRID:?Set DEBRID in .env}
-        target: /media/decypharr
+        source: ${MOUNTS:?Set MOUNTS in .env}
+        target: /mounts
         bind: { create_host_path: false, propagation: rshared }
     ports:
       - "8283:8282"
 
-  decypharr-alldebrid: # mount path: /media/decypharr/alldebrid
+  decypharr-alldebrid: # mount path: /mounts/alldebrid
     <<: *decypharr
     container_name: decypharr-alldebrid
     volumes:
       - ./decypharr-alldebrid:/app
       - type: bind
-        source: ${DEBRID:?Set DEBRID in .env}
-        target: /media/decypharr
+        source: ${MOUNTS:?Set MOUNTS in .env}
+        target: /mounts
         bind: { create_host_path: false, propagation: rshared }
     ports:
       - "8284:8282"
