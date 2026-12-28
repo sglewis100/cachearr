@@ -52,6 +52,7 @@ type Service struct {
 
 	making    sync.Mutex // held while a backup is made
 	restoring sync.Mutex
+	saving    sync.Mutex // held while settings or state are changed
 	mu        sync.Mutex
 	doing     string
 }
@@ -71,14 +72,17 @@ type Settings struct {
 	When string `json:"when"` // off, daily or weekly
 	Day  int    `json:"day"`  // of the week, Sunday is 0
 	Time string `json:"time"` // 24-hour, where the server is
-	Keep int    `json:"keep"` // in each place
+	Keep int    `json:"keep"`
 }
 
+var unset = Settings{When: "off", Time: "03:00", Keep: 7}
+
 type saved struct {
-	Settings
-	ID   string `json:"id"` // so several Cachearrs can share a place
-	Lock *lock  `json:"lock,omitempty"`
-	Key  []byte `json:"key,omitempty"` // what the password turns into, sealed
+	*Settings                     // up to 0.5.6 there was one schedule for every place; see Settle
+	Plans     map[string]Settings `json:"plans,omitempty"` // by place
+	ID        string              `json:"id"`              // so several Cachearrs can share a place
+	Lock      *lock               `json:"lock,omitempty"`
+	Key       []byte              `json:"key,omitempty"` // what the password turns into, sealed
 }
 
 // Result is how the latest backup to one place went.
@@ -89,12 +93,31 @@ type Result struct {
 	Tried int64  `json:"tried"`
 }
 
+// progress is where one place's schedule is.
+type progress struct {
+	Result
+	Slot  int64 `json:"slot"`  // the scheduled time dealt with last
+	Again int64 `json:"again"` // when to try once more, 0 when there's no need
+	Tries int   `json:"tries"`
+}
+
 type state struct {
-	Slot    int64              `json:"slot"` // the scheduled time dealt with last
-	Tries   int                `json:"tries"`
-	Next    int64              `json:"next"` // when to try the places in Left again
-	Left    []string           `json:"left"`
-	Results map[string]*Result `json:"results"`
+	Slot    int64                `json:"slot,omitempty"` // for every place, up to 0.5.6
+	Results map[string]*progress `json:"results"`
+}
+
+func (st *state) of(id string) *progress {
+	if st.Results[id] == nil {
+		st.Results[id] = &progress{}
+	}
+	return st.Results[id]
+}
+
+func (x *saved) plan(id string) Settings {
+	if p, ok := x.Plans[id]; ok {
+		return p
+	}
+	return unset
 }
 
 func (s *Service) read(ctx context.Context, key string, out any) error {
@@ -123,29 +146,112 @@ func keep(ctx context.Context, x execer, key string, v any) error {
 }
 
 func (s *Service) load(ctx context.Context) (*saved, *state, error) {
-	x, st := &saved{Settings: Settings{When: "off", Time: "03:00", Keep: 7}}, &state{}
+	x, st := &saved{}, &state{}
 	if err := errors.Join(s.read(ctx, setKey, x), s.read(ctx, stateKey, st)); err != nil {
 		return nil, nil, err
 	}
 	if st.Results == nil {
-		st.Results = map[string]*Result{}
+		st.Results = map[string]*progress{}
+	}
+	if x.Plans == nil {
+		x.Plans = map[string]Settings{}
 	}
 	return x, st, nil
 }
 
-type Input struct {
-	Settings
-	Password string `json:"password"` // empty to keep the one there is
+// Settle gives each place the one schedule that all of them had up to 0.5.6. It runs at every
+// start, because a restored backup can be that old.
+func (s *Service) Settle(ctx context.Context) error {
+	x, st, err := s.load(ctx)
+	if err != nil || x.Settings == nil {
+		return err
+	}
+	places, err := s.conn.List(ctx) // the ones that are switched off as well
+	if err != nil {
+		return err
+	}
+	for _, p := range places {
+		if _, ok := x.Plans[p.ID]; !ok && p.Kind == adapter.Storage {
+			x.Plans[p.ID] = *x.Settings
+			st.of(p.ID).Slot = st.Slot
+		}
+	}
+	x.Settings, st.Slot = nil, 0
+	return s.commit(ctx, x, st, nil)
 }
 
-func (s *Service) Save(ctx context.Context, actor string, in Input) error {
+// commit keeps the settings and the state together, with an event if there's one to tell.
+func (s *Service) commit(ctx context.Context, x *saved, st *state, tell func(*sql.Tx) error) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := errors.Join(keep(ctx, tx, setKey, x), keep(ctx, tx, stateKey, st)); err != nil {
+		return err
+	}
+	if tell != nil {
+		if err := tell(tx); err != nil {
+			return err
+		}
+	}
+	defer s.hub.Publish(Topic)
+	return tx.Commit()
+}
+
+// Password sets the password that every backup from now on is made with.
+func (s *Service) Password(ctx context.Context, actor, password string) error {
+	if utf8.RuneCountInString(password) < 10 {
+		return integrations.FieldErrors{"password": "Use at least 10 characters."}
+	}
+	if len(password) > 256 {
+		return integrations.FieldErrors{"password": "Use at most 256 characters."}
+	}
+	l := newLock(password)
+	s.saving.Lock()
+	defer s.saving.Unlock()
 	x, st, err := s.load(ctx)
 	if err != nil {
 		return err
 	}
+	if x.ID == "" {
+		x.ID = strings.ToLower(rand.Text()[:6])
+	}
+	x.Lock, x.Key = l, s.box.Seal(l.key, owner)
+	return s.commit(ctx, x, st, func(tx *sql.Tx) error {
+		return events.Add(ctx, tx, actor, "app_backup.settings_changed", "", "The password.")
+	})
+}
+
+// Plan sets when one place gets a backup, and how many it keeps.
+func (s *Service) Plan(ctx context.Context, actor, id string, in Settings) error {
+	s.saving.Lock()
+	defer s.saving.Unlock()
+	x, st, err := s.load(ctx)
+	if err != nil {
+		return err
+	}
+	places, err := s.conn.Filled(ctx, adapter.Storage)
+	if err != nil {
+		return err
+	}
+	n := slices.IndexFunc(places, func(p integrations.Filled) bool { return p.ID == id })
+	if n < 0 {
+		return library.ErrNotFound
+	}
 	bad := integrations.FieldErrors{}
 	if in.When != "off" && in.When != "daily" && in.When != "weekly" {
 		bad["when"] = "Choose when to make backups."
+	} else if in.When != "off" {
+		if x.Lock == nil {
+			bad["when"] = "Choose a backup password first."
+		}
+		// Two schedules in one folder would delete each other's backups.
+		for _, p := range places {
+			if p.ID != id && x.plan(p.ID).When != "off" && where(p) == where(places[n]) {
+				bad["when"] = fmt.Sprintf("%s keeps its backups in the same folder. Give one of them another folder in Services, so that neither removes the other's.", p.Name)
+			}
+		}
 	}
 	if _, err := time.Parse("15:04", in.Time); err != nil {
 		bad["time"] = "Enter a time, such as 03:00."
@@ -156,42 +262,22 @@ func (s *Service) Save(ctx context.Context, actor string, in Input) error {
 	if in.Keep < 1 || in.Keep > 365 {
 		bad["keep"] = "Keep between 1 and 365 backups."
 	}
-	if n := utf8.RuneCountInString(in.Password); in.Password != "" && n < 10 {
-		bad["password"] = "Use at least 10 characters."
-	} else if len(in.Password) > 256 {
-		bad["password"] = "Use at most 256 characters."
-	} else if in.Password == "" && x.Lock == nil && in.When != "off" {
-		bad["password"] = "Choose a backup password first."
-	}
 	if len(bad) > 0 {
 		return bad
 	}
-	old := x.Settings
-	x.Settings = in.Settings
-	if x.ID == "" {
-		x.ID = strings.ToLower(rand.Text()[:6])
+	if old := x.plan(id); old.When != in.When || old.Day != in.Day || old.Time != in.Time { // the next scheduled time counts, not one that has passed
+		y := st.of(id)
+		y.Slot, y.Again, y.Tries = s.Now().Unix(), 0, 0
 	}
-	said := "The schedule."
-	if in.Password != "" {
-		x.Lock = newLock(in.Password)
-		x.Key, said = s.box.Seal(x.Lock.key, owner), "The password."
-		if old != x.Settings {
-			said = "The password and schedule."
-		}
-	}
-	if old != x.Settings { // the next scheduled time counts, not one that has passed
-		st.Slot, st.Tries, st.Left = s.Now().Unix(), 0, nil
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if err := errors.Join(keep(ctx, tx, setKey, x), keep(ctx, tx, stateKey, st), events.Add(ctx, tx, actor, "app_backup.settings_changed", "", said)); err != nil {
-		return err
-	}
-	defer s.hub.Publish(Topic)
-	return tx.Commit()
+	x.Plans[id] = in
+	return s.commit(ctx, x, st, func(tx *sql.Tx) error {
+		return events.Add(ctx, tx, actor, "app_backup.settings_changed", places[n].Name, "The schedule.")
+	})
+}
+
+func where(p integrations.Filled) string {
+	v := func(k string) string { return strings.Trim(p.Values[k], "/ ") }
+	return strings.Join([]string{p.Type, v("url"), v("bucket"), v("folder")}, "\n")
 }
 
 // slot is the latest scheduled time up to now.
@@ -225,13 +311,13 @@ type Place struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
 	Type string `json:"type"`
+	Next int64  `json:"next"`
+	Settings
 	Result
 }
 
 type State struct {
-	Settings
 	Password bool    `json:"password"` // whether there is one
-	Next     int64   `json:"next"`
 	Zone     string  `json:"zone"`
 	Doing    string  `json:"doing"`
 	Places   []Place `json:"places"`
@@ -256,15 +342,15 @@ func (s *Service) State(ctx context.Context) (*State, error) {
 		return nil, err
 	}
 	s.mu.Lock()
-	out := &State{Settings: x.Settings, Password: x.Lock != nil, Zone: s.zone(), Doing: s.doing, Places: []Place{}}
+	out := &State{Password: x.Lock != nil, Zone: s.zone(), Doing: s.doing, Places: []Place{}}
 	s.mu.Unlock()
-	if out.Password && len(places) > 0 {
-		out.Next = x.next(s.Now())
-	}
 	for _, p := range places {
-		y := Place{ID: p.ID, Name: p.Name, Type: p.Type}
+		y := Place{ID: p.ID, Name: p.Name, Type: p.Type, Settings: x.plan(p.ID)}
+		if out.Password {
+			y.Next = y.Settings.next(s.Now())
+		}
 		if r := st.Results[p.ID]; r != nil {
-			y.Result = *r
+			y.Result = r.Result
 		}
 		out.Places = append(out.Places, y)
 	}
@@ -301,52 +387,62 @@ func (s *Service) Run(ctx context.Context) {
 
 func (s *Service) path(name string) string { return filepath.Join(s.data, name) }
 
-// Round makes the backup that's due, if any.
+// Round makes the backups that are due, if any. Places that are due together get the same one.
 func (s *Service) Round(ctx context.Context) error {
 	x, st, err := s.load(ctx)
 	if err != nil || x.Lock == nil {
 		return err
 	}
-	now := s.Now()
-	slot := x.slot(now)
-	fresh := !slot.IsZero() && slot.Unix() > st.Slot
-	if !fresh && (len(st.Left) == 0 || st.Tries > retries || now.Unix() < st.Next) {
-		return nil
-	}
 	places, err := s.conn.Ready(ctx, adapter.Storage)
 	if err != nil {
 		return err
 	}
-	if !fresh {
-		places = slices.DeleteFunc(places, func(p integrations.Ready) bool { return !slices.Contains(st.Left, p.ID) })
-	}
-	if !s.making.TryLock() {
-		return nil // one is being made by hand, so this waits its turn
+	now := s.Now()
+	fresh := map[string]int64{} // the scheduled time, for places that reached a new one
+	places = slices.DeleteFunc(places, func(p integrations.Ready) bool {
+		plan, y := x.plan(p.ID), st.of(p.ID)
+		if slot := plan.slot(now); !slot.IsZero() && slot.Unix() > y.Slot {
+			fresh[p.ID] = slot.Unix()
+			return false
+		}
+		return plan.When == "off" || y.Again == 0 || now.Unix() < y.Again
+	})
+	if len(places) == 0 || !s.making.TryLock() {
+		return nil // if one is being made by hand, this waits its turn
 	}
 	defer s.making.Unlock()
-	var left []string
-	if len(places) > 0 {
-		if left, err = s.make(ctx, events.System, places, fresh); err != nil {
-			return err
-		}
-	}
-	if x, st, err = s.load(ctx); err != nil {
+	left, err := s.make(ctx, events.System, places, func(id string) bool { return fresh[id] > 0 })
+	if err != nil {
 		return err
 	}
-	if fresh {
-		st.Slot, st.Tries = slot.Unix(), 0
+	s.saving.Lock()
+	defer s.saving.Unlock()
+	if _, st, err = s.load(ctx); err != nil {
+		return err
 	}
-	st.Left, st.Tries, st.Next = left, st.Tries+1, now.Add(retryWait).Unix()
+	for _, p := range places {
+		y := st.of(p.ID)
+		if slot := fresh[p.ID]; slot > 0 {
+			y.Slot, y.Tries = max(slot, y.Slot), 0
+		}
+		y.Again = 0
+		if slices.Contains(left, p.ID) && y.Tries < retries {
+			y.Tries, y.Again = y.Tries+1, now.Add(retryWait).Unix()
+		}
+	}
 	return keep(ctx, s.db, stateKey, st)
 }
 
-// Now makes a backup because a person asked. It goes on after the request has ended.
-func (s *Service) Make(ctx context.Context, actor string) error {
+// Make makes a backup because a person asked, for one place or, without an id, for all of them. It goes on after the request has ended.
+func (s *Service) Make(ctx context.Context, actor, id string) error {
 	x, _, err := s.load(ctx)
 	if err != nil {
 		return err
 	}
 	places, err := s.conn.Ready(ctx, adapter.Storage)
+	if id != "" {
+		places = slices.DeleteFunc(places, func(p integrations.Ready) bool { return p.ID != id })
+	}
 	switch {
 	case err != nil:
 		return err
@@ -361,7 +457,7 @@ func (s *Service) Make(ctx context.Context, actor string) error {
 	ctx = context.WithoutCancel(ctx)
 	go func() {
 		defer s.making.Unlock()
-		if _, err := s.make(ctx, actor, places, true); err != nil {
+		if _, err := s.make(ctx, actor, places, func(string) bool { return true }); err != nil {
 			s.log.Error("could not back up Cachearr", "error", err)
 		}
 	}()
@@ -373,7 +469,7 @@ const stamp = "20060102T150405Z"
 var names = regexp.MustCompile(`^cachearr-([a-z0-9]{6})-(\d{8}T\d{6}Z)\.cachearr$`)
 
 // make writes one backup and copies it to each place. It returns the places where that failed.
-func (s *Service) make(ctx context.Context, actor string, places []integrations.Ready, tell bool) (left []string, err error) {
+func (s *Service) make(ctx context.Context, actor string, places []integrations.Ready, tell func(id string) bool) (left []string, err error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Hour)
 	defer cancel()
 	defer s.say("")
@@ -395,30 +491,21 @@ func (s *Service) make(ctx context.Context, actor string, places []integrations.
 		note, bad := "", fault
 		if bad == nil {
 			s.say("Copying the backup to " + p.Name + ".")
-			note, bad = s.send(ctx, p.Service.(adapter.Store), x, name, filepath.Join(dir, name))
+			note, bad = s.send(ctx, p.Service.(adapter.Store), x, p.ID, name, filepath.Join(dir, name))
 		}
-		_, st, err := s.load(ctx)
-		if err != nil {
-			return nil, err
-		}
-		r := st.Results[p.ID]
-		if r == nil {
-			r = &Result{}
-			st.Results[p.ID] = r
-		}
-		r.Tried, r.Error = now.Unix(), note
+		r := Result{Tried: now.Unix(), Error: note}
 		if bad == nil {
 			r.At, r.Size, made = now.Unix(), size, append(made, p.Name)
 		} else {
 			left, r.Error = append(left, p.ID), said(bad)
 			s.log.Warn("could not back up Cachearr", "place", p.Name, "error", bad)
-			if tell {
+			if tell(p.ID) {
 				if err := events.Add(ctx, s.db, events.System, "app_backup.failed", p.Name, r.Error); err != nil {
 					return nil, err
 				}
 			}
 		}
-		if err := keep(ctx, s.db, stateKey, st); err != nil {
+		if err := s.note(ctx, p.ID, r); err != nil {
 			return nil, err
 		}
 	}
@@ -426,6 +513,22 @@ func (s *Service) make(ctx context.Context, actor string, places []integrations.
 		return left, events.Add(ctx, s.db, actor, "app_backup.made", strings.Join(made, ", "), "")
 	}
 	return left, nil
+}
+
+// note keeps how a backup to one place went. A failure doesn't hide when the last good one was.
+func (s *Service) note(ctx context.Context, id string, r Result) error {
+	s.saving.Lock()
+	defer s.saving.Unlock()
+	_, st, err := s.load(ctx)
+	if err != nil {
+		return err
+	}
+	y := st.of(id)
+	if r.At == 0 {
+		r.At, r.Size = y.At, y.Size
+	}
+	y.Result = r
+	return keep(ctx, s.db, stateKey, st)
 }
 
 // said words an error for people. Anything unexpected is only in the log.
@@ -469,7 +572,7 @@ func (s *Service) build(ctx context.Context, x *saved, dir, name string, now tim
 }
 
 // send copies a backup to one place and removes the oldest ones there.
-func (s *Service) send(ctx context.Context, to adapter.Store, x *saved, name, path string) (note string, _ error) {
+func (s *Service) send(ctx context.Context, to adapter.Store, x *saved, id, name, path string) (note string, _ error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Hour)
 	defer cancel()
 	if err := to.Put(ctx, name, path); err != nil {
@@ -484,7 +587,7 @@ func (s *Service) send(ctx context.Context, to adapter.Store, x *saved, name, pa
 			}
 		}
 		slices.Sort(mine) // the names sort by time
-		for n := 0; n < len(mine)-x.Keep; n++ {
+		for n := 0; n < len(mine)-x.plan(id).Keep; n++ {
 			err = errors.Join(err, to.Delete(ctx, mine[n]))
 		}
 	}

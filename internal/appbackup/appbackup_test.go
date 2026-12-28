@@ -113,7 +113,7 @@ func open(t *testing.T, data, dir string) *home {
 
 func (h *home) place(path string) string {
 	h.t.Helper()
-	i, err := h.conn.Save(h.t.Context(), "sam", "", integrations.Input{Type: "backup_folder", Name: filepath.Base(path), Values: adapter.Values{"folder": path}})
+	i, err := h.conn.Save(h.t.Context(), "sam", "", integrations.Input{Type: "backup_folder", Name: filepath.Base(path) + rand.Text()[:4], Values: adapter.Values{"folder": path}})
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -141,18 +141,35 @@ func (h *home) count(action string) (n int) {
 	return
 }
 
+func (h *home) plan(id string, x Settings) error { return h.Plan(h.t.Context(), "sam", id, x) }
+
+func (h *home) must(err error) {
+	h.t.Helper()
+	if err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+func (h *home) refused(err error, field, say string) {
+	h.t.Helper()
+	var fe integrations.FieldErrors
+	if !errors.As(err, &fe) || !strings.Contains(fe[field], say) {
+		h.t.Errorf("%v, not %s: %s", err, field, say)
+	}
+}
+
 func TestSchedule(t *testing.T) {
 	h := newHome(t)
 	good, bad := h.place(h.dir), filepath.Join(h.dir, "gone")
-	in := Input{Settings: Settings{When: "daily", Time: "03:00", Keep: 2}}
-	var fe integrations.FieldErrors
-	if err := h.Save(t.Context(), "sam", in); !errors.As(err, &fe) || fe["password"] == "" {
-		t.Fatal(err)
+	daily := Settings{When: "daily", Time: "03:00", Keep: 2}
+	h.refused(h.plan(good, daily), "when", "password first")
+	h.refused(h.Password(t.Context(), "sam", "short"), "password", "10 characters")
+	h.must(h.Password(t.Context(), "sam", password))
+	h.round()
+	if len(h.files(0)) != 0 {
+		t.Error("made one without a schedule")
 	}
-	in.Password = password
-	if err := h.Save(t.Context(), "sam", in); err != nil {
-		t.Fatal(err)
-	}
+	h.must(h.plan(good, daily))
 	h.round()
 	if len(h.files(0)) != 0 {
 		t.Error("made one for a time that had passed already")
@@ -171,7 +188,7 @@ func TestSchedule(t *testing.T) {
 	os.WriteFile(filepath.Join(h.dir, other), []byte("x"), 0o600)
 
 	// Where it fails, it's tried again, but only there and not forever. It's told once.
-	h.place(bad)
+	h.must(h.plan(h.place(bad), daily))
 	h.clock = h.clock.AddDate(0, 0, 1)
 	h.round()
 	for range 6 {
@@ -207,6 +224,68 @@ func TestSchedule(t *testing.T) {
 	}
 }
 
+func TestOwnSchedules(t *testing.T) {
+	h := newHome(t) // it's Monday noon
+	near, far := h.place(h.dir), h.place(t.TempDir())
+	h.must(h.Password(t.Context(), "sam", password))
+	h.must(h.plan(near, Settings{When: "daily", Time: "03:00", Keep: 3}))
+	h.must(h.plan(far, Settings{When: "weekly", Day: 3, Time: "05:00", Keep: 1}))
+	for range 14 {
+		h.clock = h.clock.AddDate(0, 0, 1)
+		h.round()
+	}
+	if a, b := h.files(0), h.files(1); len(a) != 3 || len(b) != 1 || a[0].At != h.clock.Unix() || time.Unix(b[0].At, 0).Weekday() != time.Wednesday {
+		t.Errorf("%+v %+v", a, b)
+	}
+	if n := h.count("app_backup.made"); n != 14 { // on Wednesdays both got the same one
+		t.Error(n)
+	}
+	st, err := h.State(t.Context())
+	if err != nil || st.Places[0].Next != time.Date(2027, 1, 12, 3, 0, 0, 0, time.Local).Unix() || st.Places[1].Next != time.Date(2027, 1, 13, 5, 0, 0, 0, time.Local).Unix() {
+		t.Errorf("%+v %v", st, err)
+	}
+	// By hand, for one place. The other's backup and what it keeps don't change.
+	h.clock = h.clock.Add(time.Hour)
+	h.must(h.Make(t.Context(), "sam", far))
+	h.making.Lock()
+	h.making.Unlock()
+	if a, b := h.files(0), h.files(1); a[0].At == h.clock.Unix() || len(b) != 1 || b[0].At != h.clock.Unix() {
+		t.Errorf("%+v %+v", a, b)
+	}
+	// Two schedules can't share a folder.
+	twin := h.place(h.dir)
+	h.refused(h.plan(twin, Settings{When: "daily", Time: "03:00", Keep: 1}), "when", "same folder")
+	h.must(h.plan(twin, Settings{When: "off", Time: "03:00", Keep: 1}))
+	if h.plan("nothing", unset) == nil {
+		t.Error("planned a place that isn't there")
+	}
+}
+
+// Up to 0.5.6 there was one schedule for every place.
+func TestSettle(t *testing.T) {
+	h := newHome(t)
+	a := h.place(h.dir)
+	h.must(h.Password(t.Context(), "sam", password))
+	_, err := h.d.Exec("UPDATE settings SET value=json_set(value,'$.when','daily','$.day',0,'$.time','03:00','$.keep',60) WHERE key='app_backup'")
+	h.must(err)
+	_, err = h.d.Exec("UPDATE settings SET value=json_object('slot',?,'tries',0,'next',0,'left',null,'results',json_object(?,json_object('at',5,'size',6,'error','','tried',5))) WHERE key='app_backup.state'", h.clock.Unix(), a)
+	h.must(err)
+	h.must(h.Settle(t.Context()))
+	h.must(h.Settle(t.Context()))
+	b := h.place(t.TempDir())
+	h.must(h.Settle(t.Context()))
+	h.round()
+	st, err := h.State(t.Context())
+	if err != nil || !st.Password || st.Places[0].Settings != (Settings{When: "daily", Time: "03:00", Keep: 60}) || st.Places[0].At != 5 || st.Places[1].Settings != unset {
+		t.Errorf("%+v %v", st, err)
+	}
+	h.clock = h.clock.AddDate(0, 0, 1)
+	h.round()
+	if len(h.files(0)) != 1 || len(h.files(1)) != 0 {
+		t.Error("not only the old place was backed up", b)
+	}
+}
+
 func TestSlots(t *testing.T) {
 	now := time.Date(2026, 12, 28, 2, 0, 0, 0, time.Local) // a Monday
 	x := Settings{When: "weekly", Day: 1, Time: "03:00"}
@@ -229,10 +308,8 @@ func TestRestore(t *testing.T) {
 	}
 	id := h.place(h.dir)
 	h.d.Exec("INSERT INTO settings VALUES('note','then')")
-	if err := h.Save(t.Context(), "sam", Input{Settings: Settings{When: "off", Time: "03:00", Keep: 3}, Password: password}); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.Make(t.Context(), "sam"); err != nil {
+	h.must(h.Password(t.Context(), "sam", password))
+	if err := h.Make(t.Context(), "sam", ""); err != nil {
 		t.Fatal(err)
 	}
 	h.making.Lock()
@@ -293,7 +370,7 @@ func TestRestore(t *testing.T) {
 			t.Error(note, sessions)
 		}
 		// Its key came along, so what's encrypted can be read and backups go on.
-		if err := after.Make(t.Context(), "sam"); err != nil {
+		if err := after.Make(t.Context(), "sam", ""); err != nil {
 			t.Error(err)
 		}
 		after.making.Lock()

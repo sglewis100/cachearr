@@ -269,14 +269,26 @@ func (s *Server) routes() []route {
 		}},
 		{"GET", "/api/app-backups", auth.ManageIntegrations, func(_ http.ResponseWriter, r *request) (any, error) { return s.Copies.State(r.Context()) }},
 		{"PUT", "/api/app-backups", auth.ManageIntegrations, func(_ http.ResponseWriter, r *request) (any, error) {
-			b, err := read[appbackup.Input](r)
+			b, err := read[struct {
+				Password string `json:"password"`
+			}](r)
 			if err != nil {
 				return nil, err
 			}
-			return done{true}, s.Copies.Save(r.Context(), r.user.Username, b)
+			return done{true}, s.Copies.Password(r.Context(), r.user.Username, b.Password)
 		}},
 		{"POST", "/api/app-backups", auth.ManageIntegrations, func(_ http.ResponseWriter, r *request) (any, error) {
-			return done{true}, s.Copies.Make(r.Context(), r.user.Username)
+			return done{true}, s.Copies.Make(r.Context(), r.user.Username, "")
+		}},
+		{"PUT", "/api/app-backups/places/{id}", auth.ManageIntegrations, func(_ http.ResponseWriter, r *request) (any, error) {
+			b, err := read[appbackup.Settings](r)
+			if err != nil {
+				return nil, err
+			}
+			return done{true}, s.Copies.Plan(r.Context(), r.user.Username, r.PathValue("id"), b)
+		}},
+		{"POST", "/api/app-backups/places/{id}", auth.ManageIntegrations, func(_ http.ResponseWriter, r *request) (any, error) {
+			return done{true}, s.Copies.Make(r.Context(), r.user.Username, r.PathValue("id"))
 		}},
 		{"GET", "/api/app-backups/files", auth.ManageIntegrations, func(_ http.ResponseWriter, r *request) (any, error) { return s.Copies.Files(r.Context()) }},
 		{"GET", "/api/app-backups/files/{place}/{name}", auth.ManageIntegrations, s.download},

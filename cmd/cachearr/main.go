@@ -212,6 +212,9 @@ func run(ctx context.Context, log *slog.Logger, addr, data string) (again bool, 
 	incoming := imports.New(d, services, movies, hub, log)
 	copies := appbackup.New(d, box, services, hub, log, data, version)
 	var restart atomic.Bool
+	if err := copies.Settle(ctx); err != nil {
+		return false, err
+	}
 	copies.Restart = func() { restart.Store(true); cancel() }
 	news := notify.New(d, box, reg, services, users, hub, log)
 	movies.Times = tvmaze.New(fakes["tvmaze"]).Times

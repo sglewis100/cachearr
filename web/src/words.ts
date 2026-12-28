@@ -163,7 +163,7 @@ export const words: Record<string, (e: Activity) => string> = {
   "app_backup.made": (e) => `backed up Cachearr to ${e.subject}`,
   "app_backup.failed": (e) => `couldn't back up Cachearr to ${e.subject}: ${e.detail}`,
   "app_backup.restored": (e) => `restored the backup of Cachearr from ${new Date(e.detail).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}`,
-  "app_backup.settings_changed": (e) => `changed the backup settings. ${e.detail}`,
+  "app_backup.settings_changed": (e) => e.subject ? `changed the backup schedule of ${e.subject}` : e.detail === "The password." ? "changed the backup password" : "changed the backup settings",
   "settings.inbox_changed": () => "changed what the Notifications page shows",
   "settings.address_changed": (e) => (e.detail ? `set Cachearr's address to ${e.detail}` : "removed Cachearr's address"),
   "settings.health_changed": () => "changed the file check settings",

@@ -89,7 +89,7 @@ Behind a reverse proxy, use HTTPS and pass on `X-Forwarded-Proto`. Serving Cache
 - **Plex** should have "Empty trash automatically after every scan" turned off, or Plex can drop titles while a mount is briefly down and add them again later as new, without your collections and custom posters. With it off, titles you remove keep a trash can in Plex until you choose Empty Trash for that library.
 - **Bazarr** reads a library only from Radarr and Sonarr, so Cachearr answers in their place, read-only, at `/radarr` and `/sonarr`. Add Bazarr in Services, and the Subtitles page shows what to enter. Bazarr needs to see the library folders at the same paths and be able to write there. It follows one Radarr and one Sonarr, so if yours follows real ones, run a second Bazarr. When a video is replaced by another release or removed, its subtitles go too, so that Bazarr finds matching ones. Turn that off in the Bazarr settings if you add your own.
 
-So far, only Silo, Decypharr, Bazarr and the indexers have been used fully with real servers. Plex, Emby and Jellyfin have picked up new titles and removals for real, and Cachearr has noticed what's playing on all four media servers. Emby shows new titles after about 90 seconds, which is its own default delay. rdt-client, TorBox WebDAV and the notification services are tested against stand-ins.
+So far, only Silo, Decypharr, Bazarr and the indexers have been used fully with real servers. Plex, Emby and Jellyfin have picked up new titles and removals for real, and Cachearr has noticed what's playing on all four media servers. Emby shows new titles after about 90 seconds, which is its own default delay. Email and ntfy notifications work for real. rdt-client, TorBox WebDAV and the other notification services are tested against stand-ins.
 
 ## Requests
 
@@ -109,8 +109,8 @@ The Notifications page keeps news for 90 days. Each person chooses what they see
 
 Cachearr can back up its own data: the library list, users, settings, history and saved keys. The videos and links aren't included.
 
-1. Under Services, then Backup Storage, add a folder or S3 storage (Amazon S3, or anything that speaks the same language). You can add several, and each gets every backup. A folder must be one that Cachearr's container can see and write to, so add a volume for it, such as `/mnt/nas/cachearr-backups:/backups`. Keep it on another disk or machine than Cachearr's own data.
-2. Under App Backups in Settings, choose a backup password, a schedule and how many backups to keep.
+1. Under Services, then Backup Storage, add a folder or S3 storage (Amazon S3, or anything that speaks the same language). You can add several, such as a local folder and S3. A folder must be one that Cachearr's container can see and write to, so add a volume for it, such as `/mnt/nas/cachearr-backups:/backups`. Keep it on another disk or machine than Cachearr's own data.
+2. Under App Backups in Settings, choose a backup password. Then give each place its own schedule and number of backups to keep, such as daily keeping 7 in a local folder and weekly keeping 12 on S3. For two schedules in the same storage, add it twice with different folders.
 
 Backups are encrypted with AES-256-GCM, with a key made from the backup password by Argon2id. **Don't lose that password.** Without it nobody can open the backups. Keep a copy outside Cachearr. If you change it, older backups still need the old one.
 

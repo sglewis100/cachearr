@@ -1,83 +1,113 @@
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError, message, useApi } from "./api";
-import { same, SaveLine, useUnsaved } from "./unsaved";
+import { SaveLine, useUnsaved } from "./unsaved";
 import { Choice, Dialog, Input, moment, Problem, useAction } from "./ui";
 
-type Options = { when: string; day: number; time: string; keep: number };
-type Place = { id: string; name: string; type: string; at: number; size: number; error: string; tried: number };
-type State = Options & { password: boolean; next: number; zone: string; doing: string; places: Place[] };
+type Plan = { when: string; day: number; time: string; keep: number };
+type Place = Plan & { id: string; name: string; type: string; next: number; at: number; size: number; error: string; tried: number };
+type State = { password: boolean; zone: string; doing: string; places: Place[] };
 type Shelf = { id: string; name: string; error: string; files: { name: string; size: number; at: number; mine: boolean }[] };
 
 const mb = (n: number) => n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.max(n / 1e6, 0.1).toFixed(1)} MB`;
 const days = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
+const clock = (t: string) => new Date(`2000-01-01T${t}`).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+const planned = (p: Plan, zone: string) => p.when === "off" ? "No schedule" : `Every ${p.when === "daily" ? "day" : days[p.day]} at ${clock(p.time)} ${zone}, keeping ${p.keep}`;
+
 export function AppBackups({ go }: { go: (p: string) => void }) {
   const { data, error, reload } = useApi<State>("/api/app-backups", "appbackup integrations");
-  const [open, setOpen] = useState(false);
+  const [browsing, setBrowsing] = useState(false), [editing, setEditing] = useState<Place>(), [saved, setSaved] = useState(""), [making, setMaking] = useState("");
   const act = useAction();
-  const ready = !!data?.password && data.places.length > 0;
+  const off = !data?.password || !!data.doing || act.busy;
+  const make = (id: string) => { setMaking(id); setSaved(""); void act.run(async () => { await api("POST", `/api/app-backups${id && `/places/${id}`}`); await reload(); }); };
+  const doing = data?.doing && <p><span className="spinner" aria-hidden="true" />{data.doing}</p>;
   return (
     <>
       <section>
         <h2>App Backups</h2>
-        <p className="muted">Encrypted copies of Cachearr's own data: your library list, users, settings, history and saved keys. Your movies and shows aren't in them, and neither are the links, which Cachearr makes again.</p>
+        <p className="muted">Encrypted copies of Cachearr's own data: your library list, users, settings, history and saved keys. Your movies and shows aren't in them, and neither are the links, which Cachearr makes again. Each place below has its own schedule.</p>
         {error && <Problem>{error}</Problem>}
-        {data && !data.places.length && <div className="empty"><p>First choose where to keep backups: any folder that Cachearr can write to, or S3 storage. Somewhere other than this server's own disk is best.</p><button className="primary" onClick={() => go("/settings/services/storage")}>Add backup storage</button></div>}
+        {data && !data.password && data.places.length > 0 && <p>Choose a backup password below first.</p>}
+        {data && !data.places.length && <div className="empty"><p>First choose where to keep backups: any folder that Cachearr can write to, or S3 storage. Somewhere other than this server's own disk is best.</p></div>}
         {data && data.places.length > 0 && <ul className="rows">{data.places.map((p) => (
-          <li key={p.id}><div>
-            <strong>{p.name}</strong>
-            <p className="muted">{p.at ? `Last backup ${moment(p.at)}, ${mb(p.size)}` : "No backup yet"}</p>
-            {p.error && <p className="problem">{p.tried > p.at && `The backup on ${moment(p.tried)} failed: `}{p.error}</p>}
-          </div></li>
+          <li key={p.id}>
+            <div>
+              <strong>{p.name}</strong>
+              <p>{planned(p, data.zone)}</p>
+              <p className="muted">{p.at ? `Last backup ${moment(p.at)}, ${mb(p.size)}.` : "No backup yet."}{p.next > 0 && ` Next one ${moment(p.next)}.`}</p>
+              {p.error && <p className="problem">{p.tried > p.at && `The backup on ${moment(p.tried)} failed: `}{p.error}</p>}
+              <div role="status">{making === p.id && doing}{saved === p.id && <p className="status ok">Saved</p>}</div>
+            </div>
+            <div className="buttons">
+              <button aria-label={`Back up to ${p.name} now`} disabled={off} onClick={() => make(p.id)}>Back up now</button>
+              <button aria-label={`Edit the schedule of ${p.name}`} aria-haspopup="dialog" disabled={!data.password} onClick={() => { setSaved(""); setEditing(p); }}>Edit schedule</button>
+            </div>
+          </li>
         ))}</ul>}
-        {data && data.places.length > 0 && <div className="search-line">
-          <button className="primary" disabled={!ready || !!data.doing || act.busy} onClick={() => void act.run(async () => { await api("POST", "/api/app-backups"); await reload(); })}>Back up now</button>
-          <div role="status">{data.doing ? <p><span className="spinner" aria-hidden="true" />{data.doing}</p> : !data.password ? <p>Choose a backup password below first.</p> : data.next > 0 ? <p>Next backup {moment(data.next)}.</p> : <p>No schedule is set.</p>}</div>
+        {data && <div className="search-line">
+          {data.places.length > 1 && <button disabled={off} onClick={() => make("")}>Back up to all now</button>}
+          <button className={data.places.length ? undefined : "primary"} onClick={() => go("/settings/services/storage")}>Add a place</button>
+          <div role="status">{!data.places.some((p) => p.id === making) && doing}</div>
         </div>}
         {act.error && <Problem>{act.error}</Problem>}
+        {editing && <Schedule place={editing} zone={data!.zone} onClose={() => setEditing(undefined)} onSaved={async () => { await reload(); setSaved(editing.id); setEditing(undefined); }} />}
       </section>
-      {data && <Schedule state={data} reload={reload} />}
+      {data && <Password has={data.password} reload={reload} />}
       <section>
         <h2>Restore</h2>
         <p className="muted">Puts Cachearr's data back to how it was when a backup was made.</p>
-        <button aria-haspopup="dialog" onClick={() => setOpen(true)}>Choose a backup</button>
-        {open && <Browse onClose={() => setOpen(false)} />}
+        <button aria-haspopup="dialog" onClick={() => setBrowsing(true)}>Choose a backup</button>
+        {browsing && <Browse onClose={() => setBrowsing(false)} />}
       </section>
     </>
   );
 }
 
-function Schedule({ state, reload }: { state: State; reload: () => Promise<unknown> }) {
-  const pick = (s: Options): Options => ({ when: s.when, day: s.day, time: s.time, keep: s.keep });
-  const [v, setV] = useState(pick(state)), [kept, setKept] = useState(pick(state));
+function Schedule({ place, zone, onClose, onSaved }: { place: Place; zone: string; onClose: () => void; onSaved: () => Promise<unknown> }) {
+  const [v, setV] = useState<Plan>({ when: place.when, day: place.day, time: place.time, keep: place.keep });
+  const act = useAction();
+  const set = (x: Partial<Plan>) => setV({ ...v, ...x });
+  return (
+    <Dialog title={`Schedule for ${place.name}`} onClose={onClose}>
+      <form noValidate onSubmit={act.submit(async () => { await api("PUT", `/api/app-backups/places/${place.id}`, v); await onSaved(); })}>
+        <Choice label="Make backups" value={v.when} onChange={(when) => set({ when })} error={act.fields.when} options={[{ value: "off", label: "Only when I choose" }, { value: "daily", label: "Every day" }, { value: "weekly", label: "Every week" }]} />
+        {v.when === "weekly" && <Choice label="On" value={String(v.day)} onChange={(d) => set({ day: Number(d) })} error={act.fields.day} options={days.map((label, n) => ({ value: String(n), label }))} />}
+        {v.when !== "off" && <Input label="At" type="time" value={v.time} onChange={(time) => set({ time })} error={act.fields.time} help={`In the server's time zone, ${zone}. If Cachearr is off at that time, it makes the backup when it starts.`} />}
+        <Input label="Backups to keep here" type="number" value={v.keep ? String(v.keep) : ""} onChange={(k) => set({ keep: Math.trunc(Number(k)) })} error={act.fields.keep} help="After each backup, the oldest are deleted when there are more, including ones you made by hand. Only backups made by this Cachearr count." />
+        <p className="help">For a second schedule in the same storage, add it again under Services with another folder.</p>
+        {act.error && <Problem>{act.error}</Problem>}
+        <div className="buttons"><button type="submit" className="primary" disabled={act.busy}>Save</button><button type="button" onClick={onClose}>Cancel</button></div>
+      </form>
+    </Dialog>
+  );
+}
+
+function Password({ has, reload }: { has: boolean; reload: () => Promise<unknown> }) {
   const [password, setPassword] = useState(""), [again, setAgain] = useState("");
   const [changing, setChanging] = useState(false), [saved, setSaved] = useState(false), [mismatch, setMismatch] = useState("");
   const act = useAction();
-  const dirty = !same(v, kept) || password !== "" || again !== "";
+  const dirty = password !== "" || again !== "";
+  const clear = () => { setPassword(""); setAgain(""); setMismatch(""); setChanging(false); };
   const save = () => {
     setMismatch("");
     if (password !== again) { setMismatch("The passwords don't match."); return Promise.resolve(false); }
-    return act.run(async () => { await api("PUT", "/api/app-backups", { ...v, password }); setKept(v); setPassword(""); setAgain(""); setChanging(false); setSaved(true); await reload(); });
+    return act.run(async () => { await api("PUT", "/api/app-backups", { password }); clear(); setSaved(true); await reload(); });
   };
   useUnsaved(dirty, save);
-  const set = (x: Partial<Options>) => setV({ ...v, ...x });
   return (
     <section>
-      <h2>Schedule and Password</h2>
-      <form noValidate className="narrow" onSubmit={(e) => { e.preventDefault(); void save(); }}>
-        <Choice label="Make backups" value={v.when} onChange={(when) => set({ when })} error={act.fields.when} options={[{ value: "off", label: "Only when I choose" }, { value: "daily", label: "Every day" }, { value: "weekly", label: "Every week" }]} />
-        {v.when === "weekly" && <Choice label="On" value={String(v.day)} onChange={(d) => set({ day: Number(d) })} error={act.fields.day} options={days.map((label, n) => ({ value: String(n), label }))} />}
-        {v.when !== "off" && <Input label="At" type="time" value={v.time} onChange={(time) => set({ time })} error={act.fields.time} help={`In the server's time zone, ${state.zone}. If Cachearr is off at that time, it makes the backup when it starts.`} />}
-        <Input label="Backups to keep in each place" type="number" value={v.keep ? String(v.keep) : ""} onChange={(k) => set({ keep: Math.trunc(Number(k)) })} error={act.fields.keep} help="The oldest are deleted when there are more. Only backups made by this Cachearr count." />
-        {(!state.password || changing) ? <fieldset><legend>{state.password ? "New Backup Password" : "Backup Password"}</legend>
-          <div className="note warning"><strong>Don't lose this password.</strong><p>Without it nobody can open the backups, not even you. Keep a copy somewhere outside Cachearr, such as in a password manager.{state.password && " Backups you already have still need the old password, so keep that one too."}</p></div>
-          <Input label="Password" type="password" autoComplete="new-password" value={password} onChange={setPassword} error={act.fields.password} help="At least 10 characters. It isn't anyone's sign-in password." />
-          <Input label="Password again" type="password" autoComplete="new-password" value={again} onChange={setAgain} error={mismatch} />
-          {changing && <button type="button" onClick={() => { setChanging(false); setPassword(""); setAgain(""); setMismatch(""); }}>Keep the current password</button>}
-        </fieldset> : <div><button type="button" onClick={() => { setChanging(true); setSaved(false); }}>Change backup password</button></div>}
+      <h2>Backup Password</h2>
+      {has && !changing ? <>
+        <p className="muted">Every backup, in every place, is encrypted with this password.</p>
+        <div className="search-line"><button onClick={() => { setChanging(true); setSaved(false); }}>Change backup password</button><div role="status">{saved && <p className="status ok">Saved</p>}</div></div>
+      </> : <form noValidate className="narrow" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+        <div className="note warning"><strong>Don't lose this password.</strong><p>Without it nobody can open the backups, not even you. Keep a copy somewhere outside Cachearr, such as in a password manager.{has && " Backups you already have still need the old password, so keep that one too."}</p></div>
+        <Input label={has ? "New password" : "Password"} type="password" autoComplete="new-password" value={password} onChange={setPassword} error={act.fields.password} help="At least 10 characters. It isn't anyone's sign-in password, and all places share it." />
+        <Input label="Password again" type="password" autoComplete="new-password" value={again} onChange={setAgain} error={mismatch} />
         {act.error && <Problem>{act.error}</Problem>}
         <SaveLine dirty={dirty} saved={saved} busy={act.busy} />
-      </form>
+        {has && <div><button type="button" onClick={clear}>Keep the current password</button></div>}
+      </form>}
     </section>
   );
 }
