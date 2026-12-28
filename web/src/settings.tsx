@@ -9,17 +9,25 @@ import type { Appearance } from "./skins";
 import { same, SaveLine, useUnsaved } from "./unsaved";
 
 const tabs = [
-  { path: "/settings", name: "Library" }, { path: "/settings/profiles", name: "Quality Profiles" },
-  { path: "/settings/requests", name: "Requests" }, { path: "/settings/links", name: "Links in Notifications" },
-  { path: "/settings/home", name: "Home" }, { path: "/settings/theme", name: "Theme" },
+  { path: "/settings", name: "Library" }, { path: "/settings/services", name: "Services" }, { path: "/settings/users", name: "Users" },
+  { path: "/settings/profiles", name: "Quality Profiles" }, { path: "/settings/requests", name: "Requests" },
+  { path: "/settings/home", name: "Home" }, { path: "/settings/theme", name: "Theme" }, { path: "/settings/links", name: "Links" },
 ];
 
-export function Settings({ path, go, status, onStatus }: { path: string; go: (p: string) => void; status: Status; onStatus: (s: Status) => void }) {
-  const now = tabs.some((t) => t.path === path) ? path : "/settings";
+const tabOf = (path: string) => tabs.find((t) => t.path === path || (t.path !== "/settings" && path.startsWith(t.path + "/")))?.path ?? "/settings";
+
+// Services and Users are tabs too, each with a component of its own.
+export const SettingsTop = ({ path, go }: { path: string; go: (p: string) => void }) => (
+  <>
+    <header className="head"><div><h1>Settings</h1></div></header>
+    <Tabs label="Settings" tabs={tabs} now={tabOf(path)} go={go} />
+  </>
+);
+
+export function Settings({ path, status, onStatus }: { path: string; status: Status; onStatus: (s: Status) => void }) {
+  const now = tabOf(path);
   return (
     <>
-      <header className="head"><div><h1>Settings</h1></div></header>
-      <Tabs label="Settings" tabs={tabs} now={now} go={go} />
       {now === "/settings" && <Library />}
       {now === "/settings/profiles" && <Profiles />}
       {now === "/settings/requests" && <RequestSettings />}
@@ -115,7 +123,7 @@ function Theme({ status, onStatus }: { status: Status; onStatus: (s: Status) => 
   return (
     <section>
       <h2>Default Theme</h2>
-      <p className="muted">Used on the sign-in page, and for people who haven't chosen their own. Your own theme is in your Profile. Auto follows each person's device.</p>
+      <p className="muted">Used on the sign-in page, and for people who haven't chosen their own. Your own theme is in My Profile. Auto follows each person's device.</p>
       <AppearancePicker legend="Default theme" value={status.appearance} onChange={pick} />
       <p role="status">{state?.saving ? <><span className="spinner" aria-hidden="true" />Saving.</> : state && !state.error && "Saved."}</p>
       {state?.error && <Problem>{state.error}</Problem>}

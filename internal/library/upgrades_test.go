@@ -421,3 +421,33 @@ func TestChosenSeasonWaits(t *testing.T) {
 		}
 	}
 }
+
+// A browser that closes may never say that it stopped, and Emby then lists it for good.
+func TestStuckPlaybackEnds(t *testing.T) {
+	now := time.Now()
+	s := &Service{Now: func() time.Time { return now }}
+	see := func(at int64, paused bool) int {
+		on := []OnServer{{id: "e", list: []adapter.Playing{{Title: "Sintel", Session: "1", Position: at, Paused: paused}}}, {id: "p", list: []adapter.Playing{{Title: "Sintel"}}}}
+		s.dropStuck(on)
+		if len(on[1].list) != 1 {
+			t.Error("a server that says no positions is believed")
+		}
+		return len(on[0].list)
+	}
+	for n, x := range []struct {
+		after  time.Duration
+		at     int64
+		paused bool
+		want   int
+	}{{0, 5, false, 1}, {9 * time.Minute, 5, false, 1}, {time.Minute, 5, false, 0}, {time.Minute, 5, false, 0}, {time.Minute, 6, false, 1}, {time.Hour, 6, true, 1}, {time.Hour, 6, false, 1}, {9 * time.Minute, 6, false, 1}} {
+		now = now.Add(x.after)
+		if got := see(x.at, x.paused); got != x.want {
+			t.Errorf("step %d: %d", n, got)
+		}
+	}
+	now = now.Add(2 * time.Minute)
+	s.dropStuck([]OnServer{{id: "e", Trouble: "down"}})
+	if see(6, false) != 0 {
+		t.Error("an outage started the wait over")
+	}
+}

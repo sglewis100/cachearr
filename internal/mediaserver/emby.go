@@ -125,6 +125,11 @@ func (e *emby) refreshItem(ctx context.Context, folder, root, library string) er
 
 func (e *emby) Playing(ctx context.Context) ([]adapter.Playing, error) {
 	var r []struct {
+		ID    string `json:"Id"`
+		State struct {
+			Position int64 `json:"PositionTicks"`
+			Paused   bool  `json:"IsPaused"`
+		} `json:"PlayState"`
 		Item *struct {
 			Type    string            `json:"Type"`
 			Name    string            `json:"Name"`
@@ -145,10 +150,10 @@ func (e *emby) Playing(ctx context.Context) ([]adapter.Playing, error) {
 		case i == nil:
 		case i.Type == "Episode":
 			for n := i.Episode; n <= max(i.Episode, min(i.Last, i.Episode+20)); n++ {
-				out = append(out, adapter.Playing{Episode: true, Title: i.Series, Season: i.Season, Number: n})
+				out = append(out, adapter.Playing{Episode: true, Title: i.Series, Season: i.Season, Number: n, Session: x.ID, Position: x.State.Position, Paused: x.State.Paused})
 			}
 		case i.Type == "Movie":
-			p := adapter.Playing{Title: i.Name, TMDB: fromPath(i.Path)}
+			p := adapter.Playing{Title: i.Name, TMDB: fromPath(i.Path), Session: x.ID, Position: x.State.Position, Paused: x.State.Paused}
 			for k, v := range i.IDs {
 				if p.TMDB == 0 && strings.EqualFold(k, "tmdb") {
 					p.TMDB, _ = strconv.Atoi(v)

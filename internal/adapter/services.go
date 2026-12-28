@@ -249,6 +249,11 @@ type Playing struct {
 	TMDB           int    // a movie's, if known
 	Title          string // the movie's, or the show's
 	Season, Number int
+	// Session, Position and Paused are given by servers that can go on listing something long after
+	// it stopped, because the player's last message never arrived.
+	Session  string
+	Position int64
+	Paused   bool
 }
 
 // Watcher is a media server that can tell what's being played.

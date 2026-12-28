@@ -120,11 +120,11 @@ export function reveal(row: HTMLElement | null) {
 }
 
 // The parts of a long page, each at an address of its own.
-export function Tabs({ label, tabs, now, go }: { label: string; tabs: { path: string; name: string; state?: Health["state"] }[]; now: string; go: (p: string) => void }) {
+export function Tabs({ label, tabs, now, go, inner }: { inner?: boolean; label: string; tabs: { path: string; name: string; state?: Health["state"] }[]; now: string; go: (p: string) => void }) {
   const row = useRef<HTMLUListElement>(null);
   useEffect(() => reveal(row.current), [now]);
   return (
-    <div role="navigation" aria-label={label} className="tabs"><ul ref={row}>{tabs.map((t) => (
+    <div role="navigation" aria-label={label} className={inner ? "tabs inner" : "tabs"}><ul ref={row}>{tabs.map((t) => (
       <li key={t.path}><a href={t.path} aria-current={t.path === now ? "page" : undefined} onClick={follow(t.path, go)}>{t.name}
         {(t.state === "error" || t.state === "warning") && <span className={`status ${t.state}`}><svg viewBox="0 0 16 16" aria-hidden="true"><path d={marks[t.state][1]} /></svg><span className="hidden">, {marks[t.state][0].toLowerCase()}</span></span>}</a></li>
     ))}</ul></div>

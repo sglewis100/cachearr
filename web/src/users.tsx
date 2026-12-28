@@ -15,18 +15,18 @@ export function Users({ me, path, go }: { me: User; path: string; go: (p: string
   const roles = useApi<Role[]>("/api/roles");
   const [open, setOpen] = useState<"new">();
   const [removing, setRemoving] = useState<User>();
-  const id = path.slice(7), chosen = users.data?.find((u) => u.id === id); // /users/ID opens that person's settings
-  const close = () => { setOpen(undefined); if (id) go("/users"); };
+  const id = path.slice("/settings/users/".length), chosen = users.data?.find((u) => u.id === id); // /settings/users/ID opens that person's settings
+  const close = () => { setOpen(undefined); if (id) go("/settings/users"); };
   const roleName = (id: string) => roles.data?.find((r) => r.id === id)?.name ?? id;
   return (
     <>
-      <header className="head"><div><h1>Users</h1><p>Each role decides what someone can see and do.</p></div><button className="primary" disabled={!roles.data} onClick={() => setOpen("new")}>Add user</button></header>
+      <header className="head"><div><h2>Users</h2><p>Each role decides what someone can see and do.</p></div><button className="primary" disabled={!roles.data} onClick={() => setOpen("new")}>Add user</button></header>
       {(users.error || roles.error) && <Problem>{users.error || roles.error}</Problem>}
       <ul className="rows">
         {users.data?.map((u) => (
           <li key={u.id}>
             <div><strong>{person(u.username, u.name)}</strong>{u.id === me.id && <span className="muted"> (you)</span>}<br /><span className="muted">{roleName(u.role)}{u.twoFactor && ", two-step sign-in"}{u.disabled && ", turned off"}</span>{u.email && <><br /><span className="muted">{u.email}</span></>}</div>
-            <div className="buttons"><button disabled={!roles.data} onClick={() => go(`/users/${u.id}`)} aria-label={`Edit ${u.username}`}>Edit</button>{u.id !== me.id && <button onClick={() => setRemoving(u)} aria-label={`Remove ${u.username}`}>Remove</button>}</div>
+            <div className="buttons"><button disabled={!roles.data} onClick={() => go(`/settings/users/${u.id}`)} aria-label={`Edit ${u.username}`}>Edit</button>{u.id !== me.id && <button onClick={() => setRemoving(u)} aria-label={`Remove ${u.username}`}>Remove</button>}</div>
           </li>
         ))}
       </ul>

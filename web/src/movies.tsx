@@ -77,7 +77,7 @@ export function Movies({ me, go }: { me: User; go: (p: string) => void }) {
 }
 
 // The page where something that's still missing can be added.
-export const servicePage = (missing: string) => missing.includes("Settings") ? "/settings" : missing.includes("TMDB") ? "/services/details" : missing.includes("indexer") ? "/services/indexers" : missing.includes("mount") ? "/services/mounts" : "/services";
+export const servicePage = (missing: string) => missing.includes("Settings") ? "/settings" : missing.includes("TMDB") ? "/settings/services/details" : missing.includes("indexer") ? "/settings/services/indexers" : missing.includes("mount") ? "/settings/services/mounts" : "/settings/services";
 
 export function SetupNote({ me, missing, what = "movies", go }: { me: User; missing: string; what?: string; go: (p: string) => void }) {
   const page = servicePage(missing), name = page === "/settings" ? "Open Settings" : "Open Services";

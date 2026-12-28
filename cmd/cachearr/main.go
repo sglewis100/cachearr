@@ -144,7 +144,8 @@ func run(ctx context.Context, log *slog.Logger, addr, data string) error {
 	box, err := secret.LoadOrCreate(filepath.Join(data, "secret.key"), func() (bool, error) {
 		a, err1 := integrations.HasSecrets(ctx, d)
 		b, err2 := auth.HasSecrets(ctx, d)
-		return !a && !b, errors.Join(err1, err2)
+		c, err3 := notify.HasSecrets(ctx, d)
+		return !a && !b && !c, errors.Join(err1, err2, err3)
 	})
 	if err != nil {
 		return err
@@ -181,10 +182,10 @@ func run(ctx context.Context, log *slog.Logger, addr, data string) error {
 		list, err := services.Ready(ctx, adapter.Subtitles)
 		return len(list) > 0, err
 	})
-	news := notify.New(d, services, users, hub, log)
+	news := notify.New(d, box, reg, services, users, hub, log)
 	movies.Times = tvmaze.New(fakes["tvmaze"]).Times
 	queue.Handle("maintenance", func(ctx context.Context, _ json.RawMessage) error {
-		return errors.Join(users.PruneSessions(ctx), queue.Prune(ctx, 7*24*time.Hour))
+		return errors.Join(news.Prune(ctx), users.PruneSessions(ctx), queue.Prune(ctx, 7*24*time.Hour))
 	})
 	queue.Handle("previews", func(context.Context, json.RawMessage) error { movies.Clips.Tidy(); return nil })
 	queue.Every(time.Hour, jobs.Job{Type: "previews", Key: "previews"})

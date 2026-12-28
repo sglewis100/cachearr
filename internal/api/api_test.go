@@ -74,7 +74,7 @@ func newApp(t *testing.T) *app {
 	conn := integrations.New(d, box, reg, q, hub)
 	lib := library.New(d, conn, q, hub, log, t.TempDir())
 	users := auth.New(d, box)
-	s := &Server{Notify: notify.New(d, conn, users, hub, log), Requests: requests.New(d, lib, hub), DB: d, Auth: users, Registry: reg, Hub: hub, Arr: arr.New(d, box, lib, hub, log, func(ctx context.Context) (bool, error) {
+	s := &Server{Notify: notify.New(d, box, reg, conn, users, hub, log), Requests: requests.New(d, lib, hub), DB: d, Auth: users, Registry: reg, Hub: hub, Arr: arr.New(d, box, lib, hub, log, func(ctx context.Context) (bool, error) {
 		list, err := conn.Ready(ctx, adapter.Subtitles)
 		return len(list) > 0, err
 	}), Log: log, Version: "test",

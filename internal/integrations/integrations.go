@@ -441,6 +441,36 @@ func (s *Service) Ready(ctx context.Context, kind adapter.Kind) ([]Ready, error)
 	return out, nil
 }
 
+// Filled is a service that's switched on, with all its values, secrets included. It never leaves
+// the server.
+type Filled struct {
+	ID, Name, Type string
+	Values         adapter.Values
+}
+
+// Filled returns the values of the services of one kind that are switched on, in the preferred order.
+func (s *Service) Filled(ctx context.Context, kind adapter.Kind) ([]Filled, error) {
+	list, err := s.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := []Filled{}
+	for _, i := range list {
+		if i.Kind != kind || !i.Enabled || i.broken != nil {
+			continue
+		}
+		v := adapter.Values{}
+		for k, x := range i.Settings {
+			v[k] = x
+		}
+		for k, x := range i.secrets {
+			v[k] = x
+		}
+		out = append(out, Filled{i.ID, i.Name, i.Type, v})
+	}
+	return out, nil
+}
+
 func (s *Service) probe(ctx context.Context, i *Integration) adapter.Health {
 	svc, h := s.open(i)
 	if svc == nil {

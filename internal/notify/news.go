@@ -54,7 +54,7 @@ type item struct {
 }
 
 type event struct {
-	id                                  int64
+	id, at                              int64
 	actor, action, subject, detail, ref string
 }
 
@@ -89,7 +89,7 @@ func (s *Service) read(ctx context.Context, tx *sql.Tx, e event) ([]item, error)
 	case "request":
 		return s.readRequest(ctx, tx, what, e)
 	case "integration":
-		at := item{path: "/services", text: e.detail}
+		at := item{path: "/settings/services", text: e.detail}
 		switch what {
 		case "health_error":
 			at.kind, at.title = "service_down", e.subject+" has a problem"

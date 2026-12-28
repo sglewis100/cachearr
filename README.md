@@ -97,7 +97,7 @@ People with the Limited role can search for titles and request them. Admins and 
 
 ## Notifications
 
-Add a notification service under Services, then choose which events it sends, quiet hours or one message a day. Things that happen within two minutes of each other arrive as one message. With an email service, people can also get news about their own requests at the address in their Profile. Times follow the container's `TZ`. For links in messages, enter Cachearr's address under Settings.
+Services and Users are tabs in Settings. Add a notification service under Services, then choose which events it sends, quiet hours or one message a day. Things that happen within two minutes of each other arrive as one message. Each person can also get news about their own requests: by email, if an email service is connected, or through their own Discord, Slack, Telegram, Pushover, ntfy or Gotify, which they add in My Profile. The Notifications page lists everything a person may know about for 90 days, whatever they chose to be sent. Those only reach the service's own site or a server an admin connected, so nobody can use them to reach other machines on your network. Someone who leaves the Telegram or Pushover token empty uses the bot or application connected under Services, if there is one. Times follow the container's `TZ`. For links in messages, enter Cachearr's address under Settings.
 
 ## Backup Copies
 

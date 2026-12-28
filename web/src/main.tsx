@@ -9,7 +9,8 @@ import { MoviePage, Movies } from "./movies";
 import { ShowPage, Shows } from "./shows";
 import { FileHealth } from "./health";
 import { Requests, usePending } from "./requests";
-import { Settings } from "./settings";
+import { Notifications, useUnread } from "./inbox";
+import { Settings, SettingsTop } from "./settings";
 import { Services } from "./services";
 import { show, startAppearance } from "./skins";
 import { follow, Logo, Problem, reveal, useAction } from "./ui";
@@ -24,19 +25,20 @@ const pages = [
   { path: "/shows", name: "TV Shows", need: "library.view" },
   { path: "/calendar", name: "Calendar", need: "library.view" },
   { path: "/requests", name: "Requests", need: "requests.create" },
+  { path: "/notifications", name: "Notifications", need: "" },
   { path: "/files", name: "File Health", need: "library.manage" },
-  { path: "/services", name: "Services", need: "integrations.manage" },
-  { path: "/users", name: "Users", need: "users.manage" },
+  { path: "/settings/services", name: "Services", need: "integrations.manage", within: "/settings" },
+  { path: "/settings/users", name: "Users", need: "users.manage", within: "/settings" },
   { path: "/settings", name: "Settings", need: "system.manage" },
   { path: "/activity", name: "Activity", need: "system.manage" },
-  { path: "/profile", name: "Profile", need: "" },
-];
+  { path: "/profile", name: "My Profile", need: "" },
+] as { path: string; name: string; need: string; within?: string }[]; // within: a tab there, not in the menu
 
 function App() {
   const [status, setStatus] = useState<Status>();
   const [me, setMe] = useState<User | null>();
   const [error, setError] = useState("");
-  const [path, setPath] = useState(() => (location.pathname === "/you" ? "/profile" : location.pathname));
+  const [path, setPath] = useState(location.pathname);
   const [leaving, setLeaving] = useState<() => void>(); // what to do once unsaved changes are dealt with
   const here = useRef(path);
   here.current = path;
@@ -75,14 +77,15 @@ function App() {
 
   const go = (p: string) => guard(() => move(p));
   const allowed = pages.filter((p) => !p.need || me.permissions?.includes(p.need));
-  const page = allowed.find((p) => p.path === path || ((p.path === "/settings" || p.path === "/services") && path.startsWith(p.path + "/")) || ((p.path === "/movies" || p.path === "/shows" || p.path === "/users") && path.startsWith(p.path + "/") && /^\/[a-z]+\/[A-Z0-9]+$/.test(path)));
+  const one = /^\/(movies|shows|settings\/users)\/[A-Z0-9]+$/.test(path); // the page of one title or person
+  const page = allowed.find((p) => p.path === path || ((one || p.path === "/settings" || p.path === "/settings/services") && path.startsWith(p.path + "/")));
   return <><Shell {...{ me, status, setMe, setStatus, go, guard, allowed, page, path }} />{leaving && <Leaving onStay={() => setLeaving(undefined)} onLeave={() => { setLeaving(undefined); leaving(); }} />}</>;
 }
 
 type ShellProps = { me: User; status: Status; setMe: (u: User | null) => void; setStatus: (s: Status) => void; go: (p: string) => void; guard: (then: () => void) => void; allowed: typeof pages; page?: (typeof pages)[number]; path: string };
 function Shell({ me, status, setMe, setStatus, go, guard, allowed, page, path }: ShellProps) {
   const act = useAction();
-  const pending = usePending(me);
+  const badges: Record<string, [number, string]> = { "/requests": [usePending(me), "waiting"], "/notifications": [useUnread(), "unread"] };
   const menu = useRef<HTMLUListElement>(null);
   useEffect(() => reveal(menu.current), [page]);
   useEffect(() => { document.title = page ? `${page.name} · Cachearr` : "Cachearr"; }, [page, path]);
@@ -91,7 +94,7 @@ function Shell({ me, status, setMe, setStatus, go, guard, allowed, page, path }:
     <div className="shell">
       <nav aria-label="Main">
         <a className="brand" href="/" onClick={link("/")}><Logo small />Cachearr</a>
-        <ul ref={menu}>{allowed.map((p) => <li key={p.path}><a href={p.path} aria-current={p === page ? "page" : undefined} onClick={link(p.path)}>{p.name}{p.path === "/requests" && pending > 0 && <span className="badge"><span aria-hidden="true">{pending}</span><span className="hidden">, {pending} waiting</span></span>}</a></li>)}</ul>
+        <ul ref={menu}>{allowed.filter((p) => !p.within).map((p) => { const [n, what] = badges[p.path] ?? [0, ""]; return <li key={p.path}><a href={p.path} aria-current={p === page || p.path === page?.within ? "page" : undefined} onClick={link(p.path)}>{p.name}{n > 0 && <span className="badge"><span aria-hidden="true">{n > 99 ? "99+" : n}</span><span className="hidden">, {n} {what}</span></span>}</a></li>; })}</ul>
         <div className="who"><span title={me.username}>{me.username}</span><small>{/^\d/.test(status.version) ? `Version ${status.version}` : status.version}</small><button disabled={act.busy} onClick={() => guard(() => void act.run(async () => { await api("DELETE", "/api/session"); setMe(null);
           // Load the page again, so the sign-in form is always the current version and password managers see a new page.
           setTimeout(() => location.assign("/")); }))}>Sign Out</button>{act.error && <Problem>{act.error}</Problem>}</div>
@@ -103,10 +106,12 @@ function Shell({ me, status, setMe, setStatus, go, guard, allowed, page, path }:
         {page?.path === "/shows" && (path === "/shows" ? <Shows me={me} go={go} /> : <ShowPage key={path} id={path.slice(7)} me={me} go={go} />)}
         {page?.path === "/calendar" && <Calendar go={go} />}
         {page?.path === "/files" && <FileHealth me={me} go={go} />}
+        {page?.path === "/notifications" && <Notifications go={go} />}
+        {(page?.path === "/settings" || page?.within === "/settings") && <SettingsTop path={path} go={go} />}
         {page?.path === "/requests" && <Requests me={me} go={go} />}
-        {page?.path === "/settings" && <Settings path={path} go={go} status={status} onStatus={setStatus} />}
-        {page?.path === "/services" && <Services me={me} path={path} go={go} />}
-        {page?.path === "/users" && <Users me={me} path={path} go={go} />}
+        {page?.path === "/settings" && <Settings path={path} status={status} onStatus={setStatus} />}
+        {page?.path === "/settings/services" && <Services me={me} path={path} go={go} />}
+        {page?.path === "/settings/users" && <Users me={me} path={path} go={go} />}
         {page?.path === "/activity" && <Activity me={me} go={go} />}
         {page?.path === "/profile" && <Personal me={me} status={status} onMe={setMe} />}
       </main>

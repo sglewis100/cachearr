@@ -8,13 +8,13 @@ import { AdapterField, Check, Confirm, Dialog, HealthNote, Input, moment, Proble
 
 // Several services of a kind can work side by side, unless there's only one to choose from.
 const kinds: { kind: string; path: string; tab?: string; title: string; about: string; add: string; one?: boolean }[] = [
-  { kind: "debrid", path: "/services", tab: "Debrid", title: "Debrid Services", about: "TorBox is asked what it has cached. Real-Debrid and AllDebrid can't say, so Cachearr tries the best few releases there. Each one also needs a mount.", add: "Add debrid service" },
-  { kind: "metadata", path: "/services/details", title: "Movie Details", about: "Titles, release dates and artwork.", add: "Add TMDB", one: true },
-  { kind: "indexer", path: "/services/indexers", title: "Indexers", about: "Where Cachearr searches for releases. If you add several, it searches them all.", add: "Add indexer" },
-  { kind: "mount", path: "/services/mounts", title: "Mounts", about: "Show cached releases as files that your media server can play. TorBox's own WebDAV is needed for Usenet releases.", add: "Add mount" },
-  { kind: "media_server", path: "/services/media-servers", title: "Media Servers", about: "Told about each new title as soon as it's linked, and asked what's playing before a file is replaced.", add: "Add media server" },
-  { kind: "subtitles", path: "/services/subtitles", title: "Subtitles", about: "Finds subtitles for what's in your library.", add: "Add Bazarr", one: true },
-  { kind: "notifier", path: "/services/notifications", title: "Notifications", about: "Tell you or your group what happens. Each one can send different events.", add: "Add notification service" },
+  { kind: "debrid", path: "/settings/services", tab: "Debrid", title: "Debrid Services", about: "TorBox is asked what it has cached. Real-Debrid and AllDebrid can't say, so Cachearr tries the best few releases there. Each one also needs a mount.", add: "Add debrid service" },
+  { kind: "metadata", path: "/settings/services/details", title: "Movie Details", about: "Titles, release dates and artwork.", add: "Add TMDB", one: true },
+  { kind: "indexer", path: "/settings/services/indexers", title: "Indexers", about: "Where Cachearr searches for releases. If you add several, it searches them all.", add: "Add indexer" },
+  { kind: "mount", path: "/settings/services/mounts", title: "Mounts", about: "Show cached releases as files that your media server can play. TorBox's own WebDAV is needed for Usenet releases.", add: "Add mount" },
+  { kind: "media_server", path: "/settings/services/media-servers", title: "Media Servers", about: "Told about each new title as soon as it's linked, and asked what's playing before a file is replaced.", add: "Add media server" },
+  { kind: "subtitles", path: "/settings/services/subtitles", title: "Subtitles", about: "Finds subtitles for what's in your library.", add: "Add Bazarr", one: true },
+  { kind: "notifier", path: "/settings/services/notifications", title: "Notifications", about: "Tell you or your group what happens. Each one can send different events.", add: "Add notification service" },
 ];
 
 export function Services({ me, path, go }: { me: User; path: string; go: (p: string) => void }) {
@@ -62,8 +62,7 @@ export function Services({ me, path, go }: { me: User; path: string; go: (p: str
   const worst = (kind: string) => { const s = of(kind).filter((i) => i.enabled).map((i) => i.health.state); return s.includes("error") ? "error" : s.includes("warning") ? "warning" : undefined; };
   return (
     <>
-      <header className="head"><div><h1>Services</h1><p>Everything Cachearr works with.</p></div></header>
-      <Tabs label="Services" now={now.path} go={go} tabs={kinds.map((k) => ({ path: k.path, name: k.tab ?? k.title, state: worst(k.kind) }))} />
+      <Tabs inner label="Services" now={now.path} go={go} tabs={kinds.map((k) => ({ path: k.path, name: k.tab ?? k.title, state: worst(k.kind) }))} />
       {set.data?.missing && servicePage(set.data.missing) !== now.path && <SetupNote me={me} missing={set.data.missing} go={go} />}
       {(list.error || adapters.error || act.error) && <Problem>{list.error || adapters.error || act.error}</Problem>}
       {list.data && adapters.data && [now].map((k) => (
@@ -94,7 +93,7 @@ export function Services({ me, path, go }: { me: User; path: string; go: (p: str
 // How sending is going, and a way to try it.
 function Notices({ channel: c, on }: { channel?: Channels["channels"][number]; on: boolean }) {
   if (!c) return null;
-  if (!c.shared) return <p className="muted">Only writes to people at their own address. To try it, send yourself a test from your Profile page. To send to a shared address too, add one under Edit.</p>;
+  if (!c.shared) return <p className="muted">Only writes to people at their own address. To try it, send yourself a test from My Profile. To send to a shared address too, add one under Edit.</p>;
   return (
     <>
       {c.trouble ? <div className="note error"><strong>The last message couldn't be sent.</strong><p>{c.trouble}{c.waiting > 0 && " Cachearr will try again."}</p></div>

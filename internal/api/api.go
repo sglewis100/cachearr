@@ -91,6 +91,20 @@ func (s *Server) routes() []route {
 		{"DELETE", "/api/me/two-factor", signedIn, s.stopTwoFactor},
 		{"GET", "/api/stream", signedIn, s.stream},
 
+		{"GET", "/api/inbox", signedIn, func(_ http.ResponseWriter, r *request) (any, error) { return s.Notify.Inbox(r.Context(), r.user) }},
+		{"GET", "/api/inbox/unread", signedIn, func(_ http.ResponseWriter, r *request) (any, error) {
+			n, err := s.Notify.Unread(r.Context(), r.user)
+			return map[string]int{"count": n}, err
+		}},
+		{"POST", "/api/inbox/read", signedIn, func(_ http.ResponseWriter, r *request) (any, error) {
+			b, err := read[struct {
+				IDs []int64 `json:"ids"`
+			}](r)
+			if err != nil {
+				return nil, err
+			}
+			return done{true}, s.Notify.MarkRead(r.Context(), r.user, b.IDs)
+		}},
 		{"GET", "/api/me/notifications", signedIn, func(_ http.ResponseWriter, r *request) (any, error) { return s.Notify.Mine(r.Context(), r.user) }},
 		{"PUT", "/api/me/notifications", signedIn, func(_ http.ResponseWriter, r *request) (any, error) {
 			b, err := read[notify.Options](r)
@@ -99,8 +113,18 @@ func (s *Server) routes() []route {
 			}
 			return done{true}, s.Notify.SaveMine(r.Context(), r.user, b)
 		}},
-		{"POST", "/api/me/notifications/test", signedIn, func(_ http.ResponseWriter, r *request) (any, error) {
-			return done{true}, s.Notify.TestMine(r.Context(), r.user)
+		{"PUT", "/api/me/notifications/{type}", signedIn, func(_ http.ResponseWriter, r *request) (any, error) {
+			b, err := read[notify.WayInput](r)
+			if err != nil {
+				return nil, err
+			}
+			return done{true}, s.Notify.SaveWay(r.Context(), r.user, r.PathValue("type"), b)
+		}},
+		{"DELETE", "/api/me/notifications/{type}", signedIn, func(_ http.ResponseWriter, r *request) (any, error) {
+			return done{true}, s.Notify.RemoveWay(r.Context(), r.user, r.PathValue("type"))
+		}},
+		{"POST", "/api/me/notifications/{type}/test", signedIn, func(_ http.ResponseWriter, r *request) (any, error) {
+			return done{true}, s.Notify.TestMine(r.Context(), r.user, r.PathValue("type"))
 		}},
 
 		{"GET", "/api/users", auth.ManageUsers, func(_ http.ResponseWriter, r *request) (any, error) { return s.Auth.List(r.Context()) }},

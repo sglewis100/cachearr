@@ -17,7 +17,7 @@ const nouns = { movie: "movie", show: "show" };
 // Who asked and when, and who decided and when.
 function People({ r, me, go }: { r: Request; me: User; go: (p: string) => void }) {
   const users = can(me, "users.manage"), auto = r.decidedBy === "Cachearr";
-  const name = (username: string, own?: string, id?: string) => (username === me.username && (!id || id === me.id) ? "you" : <Name text={person(username, own)} path={users && !!id && `/users/${id}`} go={go} />);
+  const name = (username: string, own?: string, id?: string) => (username === me.username && (!id || id === me.id) ? "you" : <Name text={person(username, own)} path={users && !!id && `/settings/users/${id}`} go={go} />);
   return (
     <>
       <p className="muted">Requested by {name(r.username, r.name, r.userId)}, {moment(r.createdAt)}{r.kind === "show" && `. ${amounts.find((a) => a.value === r.get)?.label ?? ""}`}</p>

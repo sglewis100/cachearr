@@ -177,7 +177,7 @@ func TestNotificationSettings(t *testing.T) {
 	if m := full.want(200, "GET", "/api/me/notifications", nil); m["available"] != false || !m["options"].(map[string]any)["quiet"].(bool) {
 		t.Error(m)
 	}
-	full.want(409, "POST", "/api/me/notifications/test", nil)
+	full.want(409, "POST", "/api/me/notifications/email/test", nil)
 	admin.want(422, "PUT", "/api/settings/address", o{"address": "cachearr.example"})
 	if x := admin.want(200, "PUT", "/api/settings/address", o{"address": "https://cachearr.example/"}); x["address"] != "https://cachearr.example" {
 		t.Error(x)

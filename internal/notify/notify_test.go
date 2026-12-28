@@ -2,6 +2,7 @@ package notify
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"path/filepath"
@@ -57,10 +58,28 @@ type post struct {
 func (p *post) Shared() bool                                                  { return p.to != "" }
 func (p *post) SendTo(ctx context.Context, a string, m adapter.Message) error { return p.put(a, m) }
 
+// own is someone's own service. What it was opened with shows in who it sends to.
+type own struct {
+	b   *box
+	typ string
+	v   adapter.Values
+}
+
+func (o *own) Check(context.Context) adapter.Health {
+	if o.v["webhook"] == "bad" {
+		return remote.Failed("Discord doesn't know that webhook.", "Create another one.")
+	}
+	return adapter.Health{State: adapter.OK}
+}
+func (o *own) Send(_ context.Context, m adapter.Message) error {
+	return (&chat{o.b}).put(strings.Join([]string{o.typ, o.v["url"], o.v["token"], o.v["chat"] + o.v["topic"] + o.v["webhook"]}, "|"), m)
+}
+
 type rig struct {
 	*Service
 	t          *testing.T
 	chat, mail *box
+	own        *box // what people's own services got
 	now        time.Time
 	conn       *integrations.Service
 }
@@ -75,14 +94,23 @@ func setup(t *testing.T) *rig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := &rig{t: t, chat: &box{}, mail: &box{}, now: time.Now().Truncate(time.Second)}
+	r := &rig{t: t, chat: &box{}, mail: &box{}, own: &box{}, now: time.Now().Truncate(time.Second)}
 	reg := adapter.NewRegistry()
 	reg.Register(adapter.Definition{Kind: adapter.Notifier, Type: "chat", Name: "Chat", New: func(adapter.Values) (adapter.Service, error) { return &chat{r.chat}, nil }})
 	reg.Register(adapter.Definition{Kind: adapter.Notifier, Type: "email", Name: "Email", Fields: []adapter.Field{{Key: "to", Type: adapter.Text}}, New: func(v adapter.Values) (adapter.Service, error) { return &post{chat{r.mail}, v["to"]}, nil }})
+	for typ, fields := range map[string][]adapter.Field{
+		"discord":  {{Key: "webhook", Label: "Webhook address", Type: adapter.Secret, Required: true}},
+		"telegram": {{Key: "token", Label: "Bot token", Type: adapter.Secret, Required: true}, {Key: "chat", Label: "Chat ID", Type: adapter.Text, Required: true}},
+		"ntfy":     {{Key: "url", Label: "Address", Type: adapter.URL, Required: true, Default: publicNtfy}, {Key: "topic", Label: "Topic", Type: adapter.Secret, Required: true}},
+		"gotify":   {{Key: "url", Label: "Address", Type: adapter.URL, Required: true, Default: "http://gotify"}, {Key: "token", Label: "Token", Type: adapter.Secret, Required: true}},
+		"webhook":  {{Key: "webhook", Label: "Address", Type: adapter.Secret, Required: true}},
+	} {
+		reg.Register(adapter.Definition{Kind: adapter.Notifier, Type: typ, Name: strings.ToUpper(typ[:1]) + typ[1:], Fields: fields, New: func(v adapter.Values) (adapter.Service, error) { return &own{r.own, typ, v}, nil }})
+	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	hub := live.New()
 	r.conn = integrations.New(d, k, reg, jobs.New(d, log), hub)
-	r.Service = New(d, r.conn, auth.New(d, k), hub, log)
+	r.Service = New(d, k, reg, r.conn, auth.New(d, k), hub, log)
 	r.Service.Now = func() time.Time { return r.now }
 	return r
 }
@@ -299,13 +327,167 @@ func TestPeople(t *testing.T) {
 			if !slices.Equal(m.Options.Events, []string{"mine_ready"}) || !m.Available {
 				t.Errorf("%+v", m)
 			}
-			r.must(r.TestMine(ctx, &x))
-			if r.TestMine(ctx, &x) == nil {
+			r.must(r.TestMine(ctx, &x, email))
+			if r.TestMine(ctx, &x, email) == nil {
 				t.Error("two tests in a row")
 			}
 		}
 	}
-	if r.TestMine(ctx, admin) == nil {
+	if r.TestMine(ctx, admin, email) == nil {
 		t.Error("sent to nobody")
+	}
+}
+
+func (r *rig) connect(typ string, v adapter.Values) string {
+	i, err := r.conn.Save(r.t.Context(), "admin", "", integrations.Input{Type: typ, Name: "Our " + typ, Values: v})
+	r.must(err)
+	return i.ID
+}
+
+func TestOwnServices(t *testing.T) {
+	r := setup(t)
+	r.add("email")
+	ctx := t.Context()
+	_, err := r.users.Setup(ctx, "boss", "long enough pass")
+	r.must(err)
+	kim, err := r.users.Create(ctx, "boss", "kim", "long enough pass", "limited", auth.Details{})
+	r.must(err)
+	u := kim
+	u.Permissions = []auth.Permission{auth.ViewLibrary, auth.CreateRequests}
+	refused := func(typ string, v adapter.Values, why string) {
+		t.Helper()
+		if err := r.SaveWay(ctx, u, typ, WayInput{Values: v}); err == nil || !strings.Contains(err.Error(), why) {
+			t.Errorf("%s: %v", typ, err)
+		}
+	}
+	// Nothing that reaches an address of someone's own choosing.
+	refused("webhook", adapter.Values{"webhook": "http://192.168.1.1"}, "can't be used")
+	refused("gotify", adapter.Values{"token": "x"}, "can't be used")
+	refused("ntfy", adapter.Values{"topic": "x", "url": "http://192.168.1.1"}, "need attention")
+	refused("ntfy", adapter.Values{"topic": "x", "server": "elsewhere"}, "")
+	refused("telegram", adapter.Values{"chat": "5"}, "need attention") // there's no bot to share yet
+	refused("discord", adapter.Values{"webhook": "bad"}, "doesn't know that webhook")
+
+	ask := func(id string) {
+		_, err := r.db.Exec("INSERT INTO requests(id,user_id,kind,tmdb_id,title,year,poster,get,status,created_at) VALUES(?,?,'movie',?,?,2010,'','','approved',1)", id, u.ID, len(id), "Film "+id)
+		r.must(err)
+		r.event(id, "boss", "request.approved", "Film "+id, "")
+		r.after(3 * time.Minute)
+	}
+	to := func() (out []string) {
+		for _, m := range r.own.take() {
+			out = append(out, m.to)
+		}
+		slices.Sort(out)
+		return
+	}
+	r.must(r.SaveWay(ctx, u, "discord", WayInput{Values: adapter.Values{"webhook": "hook"}}))
+	r.must(r.SaveWay(ctx, u, "ntfy", WayInput{Values: adapter.Values{"topic": "mine"}}))
+	ask("A")
+	if got := to(); !slices.Equal(got, []string{"discord|||hook", "ntfy|" + publicNtfy + "||mine"}) {
+		t.Fatalf("%q", got)
+	}
+	if got := r.mail.take(); len(got) != 0 {
+		t.Errorf("mail without an address: %+v", got)
+	}
+
+	// A person can lean on what an admin connected, without ever seeing its key.
+	bot := r.connect("telegram", adapter.Values{"token": "admin-bot", "chat": "1"})
+	own := r.connect("ntfy", adapter.Values{"url": "http://ntfy", "topic": "all"})
+	for _, id := range []string{bot, own} { // so only personal messages are counted below
+		r.must(r.SaveChannel(ctx, "boss", id, Options{From: "22:00", To: "07:00", At: "09:00"}))
+	}
+	r.must(r.SaveWay(ctx, u, "telegram", WayInput{Values: adapter.Values{"chat": "5"}}))
+	refused("ntfy", adapter.Values{"server": own}, "need attention") // the saved topic doesn't move to another server
+	r.must(r.SaveWay(ctx, u, "ntfy", WayInput{Values: adapter.Values{"server": own, "topic": "kim"}}))
+	off := false
+	r.must(r.SaveWay(ctx, u, "discord", WayInput{Enabled: &off}))
+	ask("BB")
+	if got := to(); !slices.Equal(got, []string{"ntfy|http://ntfy||kim", "telegram||admin-bot|5"}) {
+		t.Fatalf("%q", got)
+	}
+	m, err := r.Mine(ctx, u)
+	r.must(err)
+	if b, _ := json.Marshal(m); strings.Contains(string(b), "admin-bot") || strings.Contains(string(b), "http://ntfy") || strings.Contains(string(b), `"hook"`) || strings.Contains(string(b), `"kim"`) {
+		t.Errorf("a key got out: %s", b)
+	}
+	if len(m.Ways) != 3 || m.Ways[0].Enabled || !slices.Equal(m.Ways[0].SecretsSet, []string{"webhook"}) || m.Ways[2].Settings["chat"] != "5" || m.Ways[2].SentAt == 0 {
+		t.Errorf("%+v", m.Ways)
+	}
+
+	// What an admin disconnects stops working, and the person sees why.
+	r.must(r.conn.Delete(ctx, "boss", bot))
+	r.must(r.RemoveWay(ctx, u, "ntfy"))
+	ask("CCC")
+	m, err = r.Mine(ctx, u)
+	r.must(err)
+	if got := to(); len(got) != 0 || !strings.Contains(m.Ways[1].Trouble, "no longer connected") {
+		t.Errorf("%q %+v", got, m.Ways[1])
+	}
+	r.must(r.SaveWay(ctx, u, "telegram", WayInput{Values: adapter.Values{"token": "mine"}}))
+	r.after(2 * time.Hour)
+	r.after(time.Minute)
+	if got := to(); !slices.Equal(got, []string{"telegram||mine|5"}) { // it waited
+		t.Errorf("%q", got)
+	}
+	if err := r.TestMine(ctx, u, "telegram"); err != nil || len(to()) != 1 {
+		t.Error(err)
+	}
+	if r.TestMine(ctx, u, "discord") != nil { // each has its own minute
+		t.Error("another way counts as the same test")
+	}
+}
+
+func TestInbox(t *testing.T) {
+	r := setup(t)
+	ctx := t.Context()
+	boss, err := r.users.Setup(ctx, "boss", "long enough pass")
+	r.must(err)
+	sam, err := r.users.Create(ctx, "boss", "sam", "long enough pass", "limited", auth.Details{})
+	r.must(err)
+	_, err = r.db.Exec("UPDATE users SET created_at=1")
+	r.must(err)
+	sam.Permissions = []auth.Permission{auth.ViewLibrary, auth.CreateRequests}
+	boss.Permissions = append([]auth.Permission{auth.ManageLibrary, auth.ManageIntegrations, auth.ApproveRequests}, sam.Permissions...)
+	// Everything is listed, even with nothing connected and nothing chosen.
+	r.must(r.SaveMine(ctx, sam, usual(nil)))
+	_, err = r.db.Exec("INSERT INTO requests(id,user_id,kind,tmdb_id,title,year,poster,get,status,title_id,created_at) VALUES('R',?,'movie',1,'Sintel',2010,'','','approved','M1',1)", sam.ID)
+	r.must(err)
+	r.event("M1", events.System, "movie.linked", "Sintel", "x")
+	r.event("M2", events.System, "movie.upgraded", "Elf", "x")
+	r.must(r.Round(ctx))
+	titles := func(u *auth.User, unread int) []News {
+		t.Helper()
+		x, err := r.Inbox(ctx, u)
+		r.must(err)
+		if n, err := r.Unread(ctx, u); err != nil || n != unread {
+			t.Errorf("%s: %d unread, %v", u.Username, n, err)
+		}
+		return x.Items
+	}
+	his := titles(sam, 1) // his own, not the library's copy of it, and no upgrades
+	if len(his) != 1 || his[0].Kind != "mine_ready" || his[0].Read || his[0].Link != "/movies/M1" {
+		t.Fatalf("%+v", his)
+	}
+	all := titles(boss, 2)
+	if len(all) != 2 || all[0].Kind != "upgraded" || all[1].Kind != "ready" {
+		t.Fatalf("%+v", all)
+	}
+	r.must(r.MarkRead(ctx, sam, []int64{his[0].ID, all[0].ID, all[1].ID, 999}))
+	if x := titles(sam, 0); !x[0].Read {
+		t.Error("still unread")
+	}
+	titles(boss, 2) // each person reads for themselves
+	r.must(r.MarkRead(ctx, boss, []int64{all[0].ID}))
+	titles(boss, 1)
+	_, err = r.db.Exec("UPDATE users SET created_at=? WHERE id=?", r.now.Unix()+5, sam.ID)
+	r.must(err)
+	if len(titles(sam, 0)) != 0 {
+		t.Error("news from before he joined")
+	}
+	r.now = r.now.Add(100 * 24 * time.Hour)
+	r.must(r.Prune(ctx))
+	if len(titles(boss, 0)) != 0 {
+		t.Error("old news stays")
 	}
 }

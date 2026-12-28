@@ -81,6 +81,7 @@ type Service struct {
 	moving    sync.Mutex       // held while a link moves to another mount
 	strays    map[string]stray // releases that aren't in their service's mount, guarded by round
 	seek      string           // the title backups are being looked for, guarded by mu
+	stills    map[string]still // where each playback was, guarded by mu
 	bettering string           // the title something better is being looked for, guarded by mu
 	improving sync.Mutex       // held while looking for upgrades
 	watch     watching         // what was being played a moment ago, guarded by mu

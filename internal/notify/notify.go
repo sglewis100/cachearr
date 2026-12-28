@@ -22,6 +22,7 @@ import (
 	"cachearr/internal/integrations"
 	"cachearr/internal/live"
 	"cachearr/internal/remote"
+	"cachearr/internal/secret"
 )
 
 const (
@@ -32,6 +33,8 @@ const (
 
 type Service struct {
 	db    *sql.DB
+	box   *secret.Box
+	reg   *adapter.Registry
 	conn  *integrations.Service
 	users *auth.Service
 	hub   *live.Hub
@@ -39,11 +42,11 @@ type Service struct {
 	Now   func() time.Time
 
 	mu     sync.Mutex
-	tested map[string]time.Time // when each person last sent themselves a test
+	tested map[string]time.Time // when each person last sent themselves a test, each way
 }
 
-func New(db *sql.DB, conn *integrations.Service, users *auth.Service, hub *live.Hub, log *slog.Logger) *Service {
-	return &Service{db: db, conn: conn, users: users, hub: hub, log: log, Now: time.Now, tested: map[string]time.Time{}}
+func New(db *sql.DB, box *secret.Box, reg *adapter.Registry, conn *integrations.Service, users *auth.Service, hub *live.Hub, log *slog.Logger) *Service {
+	return &Service{db: db, box: box, reg: reg, conn: conn, users: users, hub: hub, log: log, Now: time.Now, tested: map[string]time.Time{}}
 }
 
 // Options say what one channel or person gets, and when. Times are HH:MM in the server's time zone.
@@ -167,9 +170,9 @@ func (s *Service) Round(ctx context.Context) error {
 }
 
 type target struct {
-	service, user string
-	opts          Options
-	kinds         []string // those the person may know about
+	service, user, way string // way is empty for a channel
+	opts               Options
+	kinds              []string // those the person may know about
 }
 
 // targets lists every channel and person that wants news.
@@ -194,18 +197,32 @@ func (s *Service) targets(ctx context.Context) ([]target, error) {
 		}
 		out = append(out, target{service: r.ID, opts: o, kinds: ids(shared)})
 	}
-	if mailer == "" {
-		return out, nil
-	}
 	people, err := s.people(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ways, err := s.ways(ctx, "")
+	if err != nil {
+		return nil, err
+	}
 	for _, p := range people {
-		if p.Email == "" || p.Disabled {
+		if p.Disabled {
 			continue
 		}
 		k := kindsFor(&p.User)
-		out = append(out, target{service: mailer, user: p.ID, opts: load(p.notices, k), kinds: ids(k)})
+		t := target{user: p.ID, opts: load(p.notices, k), kinds: ids(k)}
+		if w := find(ways[p.ID], email); mailer != "" && p.Email != "" && (w == nil || w.Enabled) {
+			t.service, t.way = mailer, email
+			out = append(out, t)
+		}
+		for _, w := range ways[p.ID] {
+			if w.Type != email && w.Enabled {
+				t.service, t.way = "", w.Type
+				out = append(out, t)
+			}
+		}
 	}
-	return out, err
+	return out, nil
 }
 
 func ids(kinds []Kind) []string {
@@ -291,32 +308,36 @@ func (s *Service) collect(ctx context.Context) (bool, error) {
 	count := 0
 	for rows.Next() {
 		var e event
-		var at int64
-		if err := rows.Scan(&e.id, &at, &e.actor, &e.action, &e.subject, &e.detail, &e.ref); err != nil {
+		if err := rows.Scan(&e.id, &e.at, &e.actor, &e.action, &e.subject, &e.detail, &e.ref); err != nil {
 			rows.Close()
 			return false, err
 		}
 		from = e.id
 		count++
-		if at > now.Add(-stale).Unix() {
+		if e.at > now.Add(-stale).Unix() {
 			list = append(list, e)
 		}
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return false, err
 	}
+	fresh := false
 	for _, e := range list {
 		news, err := s.read(ctx, tx, e) // even with no one to tell, so later news isn't about the past
 		if err != nil {
 			return false, err
 		}
 		for _, i := range news {
+			fresh = true
+			if _, err := tx.ExecContext(ctx, "INSERT INTO news(event_id,user_id,kind,title,text,link,at) VALUES(?,NULLIF(?,''),?,?,?,?,?)", e.id, i.user, i.kind, i.title, i.text, i.path, e.at); err != nil {
+				return false, err
+			}
 			for _, t := range to {
 				if i.user != "" && i.user != t.user || !slices.Contains(t.opts.Events, i.kind) || !slices.Contains(t.kinds, i.kind) {
 					continue
 				}
-				if _, err := tx.ExecContext(ctx, "INSERT INTO notices(integration_id,user_id,kind,title,text,link,at,send_at) VALUES(?,NULLIF(?,''),?,?,?,?,?,?)",
-					t.service, t.user, i.kind, i.title, i.text, i.path, now.Unix(), t.opts.due(now).Unix()); err != nil {
+				if _, err := tx.ExecContext(ctx, "INSERT INTO notices(integration_id,user_id,way,kind,title,text,link,at,send_at) VALUES(NULLIF(?,''),NULLIF(?,''),?,?,?,?,?,?,?)",
+					t.service, t.user, t.way, i.kind, i.title, i.text, i.path, now.Unix(), t.opts.due(now).Unix()); err != nil {
 					return false, err
 				}
 			}
@@ -325,7 +346,13 @@ func (s *Service) collect(ctx context.Context) (bool, error) {
 	if _, err := tx.ExecContext(ctx, "INSERT INTO settings VALUES('notify.cursor',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", strconv.FormatInt(from, 10)); err != nil {
 		return false, err
 	}
-	return count == batch, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	if fresh {
+		s.hub.Publish(InboxTopic)
+	}
+	return count == batch, nil
 }
 
 type notice struct {
@@ -334,24 +361,28 @@ type notice struct {
 	tries                   int
 }
 
-// deliver sends everything that's due, each channel on its own so a slow one holds up no other.
+type dest struct{ service, user, way string }
+
+// deliver sends everything that's due, each service on its own so a slow one holds up no other.
 func (s *Service) deliver(ctx context.Context) error {
 	now := s.Now()
-	if _, err := s.db.ExecContext(ctx, "DELETE FROM notices WHERE at<? OR integration_id IN (SELECT id FROM integrations WHERE enabled=0) OR user_id IN (SELECT id FROM users WHERE disabled=1 OR email='')", now.Add(-3*stale).Unix()); err != nil {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM notices WHERE at<? OR integration_id IN (SELECT id FROM integrations WHERE enabled=0) OR user_id IN (SELECT id FROM users WHERE disabled=1)
+		OR way='email' AND (user_id IN (SELECT id FROM users WHERE email='') OR user_id IN (SELECT user_id FROM ways WHERE type='email' AND enabled=0))
+		OR way NOT IN ('','email') AND NOT EXISTS(SELECT 1 FROM ways w WHERE w.user_id=notices.user_id AND w.type=notices.way AND w.enabled=1)`, now.Add(-3*stale).Unix()); err != nil {
 		return err
 	}
-	rows, err := s.db.QueryContext(ctx, "SELECT DISTINCT integration_id,COALESCE(user_id,'') FROM notices WHERE send_at<=?", now.Unix())
+	rows, err := s.db.QueryContext(ctx, "SELECT DISTINCT COALESCE(integration_id,''),COALESCE(user_id,''),way FROM notices WHERE send_at<=?", now.Unix())
 	if err != nil {
 		return err
 	}
-	due := map[string][]string{}
+	due := map[string][]dest{}
 	for rows.Next() {
-		var service, user string
-		if err := rows.Scan(&service, &user); err != nil {
+		var d dest
+		if err := rows.Scan(&d.service, &d.user, &d.way); err != nil {
 			rows.Close()
 			return err
 		}
-		due[service] = append(due[service], user)
+		due[d.service+"/"+d.way] = append(due[d.service+"/"+d.way], d)
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil || len(due) == 0 {
 		return err
@@ -360,48 +391,56 @@ func (s *Service) deliver(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	var wg sync.WaitGroup
-	errs := make([]error, len(ready))
-	for n, r := range ready {
-		svc, ok := r.Service.(adapter.NotifierService)
-		if !ok || len(due[r.ID]) == 0 {
-			continue
+	channels := map[string]adapter.NotifierService{}
+	for _, r := range ready {
+		if svc, ok := r.Service.(adapter.NotifierService); ok {
+			channels[r.ID] = svc
 		}
+	}
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var all error
+	for _, list := range due {
 		wg.Go(func() {
-			for _, user := range due[r.ID] {
-				if errs[n] = s.pass(ctx, r.ID, user, svc); errs[n] != nil {
+			for _, d := range list {
+				if d.way == "" && channels[d.service] == nil {
+					continue // it may work again later
+				}
+				if err := s.pass(ctx, d, channels[d.service]); err != nil {
+					mu.Lock()
+					all = errors.Join(all, err)
+					mu.Unlock()
 					return
 				}
 			}
 		})
 	}
 	wg.Wait()
-	return errors.Join(errs...)
+	return all
 }
 
 // pass sends one channel or person everything waiting for them, as one message.
-func (s *Service) pass(ctx context.Context, service, user string, svc adapter.NotifierService) error {
+func (s *Service) pass(ctx context.Context, d dest, svc adapter.NotifierService) error {
 	now := s.Now()
 	var o Options
-	email := ""
-	if user == "" {
+	if d.user == "" {
 		var err error
-		if o, err = s.options(ctx, service); err != nil {
+		if o, err = s.options(ctx, d.service); err != nil {
 			return err
 		}
 	} else {
 		var saved string
-		if err := s.db.QueryRowContext(ctx, "SELECT email,notices FROM users WHERE id=?", user).Scan(&email, &saved); err != nil {
+		if err := s.db.QueryRowContext(ctx, "SELECT notices FROM users WHERE id=?", d.user).Scan(&saved); err != nil {
 			return err
 		}
 		o = load(saved, nil)
 	}
-	const theirs = " WHERE integration_id=? AND COALESCE(user_id,'')=?"
+	const theirs = " WHERE COALESCE(integration_id,'')=? AND COALESCE(user_id,'')=? AND way=?"
 	if at := o.allowed(now); at.After(now) { // quiet hours began while it waited
-		_, err := s.db.ExecContext(ctx, "UPDATE notices SET send_at=?"+theirs, at.Unix(), service, user)
+		_, err := s.db.ExecContext(ctx, "UPDATE notices SET send_at=?"+theirs, at.Unix(), d.service, d.user, d.way)
 		return err
 	}
-	rows, err := s.db.QueryContext(ctx, "SELECT id,kind,title,text,link,tries FROM notices"+theirs+" ORDER BY id", service, user)
+	rows, err := s.db.QueryContext(ctx, "SELECT id,kind,title,text,link,tries FROM notices"+theirs+" ORDER BY id", d.service, d.user, d.way)
 	if err != nil {
 		return err
 	}
@@ -426,10 +465,13 @@ func (s *Service) pass(ctx context.Context, service, user string, svc adapter.No
 	m := compose(list, address, now)
 	each, stop := context.WithTimeout(ctx, 45*time.Second)
 	defer stop()
-	if user == "" {
+	if d.user == "" {
 		err = svc.Send(each, m)
-	} else if mailer, ok := svc.(adapter.Mailer); ok {
-		err = mailer.SendTo(each, email, m)
+	} else {
+		var send func(context.Context, adapter.Message) error
+		if send, err = s.openWay(each, d.user, d.way); err == nil {
+			err = send(each, m)
+		}
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -438,20 +480,29 @@ func (s *Service) pass(ctx context.Context, service, user string, svc adapter.No
 	trouble, sent := "", now.Unix()
 	if err != nil {
 		trouble, sent = explain(err), 0
-		if _, err := s.db.ExecContext(ctx, "UPDATE notices SET tries=?,send_at=?"+theirs+" AND id<=?", tries+1, now.Add(min(time.Hour, time.Minute<<min(tries, 6))).Unix(), service, user, last); err != nil {
+		if _, err := s.db.ExecContext(ctx, "UPDATE notices SET tries=?,send_at=?"+theirs+" AND id<=?", tries+1, now.Add(min(time.Hour, time.Minute<<min(tries, 6))).Unix(), d.service, d.user, d.way, last); err != nil {
 			return err
 		}
-	} else if _, err := s.db.ExecContext(ctx, "DELETE FROM notices"+theirs+" AND id<=?", service, user, last); err != nil {
+	} else if _, err := s.db.ExecContext(ctx, "DELETE FROM notices"+theirs+" AND id<=?", d.service, d.user, d.way, last); err != nil {
 		return err
 	}
-	if user != "" && trouble != "" { // the address may be the problem, which isn't the service's fault
-		s.log.Warn("couldn't send a personal notification", "reason", trouble)
-		return nil
+	if d.user != "" {
+		err = nil          // it's kept as trouble, and tried again later
+		if trouble != "" { // the address may be the problem, which isn't the service's fault
+			s.log.Warn("couldn't send a personal notification", "way", d.way, "reason", trouble)
+		} else if d.way == email {
+			err = s.note(ctx, d.service, "", sent)
+		}
+		return errors.Join(err, s.noteWay(ctx, d.user, d.way, trouble, sent))
 	}
-	return s.note(ctx, service, trouble, sent)
+	return s.note(ctx, d.service, trouble, sent)
 }
 
 func explain(err error) string {
+	var f *Failure
+	if errors.As(err, &f) {
+		return f.Message
+	}
 	var o *remote.Outage
 	if errors.As(err, &o) {
 		return o.Message
@@ -684,12 +735,15 @@ func (s *Service) Test(ctx context.Context, id string) error {
 	return &Failure{"This service is turned off or its settings don't work."}
 }
 
-// Mine is what one person gets by email.
+// Mine is what one person gets, and how.
 type Mine struct {
 	Kinds     []Kind  `json:"kinds"`
 	Options   Options `json:"options"`
 	Available bool    `json:"available"` // an email service is connected
 	Zone      string  `json:"zone"`
+	Email     *Way    `json:"email"`
+	Ways      []*Way  `json:"ways"`
+	Offers    []Offer `json:"offers"`
 }
 
 func (s *Service) mailer(ctx context.Context) (adapter.Mailer, error) {
@@ -711,8 +765,21 @@ func (s *Service) Mine(ctx context.Context, u *auth.User) (*Mine, error) {
 	if err := s.db.QueryRowContext(ctx, "SELECT notices FROM users WHERE id=?", u.ID).Scan(&saved); err != nil {
 		return nil, err
 	}
+	all, err := s.ways(ctx, u.ID)
+	if err != nil {
+		return nil, err
+	}
 	k := kindsFor(u)
-	return &Mine{Kinds: k, Options: load(saved, k), Available: m != nil, Zone: s.zone()}, nil
+	x := &Mine{Kinds: k, Options: load(saved, k), Available: m != nil, Zone: s.zone(), Ways: []*Way{}, Email: &Way{Type: email, Name: "Email", Settings: adapter.Values{}, SecretsSet: []string{}, Enabled: true}}
+	for _, w := range all[u.ID] {
+		if w.Type == email {
+			x.Email.Enabled, x.Email.Trouble, x.Email.SentAt = w.Enabled, w.Trouble, w.SentAt
+		} else {
+			x.Ways = append(x.Ways, w)
+		}
+	}
+	x.Offers, err = s.offers(ctx)
+	return x, err
 }
 
 func (s *Service) SaveMine(ctx context.Context, u *auth.User, o Options) error {
@@ -724,34 +791,4 @@ func (s *Service) SaveMine(ctx context.Context, u *auth.User, o Options) error {
 		return err
 	}
 	return s.reschedule(ctx, "", u.ID, o)
-}
-
-func (s *Service) TestMine(ctx context.Context, u *auth.User) error {
-	mailer, err := s.mailer(ctx)
-	if err != nil {
-		return err
-	}
-	if mailer == nil {
-		return &Failure{"No email service is connected."}
-	}
-	if u.Email == "" {
-		return &Failure{"Save your email address first."}
-	}
-	s.mu.Lock()
-	early := s.Now().Sub(s.tested[u.ID]) < time.Minute
-	if !early {
-		s.tested[u.ID] = s.Now()
-	}
-	s.mu.Unlock()
-	if early {
-		return &Failure{"Wait a minute before sending another test."}
-	}
-	m, err := s.sample(ctx)
-	if err != nil {
-		return err
-	}
-	if err := mailer.SendTo(ctx, u.Email, m); err != nil {
-		return &Failure{explain(err)}
-	}
-	return nil
 }

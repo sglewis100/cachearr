@@ -37,11 +37,51 @@ type watching struct {
 	err  error
 }
 
+// still is a playback's position, and when it was first seen there.
+type still struct {
+	at    int64
+	since time.Time
+}
+
+// stuck is how long something that isn't paused may stay at the same position before it no longer
+// counts as playing. Players report where they are every few seconds.
+const stuck = 10 * time.Minute
+
+// dropStuck drops what stopped without the media server hearing of it, such as when a browser closed.
+func (s *Service) dropStuck(on []OnServer) {
+	now, seen := s.Now(), map[string]still{}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range on {
+		if on[i].Trouble != "" { // its sessions are the same once it answers again
+			for k, v := range s.stills {
+				if strings.HasPrefix(k, on[i].id+"/") {
+					seen[k] = v
+				}
+			}
+		}
+		on[i].list = slices.DeleteFunc(on[i].list, func(p adapter.Playing) bool {
+			if p.Session == "" || p.Paused {
+				return false
+			}
+			k := fmt.Sprintf("%s/%s/%s/%d/%d/%d", on[i].id, p.Session, p.Title, p.TMDB, p.Season, p.Number)
+			x, ok := s.stills[k]
+			if !ok || x.at != p.Position {
+				x = still{p.Position, now}
+			}
+			seen[k] = x
+			return now.Sub(x.since) >= stuck
+		})
+	}
+	s.stills = seen
+}
+
 // OnServer is what one media server says is being played.
 type OnServer struct {
 	Server  string  `json:"server"`
 	Trouble string  `json:"trouble,omitempty"` // why it couldn't tell
 	Items   []Shown `json:"items"`
+	id      string
 	list    []adapter.Playing
 }
 
@@ -121,7 +161,7 @@ func (s *Service) nowPlaying(ctx context.Context) ([]adapter.Playing, error) {
 	var wg sync.WaitGroup
 	for _, r := range servers {
 		if _, ok := r.Service.(adapter.Watcher); ok {
-			w.on = append(w.on, OnServer{Server: r.Name})
+			w.on = append(w.on, OnServer{Server: r.Name, id: r.ID})
 			w.err = nil
 		}
 	}
@@ -140,6 +180,10 @@ func (s *Service) nowPlaying(ctx context.Context) ([]adapter.Playing, error) {
 		}
 	}
 	wg.Wait()
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	s.dropStuck(w.on)
 	for _, o := range w.on {
 		w.list = append(w.list, o.list...)
 		if o.Trouble != "" && w.err == nil { // one that can't be asked may be playing anything

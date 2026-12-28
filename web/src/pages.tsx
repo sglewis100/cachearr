@@ -111,7 +111,7 @@ export function Home({ me, go }: { me: User; go: (p: string) => void }) {
       <section>
         <h2>Service Health</h2>
         <ul className="rows two">{services.data.map((i) => <li key={i.id}><strong>{i.name}</strong><StatusMark state={i.health.state} off={!i.enabled} /></li>)}</ul>
-        <button onClick={() => go("/services")}>Manage services</button>
+        <button onClick={() => go("/settings/services")}>Manage services</button>
       </section>
     ),
     library: (some || !!shows.data?.length) && (
@@ -197,7 +197,7 @@ function FileAlert({ me, go }: { me: User; go: (p: string) => void }) {
 
 // Always at the top of Home, whatever is turned off there.
 function Attention({ services, go }: { services: Integration[]; go: (p: string) => void }) {
-  if (!services.length) return <div className="empty"><h2>Connect a debrid service to begin</h2><p>Cachearr finds and links media that's already cached there.</p><button className="primary" onClick={() => go("/services")}>Set up services</button></div>;
+  if (!services.length) return <div className="empty"><h2>Connect a debrid service to begin</h2><p>Cachearr finds and links media that's already cached there.</p><button className="primary" onClick={() => go("/settings/services")}>Set up services</button></div>;
   const trouble = services.filter((i) => i.enabled && (i.health.state === "warning" || i.health.state === "error"));
   return trouble.length ? <section><h2>Needs Attention</h2>{trouble.map((i) => <div className="attention" key={i.id}><h3>{i.name}</h3><HealthNote health={i.health} /></div>)}</section> : null;
 }
@@ -249,7 +249,7 @@ export function Personal({ me, status, onMe }: { me: User; status: Status; onMe:
   };
   return (
     <>
-      <header className="head"><div><h1>Profile</h1></div></header>
+      <header className="head"><div><h1>My Profile</h1></div></header>
       {error && <Problem>{error}</Problem>}
       <section>
         <h2>About You</h2>

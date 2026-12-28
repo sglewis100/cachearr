@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { asked, anyRelease, apply, extras, none, type Entry, has, inOrder, pick, providers, anyRequest, findRequests, waitingTitles } from "./filter";
+import { anyNews, asked, findNews, anyRelease, apply, extras, none, type Entry, has, inOrder, pick, providers, anyRequest, findRequests, waitingTitles } from "./filter";
 
 const entry = (title: string, x: Partial<Entry> = {}): Entry => ({ id: title, title, names: [], year: 2000, minutes: 100, genres: [], rating: "", votes: 0, status: "missing", added: 0, addedBy: "sam", ...x });
 const file = { service: "TorBox", resolution: 2160, hdr: true, size: 54e9, score: 95, manual: false };
@@ -91,4 +91,11 @@ test("a link to a list can carry filters", () => {
   expect(asked("?status=ready")).toEqual({ ...none, status: "ready" });
   expect(asked("?service=TorBox&nonsense=1")?.service).toBe("TorBox");
   expect(asked("") ?? asked("?nonsense=1&genres=x")).toBeUndefined();
+});
+
+test("finds notifications by words, kind and whether they're read", () => {
+  const n = (id: number, title: string, kind: string, read: boolean) => ({ id, title, kind, read, text: "Requested by Sam", link: "/", at: id });
+  const list = [n(1, "Elf is ready to watch", "ready", false), n(2, "Elf has a better file", "upgraded", true), n(3, "Up is ready to watch", "ready", true)];
+  const ids = (f: Partial<typeof anyNews>) => findNews(list, { ...anyNews, ...f }).map((x) => x.id);
+  expect([ids({}), ids({ text: "sam ELF" }), ids({ kind: "ready" }), ids({ state: "unread" }), ids({ kind: "ready", state: "read" }), ids({ text: "dune" })]).toEqual([[1, 2, 3], [1, 2], [1, 3], [1], [3], []]);
 });
