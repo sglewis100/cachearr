@@ -16,7 +16,7 @@ Every container uses the same two paths, whatever the folders are called on your
 | `/library/shows` | The same for TV shows |
 | `/media/decypharr/torbox` | Decypharr's TorBox mount |
 
-Other services will sit beside TorBox, such as `/media/decypharr/alldebrid`.
+Other services can sit beside TorBox, such as `/media/decypharr/alldebrid`. See [One Decypharr or several](#one-decypharr-or-several).
 
 **1. Create the folders and settings.** `/srv/library` and `/srv/debrid` are the defaults. To use others, change them here and in `.env`.
 
@@ -89,7 +89,7 @@ Behind a reverse proxy, use HTTPS and pass on `X-Forwarded-Proto`. Serving Cache
 - **Plex** should have "Empty trash automatically after every scan" turned off, or Plex can drop titles while a mount is briefly down and add them again later as new, without your collections and custom posters. Cachearr warns you if it's on. With it off, titles you remove keep a trash can in Plex until you choose Empty Trash for that library.
 - **Bazarr** reads a library only from Radarr and Sonarr, so Cachearr answers in their place, read-only, at `/radarr` and `/sonarr`. Add Bazarr in Services, and the Subtitles page shows what to enter. Bazarr needs to see the library folders at the same paths and be able to write there. It follows one Radarr and one Sonarr, so if yours follows real ones, run a second Bazarr. When a video is replaced by another release or removed, its subtitles go too, so that Bazarr finds matching ones. Turn that off in the Bazarr settings if you add your own.
 
-So far, only Silo, Decypharr, Bazarr and the indexers have been used fully with real servers. Plex, Emby and Jellyfin have picked up new movies for real, but not yet TV shows or removals. Emby shows new titles after about 90 seconds, which is its own default delay. rdt-client, TorBox WebDAV and the notification services are tested against stand-ins.
+So far, only Silo, Decypharr, Bazarr and the indexers have been used fully with real servers. Plex, Emby and Jellyfin have picked up new titles and removals for real, but Cachearr hasn't yet been seen noticing what's playing on them. Emby shows new titles after about 90 seconds, which is its own default delay. rdt-client, TorBox WebDAV and the notification services are tested against stand-ins.
 
 ## Requests
 
@@ -104,6 +104,24 @@ Add a notification service under Services, then choose which events it sends, qu
 With two or more debrid services, Cachearr can keep a second copy of each movie and episode on the others. The media server sees only the linked file. When that breaks, a backup takes over without a search. Choose how many under File Health.
 
 A mount can hold each release only once. If your services share one, a backup is a different release, so its quality or subtitles can differ. With one mount for each service, a backup can be the same release. Backups count toward your accounts' limits, and Cachearr doesn't delete anything from them.
+
+### One Decypharr or several
+
+| | One for all services | One for each service |
+|---|---|---|
+| Containers | One | One per service |
+| A backup is | Always a different release | The same release where it's cached, otherwise a different one |
+| When a file breaks | Quality or subtitles can change | The same release plays on from another service |
+| When a Decypharr stops | Nothing plays | Files on the other services still play |
+
+You can start with one and split later. [compose.decypharr.example.yaml](compose.decypharr.example.yaml) runs one more for Real-Debrid and one for AllDebrid:
+
+1. Start it, and add one debrid service in each new Decypharr. Leave its repair and Hearsay off.
+2. In Cachearr, open Services, then Mounts, and choose **Give it its own** beside the service.
+3. Wait until everything has moved. Cachearr finds the same files in the new mount and changes their paths. Nothing is added or downloaded again.
+4. Remove the service from the first Decypharr. Until then both of them ask your debrid account for its list, which uses more of its request limit.
+
+Afterwards Cachearr tries, once for each title, to get the linked release itself as the backup. To go back to one Decypharr, add the service there first, then remove the extra one from Cachearr.
 
 ## Upgrades
 

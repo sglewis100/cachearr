@@ -29,16 +29,6 @@ func (t *tools) budget() int {
 	return guesses
 }
 
-// mountFor returns the mount that adds to a debrid service, or nil.
-func (t *tools) mountFor(service string) adapter.Mounter {
-	for _, m := range t.mounts {
-		if m.Serves(service) {
-			return m
-		}
-	}
-	return nil
-}
-
 // ready reports whether a release can be tried now.
 func (c *candidate) ready() bool { return c.service != nil || len(c.untried) > 0 }
 

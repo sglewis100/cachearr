@@ -138,6 +138,8 @@ export const words: Record<string, (e: Activity) => string> = {
   "show.relinked": (e) => `put back a deleted link of ${e.subject}: ${e.detail}`,
   "health.paused": (e) => `paused automatic repairs. ${e.detail}`,
   "health.recovered": () => "started automatic repairs again, because the files can be read",
+  "health.moved": (e) => `moved ${e.detail} ${e.detail === "1" ? "file" : "files"} on ${e.subject} to the mount it uses now`,
+  "health.astray": (e) => `gave up on ${e.detail} backup ${e.detail === "1" ? "copy" : "copies"} that a new mount doesn't have, and will look for new ones`,
   "health.resumed": () => "started automatic repairs again",
   "release.allowed": (e) => `allowed a release again: ${e.subject}`,
   "movie.not_found": (e) => `found nothing for ${e.subject} after several searches. ${e.detail}`,

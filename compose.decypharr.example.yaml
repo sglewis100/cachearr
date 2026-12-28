@@ -1,0 +1,46 @@
+# A Decypharr of its own for Real-Debrid and for AllDebrid, beside the one you already have.
+# Leave out the one you don't need. Each has its own settings folder, mount folder and port.
+#
+#   mkdir -p decypharr-realdebrid decypharr-alldebrid
+#   docker compose -f compose.decypharr.example.yaml up -d
+#
+# In each one's settings: add only its own debrid service, set the mount path given below, and leave
+# its repair and Hearsay off. Don't connect Sonarr or Radarr to it.
+x-decypharr: &decypharr
+  image: cy01/blackhole:latest
+  environment: { PUID: "${PUID:-1000}", PGID: "${PGID:-1000}", TZ: "${TZ:-Etc/UTC}" }
+  devices: [/dev/fuse]
+  cap_add: [SYS_ADMIN]
+  security_opt: ["apparmor:unconfined"]
+  restart: unless-stopped
+  # To be reached by name, join the Docker network that Cachearr is on:
+  # networks: [media]
+
+services:
+  decypharr-realdebrid: # mount path: /media/decypharr/realdebrid
+    <<: *decypharr
+    container_name: decypharr-realdebrid
+    volumes:
+      - ./decypharr-realdebrid:/app
+      - type: bind
+        source: ${DEBRID:?Set DEBRID in .env}
+        target: /media/decypharr
+        bind: { create_host_path: false, propagation: rshared }
+    ports:
+      - "8283:8282"
+
+  decypharr-alldebrid: # mount path: /media/decypharr/alldebrid
+    <<: *decypharr
+    container_name: decypharr-alldebrid
+    volumes:
+      - ./decypharr-alldebrid:/app
+      - type: bind
+        source: ${DEBRID:?Set DEBRID in .env}
+        target: /media/decypharr
+        bind: { create_host_path: false, propagation: rshared }
+    ports:
+      - "8284:8282"
+
+# networks:
+#   media:
+#     external: true

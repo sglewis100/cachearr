@@ -75,15 +75,17 @@ type Service struct {
 	whole map[string]bool // shows being searched from top to bottom
 	looks map[string]Look // by title, the latest search for backups that a person started
 
-	related   map[int]lists // by TMDB number, guarded by mu
-	beat      pulse         // the latest round of file checks, guarded by mu
-	round     sync.Mutex    // held during one
-	seek      string        // the title backups are being looked for, guarded by mu
-	bettering string        // the title something better is being looked for, guarded by mu
-	improving sync.Mutex    // held while looking for upgrades
-	watch     watching      // what was being played a moment ago, guarded by mu
-	Fresh     time.Duration // how long that counts
-	filling   sync.Mutex    // held while looking for backups
+	related   map[int]lists    // by TMDB number, guarded by mu
+	beat      pulse            // the latest round of file checks, guarded by mu
+	round     sync.Mutex       // held during one
+	moving    sync.Mutex       // held while a link moves to another mount
+	strays    map[string]stray // releases that aren't in their service's mount, guarded by round
+	seek      string           // the title backups are being looked for, guarded by mu
+	bettering string           // the title something better is being looked for, guarded by mu
+	improving sync.Mutex       // held while looking for upgrades
+	watch     watching         // what was being played a moment ago, guarded by mu
+	Fresh     time.Duration    // how long that counts
+	filling   sync.Mutex       // held while looking for backups
 	Clips     *preview.Maker
 	Pause     time.Duration // before reading a file again that failed
 }

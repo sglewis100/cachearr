@@ -203,10 +203,11 @@ func (s *Service) record(ctx context.Context, db execer, f *linked, actor, what,
 // patrol is one round of checks.
 type patrol struct {
 	*Service
-	set    HealthSettings
-	list   []*linked
-	spares []*linked                  // backups
-	names  map[string]map[string]bool // what each mount folder holds
+	set     HealthSettings
+	list    []*linked
+	spares  []*linked                  // backups
+	names   map[string]map[string]bool // what each mount folder holds
+	trouble string                     // why some files are left out
 
 	mu    sync.Mutex
 	works map[string]string // by service: "" if it works, or what's wrong with it
@@ -249,8 +250,13 @@ func (p *patrol) open(ctx context.Context) error {
 			p.spares = slices.DeleteFunc(p.spares, inside)
 			continue
 		}
-		if err != nil || len(names) == 0 {
-			return &remote.Outage{Message: m.Name + "'s mount is empty or can't be read."}
+		if err != nil || len(names) == 0 { // the files in other mounts can still be looked at
+			p.trouble = m.Name + "'s mount is empty or can't be read."
+			p.list, p.spares = slices.DeleteFunc(p.list, inside), slices.DeleteFunc(p.spares, inside)
+			if len(p.list) == 0 {
+				return &remote.Outage{Message: p.trouble}
+			}
+			continue
 		}
 		has := map[string]bool{}
 		for _, n := range names {
@@ -515,7 +521,16 @@ func (s *Service) inspect(ctx context.Context) error {
 	defer s.round.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Minute)
 	defer cancel()
+	waiting, err := s.follow(ctx)
+	if err != nil {
+		return err
+	}
 	p, err := s.newPatrol(ctx)
+	if err == nil && len(waiting) > 0 { // they may still turn up in their new mount
+		late := func(f *linked) bool { return waiting[f.target] }
+		p.list, p.spares = slices.DeleteFunc(p.list, late), slices.DeleteFunc(p.spares, late)
+		p.trouble = fmt.Sprintf("%d files aren't in their service's new mount yet.", len(waiting))
+	}
 	if err != nil || !p.set.Check || len(p.list) == 0 {
 		return err
 	}
@@ -581,7 +596,7 @@ func (s *Service) inspect(ctx context.Context) error {
 		})
 	}
 	wg.Wait()
-	s.felt(trouble)
+	s.felt(cmp.Or(trouble, p.trouble))
 	if fail != nil || ctx.Err() != nil {
 		return fail
 	}
@@ -618,6 +633,8 @@ func (p *patrol) braked(ctx context.Context) (bool, error) {
 		}
 	}
 	switch {
+	case b.On && p.trouble != "": // some files couldn't be looked at
+		return true, nil
 	case b.On && ill == 0:
 		b = brake{From: b.From}
 		return false, errors.Join(save(ctx, p.db, "brake", b), events.Add(ctx, p.db, events.System, "health.recovered", "", ""))
@@ -720,6 +737,9 @@ func (s *Service) examine(ctx context.Context, actor, id string, season, number 
 	}
 	if err := p.open(ctx); err != nil {
 		return err
+	}
+	if !slices.Contains(p.list, f) {
+		return &remote.Outage{Message: p.trouble}
 	}
 	sure, err := p.look(ctx, f, true)
 	switch {

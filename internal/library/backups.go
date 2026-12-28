@@ -79,6 +79,8 @@ type slot struct {
 	size                   int64
 	points                 string
 	have                   map[string]bool // by service, where it has a backup
+	same                   map[string]bool // by service, where that backup is this same release
+	score                  map[string]int  // by service, the points of its backup
 	poor                   map[string]int  // by service, the points of a backup to improve; nil unless that's what is being done
 }
 
@@ -119,7 +121,7 @@ func (s *Service) units(ctx context.Context) ([]*unit, error) {
 	all := map[string]*slot{}
 	key := func(id string, r release.Ref) string { return fmt.Sprint(id, " ", r.Season, " ", r.Number) }
 	for rows.Next() {
-		u, x := &unit{}, &slot{have: map[string]bool{}}
+		u, x := &unit{}, &slot{have: map[string]bool{}, same: map[string]bool{}, score: map[string]int{}}
 		if err := rows.Scan(&u.show, &u.id, &u.name, &u.season, &x.ref.Number, &x.serviceID, &x.hash, &x.title, &x.size, &x.points, &u.next, &u.misses, &u.note); err != nil {
 			return nil, err
 		}
@@ -135,19 +137,20 @@ func (s *Service) units(ctx context.Context) ([]*unit, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	rows, err = s.db.QueryContext(ctx, "SELECT title_id,season,number,service_id FROM backups")
+	rows, err = s.db.QueryContext(ctx, "SELECT title_id,season,number,service_id,hash,score FROM backups")
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var id, service string
+		var id, service, hash string
 		var r release.Ref
-		if err := rows.Scan(&id, &r.Season, &r.Number, &service); err != nil {
+		var score int
+		if err := rows.Scan(&id, &r.Season, &r.Number, &service, &hash, &score); err != nil {
 			return nil, err
 		}
 		if x := all[key(id, r)]; x != nil {
-			x.have[service] = true
+			x.have[service], x.same[service], x.score[service] = true, hash == x.hash, score
 		}
 	}
 	return out, rows.Err()
@@ -162,8 +165,12 @@ func (x *slot) lacks(service, mode string) bool {
 	return x.serviceID != service && !x.have[service] && (mode == allBackups || mode == oneBackup && len(x.have) == 0)
 }
 
-// suits reports whether a release would do as a backup there. One that replaces another has to be clearly better.
+// suits reports whether a release would do as a backup there. One that replaces another has to be clearly
+// better, or the same release as the linked file, so quality and subtitles carry over.
 func (x *slot) suits(service string, c *candidate) bool {
+	if x.poor != nil && c.r.Hash != "" && c.r.Hash == x.hash {
+		return !x.same[service] && c.hope() >= x.poor[service]
+	}
 	return x.poor == nil || c.hope() >= x.poor[service]+betterBy
 }
 
@@ -291,7 +298,83 @@ func (s *Service) fillBackups(ctx context.Context) error {
 			return err
 		}
 	}
+	for _, u := range units {
+		if turns == perTurn || ctx.Err() != nil {
+			break
+		}
+		if asked, err := s.fillSame(ctx, t, u, services); err != nil {
+			return err
+		} else if asked {
+			turns++
+		}
+	}
 	return nil
+}
+
+// fillSame tries, once, to get the linked release itself where the backup is a different one. That happens
+// when services shared a mount before. It returns false if there was nothing to try.
+func (s *Service) fillSame(ctx context.Context, t *tools, u *unit, services []integrations.Ready) (bool, error) {
+	todo := map[string][]string{}
+	for _, d := range services {
+		taken, err := s.taken(ctx, t, d.Type)
+		if err != nil {
+			return false, err
+		}
+		for _, x := range u.slots {
+			if x.serviceID == d.ID || !x.have[d.ID] || x.same[d.ID] || taken[x.hash] || slices.Contains(todo[d.ID], x.hash) || release.IsNZB(x.hash) || t.reach(d.Type, x.hash) == nil {
+				continue
+			}
+			var n int
+			if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM same_tried WHERE service_id=? AND hash=?", d.ID, x.hash).Scan(&n); err != nil {
+				return false, err
+			}
+			if n == 0 {
+				todo[d.ID] = append(todo[d.ID], x.hash)
+			}
+		}
+	}
+	if len(todo) == 0 {
+		return false, nil
+	}
+	inner, done, ok := s.claimIdle(ctx, u.id)
+	if !ok {
+		return false, nil
+	}
+	defer done()
+	s.seeking(u.name)
+	s.hub.Publish(HealthTopic)
+	if err := s.prepare(inner, t, u, services, allBackups); errors.Is(err, ErrNotFound) || inner.Err() != nil {
+		return true, nil
+	} else if err != nil {
+		return true, err
+	}
+	u.found, u.asked = nil, true // no search: only the release itself
+	for _, d := range services {
+		if len(todo[d.ID]) == 0 {
+			continue
+		}
+		for _, x := range u.slots {
+			x.poor = map[string]int{}
+			if x.have[d.ID] && slices.Contains(todo[d.ID], x.hash) {
+				x.poor[d.ID] = x.score[d.ID]
+			}
+		}
+		_, err := s.fillOn(inner, t, u, d, allBackups)
+		var out *remote.Outage
+		if inner.Err() != nil {
+			return true, nil
+		} else if errors.As(err, &out) { // next time
+			continue
+		} else if err != nil {
+			return true, err
+		}
+		for _, h := range todo[d.ID] {
+			if _, err := s.db.ExecContext(ctx, "INSERT OR REPLACE INTO same_tried VALUES(?,?,?)", d.ID, h, s.Now().Unix()); err != nil {
+				return true, err
+			}
+		}
+	}
+	return true, nil
 }
 
 func (s *Service) seeking(name string) {
@@ -628,7 +711,7 @@ var errNoBetter = errors.New("the backups are about as good")
 
 // fetchBackup adds a release to a service, proves its files and keeps them as backups.
 func (s *Service) fetchBackup(ctx context.Context, t, only *tools, u *unit, d integrations.Ready, lacking []*slot, c *candidate) error {
-	if len(t.shares(d.Type)) > 0 {
+	if t.joint(d.Type) {
 		if m, ok := t.mountFor(d.Type).(adapter.Locator); ok {
 			if dir, on, err := m.Locate(ctx, c.r.Hash, c.r.Title); err != nil {
 				return err
@@ -722,6 +805,9 @@ func (s *Service) fetchBackup(ctx context.Context, t, only *tools, u *unit, d in
 	}
 	if kept[0].poor != nil {
 		kind += "_upgraded"
+		if c.r.Hash == kept[0].hash {
+			detail += ", the same release as the current file"
+		}
 	}
 	if err := events.AddAbout(ctx, tx, u.id, about, events.System, kind, u.name, detail); err != nil {
 		return err
@@ -730,7 +816,7 @@ func (s *Service) fetchBackup(ctx context.Context, t, only *tools, u *unit, d in
 		return err
 	}
 	for _, x := range kept {
-		x.have[d.ID] = true
+		x.have[d.ID], x.same[d.ID], x.score[d.ID] = true, x.hash == c.r.Hash, c.score
 		delete(x.poor, d.ID)
 	}
 	s.hub.Publish(HealthTopic)

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api, useApi, type Adapter, type Health, type Integration, type LibrarySettings, type User } from "./api";
 import { servicePage, SetupNote } from "./movies";
+import { MountUse, type Start } from "./mounts";
 import { ConnectBazarr } from "./subtitles";
 import { ChannelDialog, TestButton, type Channels } from "./notices";
 import { AdapterField, Check, Confirm, Dialog, HealthNote, Input, moment, Problem, StatusMark, Tabs, useAction } from "./ui";
@@ -21,7 +22,7 @@ export function Services({ me, path, go }: { me: User; path: string; go: (p: str
   const now = kinds.find((k) => k.path === path) ?? kinds[0]!;
   const list = useApi<Integration[]>("/api/integrations", "integrations");
   const adapters = useApi<Adapter[]>("/api/adapters");
-  const [open, setOpen] = useState<{ adapter: Adapter; saved?: Integration } | { pick: string }>();
+  const [open, setOpen] = useState<{ adapter: Adapter; saved?: Integration; start?: Start } | { pick: string }>();
   const [removing, setRemoving] = useState<Integration>();
   const [choosing, setChoosing] = useState<Integration>();
   const notices = useApi<Channels>("/api/notifications", "integrations");
@@ -70,6 +71,7 @@ export function Services({ me, path, go }: { me: User; path: string; go: (p: str
           {of(k.kind).length > 0 && <ol className="services">{of(k.kind).map(card)}</ol>}
           {(!k.one || of(k.kind).length === 0) && <button className={of(k.kind).length ? "" : "primary"} onClick={() => add(k.kind)}>{k.add}</button>}
           {k.kind === "subtitles" && of(k.kind).length > 0 && <ConnectBazarr />}
+          {k.kind === "mount" && find("decypharr") && <MountUse saved={of("mount")} onOwn={(start) => setOpen({ adapter: find("decypharr")!, start })} />}
         </section>
       ))}
       {open && "pick" in open && (
@@ -101,10 +103,10 @@ function Notices({ channel: c, on }: { channel?: Channels["channels"][number]; o
   );
 }
 
-function ServiceForm({ adapter, saved, onClose, onSaved }: { adapter: Adapter; saved?: Integration; onClose: () => void; onSaved: () => void }) {
-  const [name, setName] = useState(saved?.name ?? adapter.name);
+function ServiceForm({ adapter, saved, start, onClose, onSaved }: { adapter: Adapter; saved?: Integration; start?: Start; onClose: () => void; onSaved: () => void }) {
+  const [name, setName] = useState(saved?.name ?? start?.name ?? adapter.name);
   const [enabled, setEnabled] = useState(saved?.enabled ?? true);
-  const [values, setValues] = useState<Record<string, string>>(saved?.settings ?? {});
+  const [values, setValues] = useState<Record<string, string>>(saved?.settings ?? start?.values ?? {});
   const [result, setResult] = useState<Health>();
   const act = useAction();
   const base = saved ? `/api/integrations/${saved.id}` : "/api/integrations";

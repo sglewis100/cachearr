@@ -853,7 +853,7 @@ func (s *Service) obtain(ctx context.Context, t *tools, c *candidate) (dir strin
 	if dir, err = mount.Find(ctx, c.r.Hash, c.r.Title, true); err != nil {
 		return
 	}
-	if x, ok := mount.(adapter.Locator); ok && dir != "" && len(t.shares(c.service.Type)) > 0 {
+	if x, ok := mount.(adapter.Locator); ok && dir != "" && t.joint(c.service.Type) {
 		// It's there already, maybe through another service, as a backup is.
 		_, on, err := x.Locate(ctx, c.r.Hash, c.r.Title)
 		if err != nil {

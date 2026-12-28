@@ -87,7 +87,7 @@ function Copies({ files, me, reload }: { files: Files; me: User; reload: () => P
         </div>
         {act.error && <Problem>{act.error}</Problem>}
         {b.trouble.length > 0 && <p className="muted">From the latest searches: {b.trouble.join(" ")}</p>}
-        {b.shared.length > 1 && <p className="muted">{listed(b.shared)} share one mount, which can hold a release only once. So backups there are different releases, and their quality or subtitles can differ. With one mount for each service, a backup can be the same release.</p>}
+        {b.shared.length > 1 && <p className="muted">{listed(b.shared)} share one mount, which can hold a release only once. So backups there are different releases, and their quality or subtitles can differ. With one mount for each service, a backup can be the same release. Services, under Mounts, shows how.</p>}
       </>}
     </section>
   );

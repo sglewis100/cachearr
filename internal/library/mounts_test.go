@@ -1,0 +1,204 @@
+package library
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"cachearr/internal/adapter"
+	"cachearr/internal/fake"
+	"cachearr/internal/integrations"
+)
+
+// own adds a second Decypharr for Real-Debrid only, while the first one still lists it too.
+func (h *home) own(w *fake.World, srv string) string {
+	h.t.Helper()
+	x, err := h.conn.Save(h.t.Context(), "sam", "", integrations.Input{Type: "decypharr", Name: "Own Decypharr", Values: adapter.Values{"url": srv, "token": "good", "mount_path": w.Mount, "torbox": "", "realdebrid": "rd"}})
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return x.ID
+}
+
+func (h *home) second(releases ...fake.Release) (*fake.World, string) {
+	h.t.Helper()
+	w := &fake.World{Mount: filepath.Join(h.t.TempDir(), "rd"), Releases: releases, Down: map[string]bool{}}
+	os.MkdirAll(filepath.Join(w.Mount, "__all__", "something else"), 0o755)
+	return w, serve(h.t, w)
+}
+
+func (h *home) spread(service string) Spread {
+	h.t.Helper()
+	list, err := h.Spread(h.t.Context())
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	for _, x := range list {
+		if x.Service == service {
+			return x
+		}
+	}
+	h.t.Fatal("no " + service)
+	return Spread{}
+}
+
+// Giving a service its own mount moves its backups there, and then gets the linked release itself as the backup.
+func TestServiceGetsItsOwnMount(t *testing.T) {
+	main, spare := film("2160p.WEB-DL.H265-MAIN", "a", true, true), film("1080p.WEB-DL.H264-SPARE", "b", false, true)
+	h := newHome(t, main, spare)
+	h.realDebrid(false)
+	id := h.add(bunny).ID
+	h.look(id, "", false)
+	h.fill()
+	old := h.details(id).Backups[0].target
+	if x := h.spread("Real-Debrid"); len(x.With) != 1 || x.With[0] != "TorBox" || x.Files != 1 || x.Waiting != 0 {
+		t.Fatalf("%+v", x)
+	}
+	w, srv := h.second(main, spare)
+	w.Fill(spare) // it was in the account already
+	h.own(w, srv)
+	if x := h.spread("Real-Debrid"); x.Mount != "Own Decypharr" || len(x.With) != 0 || len(x.Also) != 1 || x.Waiting != 1 {
+		t.Fatalf("%+v", x)
+	}
+	h.round()
+	d := h.details(id)
+	if len(d.Backups) != 1 || !strings.HasPrefix(d.Backups[0].target, w.Mount) || filepath.Base(d.Backups[0].target) != filepath.Base(old) || d.Backups[0].hash != hash("b") || d.Copy.Hash != hash("a") {
+		t.Fatalf("%+v", d.Backups)
+	}
+	if x := h.spread("Real-Debrid"); x.Waiting != 0 || len(w.Tried) != 0 {
+		t.Errorf("%+v %v", x, w.Tried)
+	}
+	h.fill()
+	d = h.details(id)
+	if len(d.Backups) != 1 || !d.Backups[0].Same || !strings.HasPrefix(d.Backups[0].target, w.Mount) || !slices.Contains(h.titleEvents(id), "movie.backup_upgraded") {
+		t.Fatalf("%+v", d.Backups)
+	}
+	h.fill()
+	if len(w.Tried) != 1 {
+		t.Error("tried again", w.Tried)
+	}
+}
+
+// When Real-Debrid doesn't have the linked release, the different backup stays, and that's asked only once.
+func TestSameReleaseNotThere(t *testing.T) {
+	main, spare := film("2160p.WEB-DL.H265-MAIN", "a", true, false), film("1080p.WEB-DL.H264-SPARE", "b", false, true)
+	h := newHome(t, main, spare)
+	h.realDebrid(false)
+	id := h.add(bunny).ID
+	h.look(id, "", false)
+	h.fill()
+	w, srv := h.second(main, spare)
+	w.Fill(spare)
+	h.own(w, srv)
+	h.round()
+	for range 3 {
+		h.later(48 * time.Hour)
+		h.fill()
+	}
+	if d := h.details(id); len(d.Backups) != 1 || d.Backups[0].hash != hash("b") || len(w.Tried) != 1 {
+		t.Errorf("%+v %v", d.Backups, w.Tried)
+	}
+}
+
+// If the first Decypharr forgets the service before the new one has loaded, nothing counts as broken.
+func TestOldMountEmptiedFirst(t *testing.T) {
+	main, spare := film("2160p.WEB-DL.H265-MAIN", "a", true, false), film("1080p.WEB-DL.H264-SPARE", "b", false, true)
+	h := newHome(t, main, spare)
+	h.realDebrid(false)
+	id := h.add(bunny).ID
+	h.look(id, "", false)
+	h.fill()
+	w, srv := h.second(main, spare)
+	h.own(w, srv)
+	os.RemoveAll(h.folderOf(spare.Title))
+	h.twice()
+	d := h.details(id)
+	if len(d.Backups) != 1 || d.Backups[0].health != "" || h.health().Trouble == "" {
+		t.Fatalf("%+v %q", d.Backups, h.health().Trouble)
+	}
+	w.Fill(spare)
+	h.later(11 * time.Minute)
+	h.round()
+	if d = h.details(id); len(d.Backups) != 1 || !strings.HasPrefix(d.Backups[0].target, w.Mount) || h.health().Trouble != "" {
+		t.Fatalf("%+v %q", d.Backups, h.health().Trouble)
+	}
+
+	// Back to one mount, where it never turns up: after a while a new one is looked for.
+	list, _ := h.conn.Ready(t.Context(), adapter.Mount)
+	for _, m := range list {
+		if m.Name == "Own Decypharr" {
+			if err := h.conn.Delete(t.Context(), "sam", m.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	os.RemoveAll(w.Mount)
+	h.w.Set(func(w *fake.World) { w.Tried = nil })
+	h.round()
+	if d = h.details(id); len(d.Backups) != 1 {
+		t.Fatal("given up too soon")
+	}
+	h.later(61 * time.Minute)
+	h.round()
+	if d = h.details(id); len(d.Backups) != 0 {
+		t.Fatalf("%+v", d.Backups)
+	}
+	h.fill()
+	if d = h.details(id); len(d.Backups) != 1 || !strings.HasPrefix(d.Backups[0].target, h.w.Mount) {
+		t.Errorf("%+v", d.Backups)
+	}
+}
+
+// Linked files move too, with their links.
+func TestLinkedFilesFollow(t *testing.T) {
+	all := episodeFiles(1, 1, 2, 3, 4)
+	good := pack("Open.Show.S01.1080p.WEB-DL.H264-GOOD", "a", false, all...)
+	good.RD = true
+	one := film("1080p.WEB-DL.H265-ONE", "b", false, true)
+	h := newHome(t, good, one)
+	h.realDebrid(false)
+	d := h.addShow("first")
+	h.hunt(d.ID, 1, 0, "")
+	id := h.add(bunny).ID
+	h.look(id, "", false)
+	w, srv := h.second(good, one)
+	w.Fill(good)
+	w.Fill(one)
+	h.own(w, srv)
+	h.round()
+	for n := 1; n <= 4; n++ {
+		if got := h.link(d.ID, 1, n); !strings.HasPrefix(got, w.Mount) {
+			t.Error(n, got)
+		}
+	}
+	if got, _ := os.Readlink(filepath.Join(h.library, folder, "Big Buck Bunny (2008).mkv")); !strings.HasPrefix(got, w.Mount) {
+		t.Error(got)
+	}
+	if h.see(d.ID).states(1) != "rrrr" || h.details(id).Copy.Health != "" || len(w.Tried) != 0 {
+		t.Error(h.see(d.ID).states(1), w.Tried)
+	}
+}
+
+// One Decypharr that's restarting doesn't stop the checks of what's in the other.
+func TestOneMountDown(t *testing.T) {
+	main, only := film("1080p.WEB-DL.H264-MAIN", "a", true, false), pack("Open.Show.S01.1080p.WEB-DL.H264-GOOD", "b", false, episodeFiles(1, 1, 2, 3, 4)...)
+	only.RD = true
+	h := newHome(t, main, only)
+	w := h.apart(only)
+	id := h.add(bunny).ID
+	h.look(id, "", false)
+	d := h.addShow("first")
+	h.hunt(d.ID, 1, 0, "")
+	if h.see(d.ID).states(1) != "rrrr" {
+		t.Fatal(h.see(d.ID).states(1))
+	}
+	os.Rename(filepath.Join(w.Mount, "__all__"), filepath.Join(w.Mount, "away"))
+	h.lose(main.Title)
+	h.twice()
+	if h.details(id).Copy.Health != broken || h.see(d.ID).season(1).Episodes[0].Copy.Health != "" || !strings.Contains(h.health().Trouble, "Second Decypharr") {
+		t.Errorf("%q %q", h.details(id).Copy.Health, h.health().Trouble)
+	}
+}

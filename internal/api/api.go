@@ -121,6 +121,7 @@ func (s *Server) routes() []route {
 			return s.Integrations.Check(r.Context(), r.PathValue("id"))
 		}},
 
+		{"GET", "/api/mounts", auth.ManageIntegrations, func(_ http.ResponseWriter, r *request) (any, error) { return s.Library.Spread(r.Context()) }},
 		{"GET", "/api/folders", auth.ManageIntegrations, func(_ http.ResponseWriter, r *request) (any, error) {
 			return files.Suggest(r.Context(), r.URL.Query().Get("path")), nil
 		}},
@@ -779,7 +780,14 @@ func (s *Server) saveIntegration(_ http.ResponseWriter, r *request) (any, error)
 	if err != nil {
 		return nil, err
 	}
-	return s.Integrations.Save(r.Context(), r.user.Username, r.PathValue("id"), in)
+	x, err := s.Integrations.Save(r.Context(), r.user.Username, r.PathValue("id"), in)
+	if err != nil {
+		return nil, err
+	}
+	if x.Kind == adapter.Mount || x.Kind == adapter.Debrid {
+		err = s.Library.MountsChanged(r.Context())
+	}
+	return x, err
 }
 
 func (s *Server) testIntegration(_ http.ResponseWriter, r *request) (any, error) {
@@ -791,7 +799,8 @@ func (s *Server) testIntegration(_ http.ResponseWriter, r *request) (any, error)
 }
 
 func (s *Server) deleteIntegration(_ http.ResponseWriter, r *request) (any, error) {
-	return done{true}, s.Integrations.Delete(r.Context(), r.user.Username, r.PathValue("id"))
+	err := s.Integrations.Delete(r.Context(), r.user.Username, r.PathValue("id"))
+	return done{true}, errors.Join(err, s.Library.MountsChanged(r.Context()))
 }
 
 func (s *Server) reorder(_ http.ResponseWriter, r *request) (any, error) {

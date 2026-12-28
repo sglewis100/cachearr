@@ -48,15 +48,20 @@ func (h *home) twice() {
 	h.round()
 }
 
+func serve(t *testing.T, w *fake.World) string {
+	srv := httptest.NewServer(w.Handler())
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
 // apart gives Real-Debrid a Decypharr of its own, with its own mount.
 func (h *home) apart(releases ...fake.Release) *fake.World {
 	h.t.Helper()
 	w := &fake.World{Mount: filepath.Join(h.t.TempDir(), "rd"), Releases: releases, Down: map[string]bool{}}
 	os.MkdirAll(filepath.Join(w.Mount, "__all__", "something else"), 0o755)
-	srv := httptest.NewServer(w.Handler())
-	h.t.Cleanup(srv.Close)
+	srv := serve(h.t, w)
 	for _, in := range []integrations.Input{
-		{Type: "decypharr", Name: "Second Decypharr", Values: adapter.Values{"url": srv.URL, "token": "good", "mount_path": w.Mount, "torbox": "", "realdebrid": "rd"}},
+		{Type: "decypharr", Name: "Second Decypharr", Values: adapter.Values{"url": srv, "token": "good", "mount_path": w.Mount, "torbox": "", "realdebrid": "rd"}},
 		{Type: "realdebrid", Values: adapter.Values{"api_key": "good"}}} {
 		if _, err := h.conn.Save(h.t.Context(), "sam", "", in); err != nil {
 			h.t.Fatal(err)
