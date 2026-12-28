@@ -1,13 +1,23 @@
 import { useMemo, useState } from "react";
-import type { Activity } from "./api";
+import type { Activity, User } from "./api";
 import { has } from "./filter";
-import { Choice, Input, moment } from "./ui";
-import { person, words } from "./words";
+import { can } from "./movies";
+import { Choice, follow, Input, moment } from "./ui";
+import { around, person, words } from "./words";
 
 export const orders = [{ value: "down", label: "Descending (newest first)" }, { value: "up", label: "Ascending (oldest first)" }];
 
+// A name that leads to its page, or just the name if there is none.
+export const Name = ({ text, path, go }: { text: string; path?: string | false; go: (p: string) => void }) => (text && path ? <a className="quiet" href={path} onClick={follow(path, go)}>{text}</a> : <>{text}</>);
+
+// One entry. People lead to their settings for those who manage users, and titles to their page.
+export function Line({ e, users, titles, go }: { e: Activity; users: boolean; titles: boolean; go: (p: string) => void }) {
+  const { before, name, after } = around(e);
+  return <span><strong><Name text={person(e.actor, e.actorName)} path={users && !!e.actorId && `/users/${e.actorId}`} go={go} /></strong> {before}<Name text={name} path={e.action.startsWith("user.") ? users && !!e.subjectId && `/users/${e.subjectId}` : titles && !!e.title && `/${e.title}`} go={go} />{after}</span>;
+}
+
 // What happened to a title, newest first as given, with a search and a sort.
-export function Log({ entries }: { entries: Activity[] }) {
+export function Log({ entries, me, go }: { entries: Activity[]; me: User; go: (p: string) => void }) {
   const [text, setText] = useState("");
   const [order, setOrder] = useState("down");
   const list = useMemo(() => {
@@ -19,7 +29,7 @@ export function Log({ entries }: { entries: Activity[] }) {
     <div className="history">
       <div className="history-bar"><Input label="Search history" type="search" value={text} onChange={setText} /><Choice label="Sort" value={order} onChange={setOrder} options={orders} /></div>
       <p role="status" className="muted">{!list.length ? "No entries match." : list.length < entries.length ? `${list.length} of ${entries.length} entries` : entries.length === 1 ? "1 entry" : `${entries.length} entries`}</p>
-      <ul className="rows">{list.map((x) => <li key={x.e.id}><span><strong>{x.who}</strong> {x.what}</span><time className="muted">{x.when}</time></li>)}</ul>
+      <ul className="rows">{list.map((x) => <li key={x.e.id}><Line e={x.e} users={can(me, "users.manage")} titles={false} go={go} /><time className="muted">{x.when}</time></li>)}</ul>
     </div>
   );
 }

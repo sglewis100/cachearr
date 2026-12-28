@@ -66,7 +66,7 @@ export function MyNotices({ me }: { me: User }) {
   useEffect(() => { void reload(); }, [me.email]);
   return (
     <section>
-      <h2>Email notifications</h2>
+      <h2>Email Notifications</h2>
       {error && <Problem>{error}</Problem>}
       {data && (!data.available ? <p className="muted">{me.permissions?.includes("integrations.manage") ? "Connect an email service under Services to use these." : "Email isn't set up on this server yet. An admin can connect it."}</p>
         : !me.email ? <p className="muted">Save your email address above to get these.</p>

@@ -47,7 +47,7 @@ export function FileHealth({ me, go }: { me: User; go: (p: string) => void }) {
           </>}
       </section>
       {f.problems.length > 0 && <section>
-        <h2>Need attention</h2>
+        <h2>Needs Attention</h2>
         <ul className="rows">{f.problems.map((p) => { const to = `/${p.show ? "shows" : "movies"}/${p.id}`; return (
           <li key={p.id + p.part}><span><a href={to} onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); go(to); }}>{p.title}</a>{p.part && ` ${p.part}`}<br /><span className="muted">{p.text} Since {moment(p.since)}.</span></span><span className={`status ${faults[p.state][1]}`}>{faults[p.state][0]}</span></li>
         ); })}</ul>
@@ -55,7 +55,7 @@ export function FileHealth({ me, go }: { me: User; go: (p: string) => void }) {
       <Copies files={f} me={me} reload={reload} />
       <Better files={f} me={me} reload={reload} />
       <section>
-        <h2>Releases set aside</h2>
+        <h2>Releases Set Aside</h2>
         <p className="muted">A release that fails isn't used for 1 day. After a second failure that's 3 days, and after a third, 180 days. One that TorBox dropped is never added to TorBox again. One you report as wrong is never used for that movie or episode again.</p>
         {f.avoided.length ? <ul className="rows">{f.avoided.map((a) => (
           <li key={a.service + a.hash + a.wrong + a.reason}><span><strong className="release">{a.title}</strong><br /><span className="muted">{a.reason}{!a.wrong && ` Not used on ${services[a.service] ?? a.service} ${a.until ? `until ${moment(a.until)}` : "again"}.`}</span></span>{(a.until > 0 || a.wrong) && <button aria-label={`Allow ${a.title}`} onClick={() => setAllow(a)}>Allow again</button>}</li>
@@ -72,7 +72,7 @@ function Copies({ files, me, reload }: { files: Files; me: User; reload: () => P
   const b = files.backups, off = files.settings.backups === "none";
   return (
     <section>
-      <h2>Backup copies</h2>
+      <h2>Backup Copies</h2>
       <p className="muted">A backup is a second copy on another debrid service. Your media server doesn't see it. When a file breaks, its backup takes over without a search.</p>
       {off ? <p>Backups are off. Copies that exist are still used.</p> : !b.possible ? <p>Backups need at least two debrid services that a mount can add to. Connect another one under Services.</p> : null}
       {(b.possible || b.covered > 0) && <ul className="rows">

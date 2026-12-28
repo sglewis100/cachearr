@@ -75,7 +75,13 @@ func TestRequests(t *testing.T) {
 	for _, b := range []*browser{sam, kim} {
 		if l := b.requests().List; l[len(l)-1].Status != "approved" || l[len(l)-1].State != "looking" || l[len(l)-1].DecidedBy != "fay" {
 			t.Errorf("%+v", l)
+		} else if r := l[len(l)-1]; r.UserID == "" || r.DecidedID == "" || r.UserID == r.DecidedID {
+			t.Errorf("nobody to link to: %+v", r)
 		}
+	}
+	// The request leads to the movie now, and people to their settings.
+	if _, text := admin.do("POST", "/api/activity/search", o{"actions": []string{"request.created"}}); !strings.Contains(text, `"title":"movies/`) || !strings.Contains(text, `"actorId":"`) {
+		t.Error(text)
 	}
 	sam.want(409, "POST", "/api/requests", sintel) // it's in the library now
 

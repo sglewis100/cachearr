@@ -159,7 +159,7 @@ function AddMovie({ profile: start, pick, go, onClose }: { profile: string; pick
       </Dialog>
     );
   return (
-    <Dialog key="find" title="Add a movie" onClose={onClose}>
+    <Dialog key="find" title="Add a Movie" onClose={onClose}>
       <form onSubmit={act.submit(async () => { if (q.trim()) setFound(await api("GET", `/api/lookup/movies?q=${encodeURIComponent(q.trim())}`)); })}>
         <Input label="Title" value={q} onChange={setQ} help="Add the year to narrow it down." autoFocus />
         {act.error && <Problem>{act.error}</Problem>}
@@ -280,17 +280,17 @@ export function MoviePage({ id, me, go }: { id: string; me: User; go: (p: string
       {more?.collection && <section><h2>{more.collection}</h2><p className="muted">{lacking.length ? `You have ${more.parts.length - lacking.length} of ${more.parts.length}.` : `You have all ${more.parts.length}.`}</p>
         <Shelf movies={more.parts} here={id} verb={manage ? "Add" : can(me, "requests.create") ? "Request" : ""} go={go} onAdd={setAdding} />
         {manage && lacking.length > 1 && <button onClick={() => setCompleting(true)}>Add the {lacking.length} missing</button>}</section>}
-      {m.copy && <section><h2>Current file</h2><p className="release">{m.copy.title}</p><p className="muted">{gb(m.copy.size)} on {m.copy.service}, linked {moment(m.copy.linkedAt)}{m.copy.manual ? ", chosen by hand" : ", the best match when it was linked"}</p><FileState copy={m.copy} /><BackupList backups={m.backups} /><Points points={m.copy.points} score={m.copy.score} />{m.better && <p className="muted">Good enough is {m.target} points, so a better release may replace this one.</p>}</section>}
-      {!!more?.recommended.length && <section><h2>You might also like</h2><Shelf movies={more.recommended} here={id} verb={manage ? "Add" : can(me, "requests.create") ? "Request" : ""} go={go} onAdd={setAdding} /></section>}
+      {m.copy && <section><h2>Current File</h2><p className="release">{m.copy.title}</p><p className="muted">{gb(m.copy.size)} on {m.copy.service}, linked {moment(m.copy.linkedAt)}{m.copy.manual ? ", chosen by hand" : ", the best match when it was linked"}</p><FileState copy={m.copy} /><BackupList backups={m.backups} /><Points points={m.copy.points} score={m.copy.score} />{m.better && <p className="muted">Good enough is {m.target} points, so a better release may replace this one.</p>}</section>}
+      {!!more?.recommended.length && <section><h2>You Might Also Like</h2><Shelf movies={more.recommended} here={id} verb={manage ? "Add" : can(me, "requests.create") ? "Request" : ""} go={go} onAdd={setAdding} /></section>}
       {related.error && <p className="muted">Collections and recommendations aren't available right now. {related.error}</p>}
       {!!i.keywords?.length && <section><h2>Keywords</h2><ul className="tags">{i.keywords.map((k) => <li key={k}>{k}</li>)}</ul></section>}
-      {open === "results" && <Dialog read title={`Search results for ${i.title}`} onClose={() => setOpen(undefined)}>
+      {open === "results" && <Dialog read title={`Search Results for ${i.title}`} onClose={() => setOpen(undefined)}>
         {manage && <div role="status" className="progress">{progress}</div>}
         <Releases results={m.results} using={m.copy?.hash} manage={manage} busy={act.busy || starting || working} pending={starting || working ? asked?.hash : undefined} onUse={setUse} />
       </Dialog>}
       {open === "preview" && <Preview what={i.title} path={`/api/movies/${id}`} busy={act.busy || starting || working} onWrong={() => fix(true)} onClose={() => setOpen(undefined)} />}
       {open === "fix" && <Fix what={i.title} onFix={fix} onClose={() => setOpen(undefined)} />}
-      {open === "history" && <Dialog read title={`History of ${i.title}`} onClose={() => setOpen(undefined)}><Log entries={m.history} /></Dialog>}
+      {open === "history" && <Dialog read title={`History of ${i.title}`} onClose={() => setOpen(undefined)}><Log entries={m.history} me={me} go={go} /></Dialog>}
       {adding && (manage ? <AddMovie pick={adding} profile={set.data?.profile ?? m.profile} go={go} onClose={() => { setAdding(undefined); void related.reload(); }} /> : <Ask kind="movie" pick={adding} go={go} onClose={() => setAdding(undefined)} />)}
       {completing && <AddAll name={more!.collection} movies={lacking} profile={set.data?.profile ?? m.profile} onClose={() => { setCompleting(false); void related.reload(); }} />}
       {use && <Confirm title={use.service ? "Use this release?" : "Try this release?"} text={`${use.service ? "" : `Cachearr will add it to ${use.untried} to find out whether it's cached. `}${use.title}${use.reason ? `. Cachearr turned it down: ${use.reason}` : ""} The current file stays until the new one has been read successfully.`} action={use.service ? "Use this release" : "Try this release"} plain

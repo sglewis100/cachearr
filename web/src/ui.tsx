@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode, type MouseEvent } from "react";
 import { api, ApiError, message, type Field, type Health } from "./api";
 
 export const Logo = ({ small = false }: { small?: boolean }) =>
@@ -110,6 +110,9 @@ export function PathInput({ label, value, onChange, error, help }: { label: stri
   );
 }
 
+// Opens a page of the app without loading it all again. Opening it in a new tab still works.
+export const follow = (path: string, go: (p: string) => void) => (e: MouseEvent) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); go(path); };
+
 // Scrolls a row of links sideways, so that the current one shows on a narrow screen.
 export function reveal(row: HTMLElement | null) {
   const a = row?.querySelector<HTMLElement>("[aria-current]");
@@ -122,7 +125,7 @@ export function Tabs({ label, tabs, now, go }: { label: string; tabs: { path: st
   useEffect(() => reveal(row.current), [now]);
   return (
     <div role="navigation" aria-label={label} className="tabs"><ul ref={row}>{tabs.map((t) => (
-      <li key={t.path}><a href={t.path} aria-current={t.path === now ? "page" : undefined} onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); go(t.path); }}>{t.name}
+      <li key={t.path}><a href={t.path} aria-current={t.path === now ? "page" : undefined} onClick={follow(t.path, go)}>{t.name}
         {(t.state === "error" || t.state === "warning") && <span className={`status ${t.state}`}><svg viewBox="0 0 16 16" aria-hidden="true"><path d={marks[t.state][1]} /></svg><span className="hidden">, {marks[t.state][0].toLowerCase()}</span></span>}</a></li>
     ))}</ul></div>
   );

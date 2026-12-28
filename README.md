@@ -93,7 +93,7 @@ People with the Limited role can search for titles and request them. Admins and 
 
 Add a notification service under Services, then choose which events it sends, quiet hours or one message a day. Things that happen within two minutes of each other arrive as one message. With an email service, people can also get news about their own requests at the address in their Profile. Times follow the container's `TZ`. For links in messages, enter Cachearr's address under Settings.
 
-## Backup copies
+## Backup Copies
 
 With two or more debrid services, Cachearr can keep a second copy of each movie and episode on the others. The media server sees only the linked file. When that breaks, a backup takes over without a search. Choose how many under File Health.
 

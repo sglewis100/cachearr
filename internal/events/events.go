@@ -20,7 +20,12 @@ type Event struct {
 	// The people's own names, if known. Actor, and Subject for user events, are usernames.
 	ActorName   string `json:"actorName,omitempty"`
 	SubjectName string `json:"subjectName,omitempty"`
-	Part        string `json:"-"` // which of a show's episodes it's about
+	// Where the interface can link to: the ids of these people, and of the title as "movies/ID" or
+	// "shows/ID". Empty for those that are gone.
+	ActorID   string `json:"actorId,omitempty"`
+	SubjectID string `json:"subjectId,omitempty"`
+	Title     string `json:"title,omitempty"`
+	Part      string `json:"-"` // which of a show's episodes it's about
 }
 
 type execer interface {
@@ -49,7 +54,12 @@ func AddAbout(ctx context.Context, x execer, ref, part, actor, action, subject, 
 // the same username is left alone.
 const columns = `id,at,actor,action,subject,detail,part,
 	COALESCE(NULLIF(actor_name,''),(SELECT name FROM users WHERE username=actor AND created_at<=at),'') AS who,
-	COALESCE(NULLIF(subject_name,''),(SELECT name FROM users WHERE action LIKE 'user.%' AND username=subject AND created_at<=at),'') AS whom`
+	COALESCE(NULLIF(subject_name,''),(SELECT name FROM users WHERE action LIKE 'user.%' AND username=subject AND created_at<=at),'') AS whom,
+	COALESCE((SELECT id FROM users WHERE actor<>'` + System + `' AND username=actor AND created_at<=at),'') AS actor_id,
+	COALESCE((SELECT id FROM users WHERE action LIKE 'user.%' AND username=subject AND created_at<=at),'') AS subject_id,
+	COALESCE((SELECT 'movies/'||id FROM movies WHERE id=ref),(SELECT 'shows/'||id FROM shows WHERE id=ref),
+		(SELECT 'movies/'||m.id FROM requests r JOIN movies m ON m.id=r.title_id WHERE r.id=ref),
+		(SELECT 'shows/'||s.id FROM requests r JOIN shows s ON s.id=r.title_id WHERE r.id=ref),'') AS title`
 
 // For returns one title's latest events, newest first, with those of the requests that led to it.
 func For(ctx context.Context, d *sql.DB, ref string, limit int) ([]Event, error) {
@@ -149,7 +159,7 @@ func query(ctx context.Context, d *sql.DB, q string, args ...any) ([]Event, erro
 	out := []Event{}
 	for rows.Next() {
 		var e Event
-		if err := rows.Scan(&e.ID, &e.At, &e.Actor, &e.Action, &e.Subject, &e.Detail, &e.Part, &e.ActorName, &e.SubjectName); err != nil {
+		if err := rows.Scan(&e.ID, &e.At, &e.Actor, &e.Action, &e.Subject, &e.Detail, &e.Part, &e.ActorName, &e.SubjectName, &e.ActorID, &e.SubjectID, &e.Title); err != nil {
 			return nil, err
 		}
 		out = append(out, e)

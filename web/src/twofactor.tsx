@@ -10,7 +10,7 @@ export function TwoFactor({ me, onMe }: { me: User; onMe: (u: User) => void }) {
   const refresh = async () => onMe(await api<User>("GET", "/api/me"));
   return (
     <section>
-      <h2>Two-step sign-in</h2>
+      <h2>Two-Step Sign-In</h2>
       {me.twoFactor ? (
         <>
           <p>On. Signing in needs your password and a code from your authenticator app.</p>

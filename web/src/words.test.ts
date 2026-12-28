@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { outcome, tally, upcoming, pace, clock, language, lengthNote, listed, counts, brightness, requestState, words, activityKind, activityKinds, actionsOf, searchWords } from "./words";
+import { outcome, tally, upcoming, pace, clock, language, lengthNote, listed, counts, brightness, requestState, words, activityKind, activityKinds, actionsOf, searchWords, around } from "./words";
 
 const some = (n: number, season: number, status: string, airAt = 1) => Array.from({ length: n }, () => ({ season, status, airAt }));
 
@@ -63,9 +63,9 @@ test("tells whether a logo needs a backing, ignoring what can't be seen", () => 
 });
 
 test("request states", () => {
-  const r = (status: string, state = "", kind = "movie") => requestState({ status, state, kind, decidedBy: "fay" })[0];
+  const r = (status: string, state = "", kind = "movie") => requestState({ status, state, kind })[0];
   expect(r("pending")).toBe("Waiting for approval");
-  expect(r("declined")).toBe("Declined by fay.");
+  expect(r("declined")).toBe("Declined");
   expect(r("approved", "looking")).toBe("Approved, looking for it");
   expect(r("approved", "ready", "show")).toBe("Episodes are ready to watch");
 });
@@ -79,4 +79,14 @@ test("puts every activity in a kind, and leaves no kind empty", () => {
 
 test("finds activity by how it reads", () => {
   expect(searchWords("Signed  elf")).toEqual([{ text: "signed", actions: ["user.signed_in", "user.signed_out"] }, { text: "elf", actions: [] }]);
+});
+
+test("cuts an entry around the name it's about", () => {
+  const cut = (action: string, actor: string, subject: string, detail = "", subjectName = "") => { const x = around({ id: 1, at: 0, action, actor, subject, detail, subjectName }); return [x.before, x.name, x.after]; };
+  expect(cut("show.wanted", "fay", "24", "Season 24")).toEqual(["chose to get Season 24 of ", "24", ""]);
+  expect(cut("movie.linked", "Cachearr", "Elf", "Elf.2003")).toEqual(["linked ", "Elf", ": Elf.2003"]);
+  expect(cut("user.details_changed", "ann", "sam", "name", "Sam")).toEqual(["changed the name of ", "Sam (sam)", ""]);
+  expect(cut("user.details_changed", "sam", "sam", "name")).toEqual(["changed their name", "", ""]);
+  expect(cut("user.signed_in", "sam", "")).toEqual(["signed in", "", ""]);
+  expect(cut("movie.server_told", "Cachearr", "", "Silo")).toEqual(["told Silo about the change", "", ""]);
 });

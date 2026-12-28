@@ -152,6 +152,15 @@ export const words: Record<string, (e: Activity) => string> = {
   "settings.appearance_changed": () => "changed the default appearance",
 };
 
+// What an entry says, cut around the person or title it's about, so that name can be a link.
+export function around(e: Activity): { before: string; name: string; after: string } {
+  const say = words[e.action], user = e.action.startsWith("user.");
+  if (!say) return { before: `${e.action} ${e.subject}`, name: "", after: "" };
+  if (!e.subject || (user && e.actor === e.subject)) return { before: say(e), name: "", after: "" };
+  const [before = "", after] = say({ ...e, subject: "\u0001", subjectName: undefined }).split("\u0001");
+  return after === undefined ? { before: say(e), name: "", after: "" } : { before, name: user ? person(e.subject, e.subjectName) : e.subject, after };
+}
+
 // Kinds of activity to choose from, by the start of their actions. The first that fits counts.
 const kindsOf: [string, RegExp][] = [
   ["Requests", /^request\./],
@@ -175,9 +184,9 @@ export function searchWords(text: string) {
 }
 
 // How a request is getting on, and the color for it.
-export function requestState(r: { status: string; state: string; kind: string; decidedBy: string }): [string, string] {
+export function requestState(r: { status: string; state: string; kind: string }): [string, string] {
   if (r.status === "pending") return ["Waiting for approval", "warning"];
-  if (r.status === "declined") return [`Declined by ${r.decidedBy}.`, "error"];
+  if (r.status === "declined") return ["Declined", "error"];
   if (r.state === "ready") return [r.kind === "show" ? "Episodes are ready to watch" : "Ready to watch", "ok"];
   if (r.state === "waiting") return ["Approved, not released yet", "unknown"];
   if (r.state === "removed") return ["Approved, but no longer in the library", "unknown"];

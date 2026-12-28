@@ -29,7 +29,7 @@ export function Profiles() {
   return (
     <section>
       <div className="head">
-        <div><h2>Quality profiles</h2><p>A profile decides which release Cachearr picks. Each movie and show uses one, and you can change it on its page.</p></div>
+        <div><h2>Quality Profiles</h2><p>A profile decides which release Cachearr picks. Each movie and show uses one, and you can change it on its page.</p></div>
         <div className="buttons"><button onClick={() => setResetting("all")}>Restore defaults</button><button className="primary" disabled={!kinds.data} onClick={() => setOpen(blank)}>Add profile</button></div>
       </div>
       {error && <Problem>{error}</Problem>}

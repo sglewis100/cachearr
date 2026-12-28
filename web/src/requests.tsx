@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError, message, useApi, type LibrarySettings, type User } from "./api";
 import { anyRequest, findRequests, waitingTitles } from "./filter";
+import { Name } from "./log";
 import { can, Face, Facts, Poster, Quality, type Info } from "./movies";
 import { amounts, ShowFacts, type Info as ShowInfo } from "./shows";
 import { same, SaveLine, useUnsaved } from "./unsaved";
@@ -8,10 +9,23 @@ import { person, requestState } from "./words";
 import { Check, Choice, Dialog, Input, moment, Problem, useAction } from "./ui";
 
 export type Kind = "movie" | "show";
-export type Request = { id: string; kind: Kind; tmdbId: number; title: string; year: number; poster: string; get: string; status: "pending" | "approved" | "declined"; state: "" | "ready" | "looking" | "waiting" | "removed"; reason: string; titleId: string; createdAt: number; decidedAt: number; decidedBy: string; username: string; name: string; mine: boolean };
+export type Request = { id: string; kind: Kind; tmdbId: number; title: string; year: number; poster: string; get: string; status: "pending" | "approved" | "declined"; state: "" | "ready" | "looking" | "waiting" | "removed"; reason: string; titleId: string; createdAt: number; decidedAt: number; decidedBy: string; decidedName?: string; decidedId?: string; userId?: string; username: string; name: string; mine: boolean };
 export type RequestPage = { list: Request[]; limit: number; used: number; auto: boolean };
 
 const nouns = { movie: "movie", show: "show" };
+
+// Who asked and when, and who decided and when.
+function People({ r, me, go }: { r: Request; me: User; go: (p: string) => void }) {
+  const users = can(me, "users.manage"), auto = r.decidedBy === "Cachearr";
+  const name = (username: string, own?: string, id?: string) => (username === me.username ? "you" : <Name text={person(username, own)} path={users && !!id && `/users/${id}`} go={go} />);
+  return (
+    <>
+      <p className="muted">Requested by {name(r.username, r.name, r.userId)}, {moment(r.createdAt)}{r.kind === "show" && `. ${amounts.find((a) => a.value === r.get)?.label ?? ""}`}</p>
+      {r.status !== "pending" && <p className="muted">{r.status === "declined" ? "Declined" : "Approved"} {auto ? "automatically" : <>by {name(r.decidedBy, r.decidedName, r.decidedId)}</>}, {moment(r.decidedAt)}</p>}
+    </>
+  );
+}
+
 const full = (r: { title: string; year: number }) => (r.year ? `${r.title} (${r.year})` : r.title);
 
 export function Requests({ me, go }: { me: User; go: (p: string) => void }) {
@@ -37,8 +51,8 @@ export function Requests({ me, go }: { me: User; go: (p: string) => void }) {
         <button className="bare" tabIndex={-1} aria-hidden="true" onClick={show}><Poster info={r} size="w185" /></button>
         <div>
           <button className="bare" aria-haspopup={there ? undefined : "dialog"} onClick={show}><strong>{full(r)}</strong></button> <span className="muted">{r.kind === "show" ? "TV show" : "Movie"}</span>
-          <p className="muted">{approver && `${r.mine ? "You" : person(r.username, r.name)}, `}{moment(r.createdAt)}{r.kind === "show" && `. ${amounts.find((a) => a.value === r.get)?.label ?? ""}`}</p>
-          <p><span className={`status ${tone}`}>{text}</span>{r.status === "declined" && r.reason && <> {r.reason}</>}</p>
+          <People r={r} me={me} go={go} />
+          <p><span className={`status ${tone}`}>{text}</span>{r.status === "declined" && r.reason && `: ${r.reason}`}</p>
         </div>
         <div className="buttons">
           {r.status === "pending" && approver && <><button className="primary" aria-label={`Approve ${r.title}`} onClick={() => setOpen({ what: "approve", r })}>Approve</button><button aria-label={`Decline ${r.title}`} onClick={() => setOpen({ what: "decline", r })}>Decline</button></>}
@@ -63,11 +77,11 @@ export function Requests({ me, go }: { me: User; go: (p: string) => void }) {
         </div>
         {filtered && <div className="browse-count"><p role="status" className="muted">{found.length ? `${found.length} of ${data.list.length} requests` : "No requests match."}</p><button onClick={() => setF(anyRequest)}>Clear filters</button></div>}
       </section>}
-      {pending.length > 0 && <section><h2>Waiting for approval</h2><ul className="requests">{pending.map(row)}</ul></section>}
+      {pending.length > 0 && <section><h2>Waiting for Approval</h2><ul className="requests">{pending.map(row)}</ul></section>}
       {done.length > 0 && <section><h2>{approver ? "Decided" : "Answered"}</h2><ul className="requests">{(all || filtered ? done : done.slice(0, 10)).map(row)}</ul>{!all && !filtered && done.length > 10 && <button onClick={() => setAll(true)}>Show all {done.length}</button>}</section>}
       {asking && <Ask go={go} onClose={() => { setAsking(false); void reload(); }} />}
       {every && <ApproveAll list={data!.list} who={f.who} onClose={() => { setEvery(false); void reload(); }} />}
-      {open?.what === "about" && <About r={open.r} approver={approver} onPick={(what) => setOpen({ what, r: open.r })} onClose={() => setOpen(undefined)} />}
+      {open?.what === "about" && <About r={open.r} me={me} go={go} approver={approver} onPick={(what) => setOpen({ what, r: open.r })} onClose={() => setOpen(undefined)} />}
       {open?.what === "approve" && <Approve r={open.r} onClose={close} />}
       {open?.what === "decline" && <Decline r={open.r} onClose={close} />}
       {open?.what === "withdraw" && <Withdraw r={open.r} onClose={close} />}
@@ -76,7 +90,7 @@ export function Requests({ me, go }: { me: User; go: (p: string) => void }) {
 }
 
 // What's known about a title that isn't in the library.
-function About({ r, approver, onPick, onClose }: { r: Request; approver: boolean; onPick: (what: "approve" | "decline" | "withdraw") => void; onClose: () => void }) {
+function About({ r, me, go, approver, onPick, onClose }: { r: Request; me: User; go: (p: string) => void; approver: boolean; onPick: (what: "approve" | "decline" | "withdraw") => void; onClose: () => void }) {
   const { data: i, error } = useApi<Info & ShowInfo>(`/api/requests/${r.id}`);
   const facts = i && [i.year, i.runtime && `${i.runtime} min`, i.genres?.join(", ")].filter(Boolean).join(" · ");
   const [text, tone] = requestState(r);
@@ -88,8 +102,8 @@ function About({ r, approver, onPick, onClose }: { r: Request; approver: boolean
           {i?.tagline && <p className="tagline">{i.tagline}</p>}
           {i && <p className="muted">{i.rating && <span className="rating" aria-label={`Rated ${i.rating}`}>{i.rating}</span>}{facts}</p>}
           {!!i?.votes && <p><strong>{Math.round((i.score ?? 0) * 10)}%</strong> <span className="muted">user score from {i.votes.toLocaleString()} {i.votes === 1 ? "vote" : "votes"}</span></p>}
-          <p><span className={`status ${tone}`}>{text}</span>{r.status === "declined" && r.reason && <> {r.reason}</>}</p>
-          <p className="muted">Requested {approver && !r.mine && `by ${person(r.username, r.name)} `}{moment(r.createdAt)}</p>
+          <p><span className={`status ${tone}`}>{text}</span>{r.status === "declined" && r.reason && `: ${r.reason}`}</p>
+          <People r={r} me={me} go={go} />
           {error ? <Problem>{error}</Problem> : i ? <p>{i.overview || "There's no description yet."}</p> : <p role="status"><span className="spinner" aria-hidden="true" />Getting the details.</p>}
           {r.status === "pending" && <div className="buttons">{approver && <><button className="primary" onClick={() => onPick("approve")}>Approve</button><button onClick={() => onPick("decline")}>Decline</button></>}{r.mine && <button onClick={() => onPick("withdraw")}>Take back</button>}</div>}
         </div>
@@ -134,7 +148,7 @@ function ApproveAll({ list, who: start, onClose }: { list: Request[]; who: strin
     );
   const busy = at !== undefined;
   return (
-    <Dialog key="ask" title="Approve all requests" onClose={onClose}>
+    <Dialog key="ask" title="Approve All Requests" onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); void approve(); }}>
         <Choice label="Requested by" value={who} onChange={setWho} options={[{ value: "", label: "Everyone" }, ...[...names].map(([u, name]) => ({ value: u, label: person(u, name) }))]} />
         <p>{n === 1 ? "Cachearr adds this title to the library and starts looking:" : `Cachearr adds these ${n} titles to the library and starts looking:`}</p>

@@ -10,11 +10,13 @@ const about: Record<string, string> = {
   readonly: "Can view the library only.",
 };
 
-export function Users({ me }: { me: User }) {
+export function Users({ me, path, go }: { me: User; path: string; go: (p: string) => void }) {
   const users = useApi<User[]>("/api/users", "users");
   const roles = useApi<Role[]>("/api/roles");
-  const [open, setOpen] = useState<User | "new">();
+  const [open, setOpen] = useState<"new">();
   const [removing, setRemoving] = useState<User>();
+  const id = path.slice(7), chosen = users.data?.find((u) => u.id === id); // /users/ID opens that person's settings
+  const close = () => { setOpen(undefined); if (id) go("/users"); };
   const roleName = (id: string) => roles.data?.find((r) => r.id === id)?.name ?? id;
   return (
     <>
@@ -24,11 +26,12 @@ export function Users({ me }: { me: User }) {
         {users.data?.map((u) => (
           <li key={u.id}>
             <div><strong>{person(u.username, u.name)}</strong>{u.id === me.id && <span className="muted"> (you)</span>}<br /><span className="muted">{roleName(u.role)}{u.twoFactor && ", two-step sign-in"}{u.disabled && ", turned off"}</span>{u.email && <><br /><span className="muted">{u.email}</span></>}</div>
-            <div className="buttons"><button disabled={!roles.data} onClick={() => setOpen(u)} aria-label={`Edit ${u.username}`}>Edit</button>{u.id !== me.id && <button onClick={() => setRemoving(u)} aria-label={`Remove ${u.username}`}>Remove</button>}</div>
+            <div className="buttons"><button disabled={!roles.data} onClick={() => go(`/users/${u.id}`)} aria-label={`Edit ${u.username}`}>Edit</button>{u.id !== me.id && <button onClick={() => setRemoving(u)} aria-label={`Remove ${u.username}`}>Remove</button>}</div>
           </li>
         ))}
       </ul>
-      {open && roles.data && <UserForm user={open === "new" ? undefined : open} self={open !== "new" && open.id === me.id} roles={roles.data} onClose={() => setOpen(undefined)} onSaved={() => { setOpen(undefined); void users.reload(); }} />}
+      {id && users.data && !chosen && <Problem>This person's account no longer exists.</Problem>}
+      {(open || chosen) && roles.data && <UserForm key={chosen?.id} user={chosen} self={chosen?.id === me.id} roles={roles.data} onClose={close} onSaved={() => { close(); void users.reload(); }} />}
       {removing && <Confirm title={`Remove ${removing.username}?`} text="They'll be signed out and won't be able to sign in again. Their past activity stays in the history." action="Remove user"
         onConfirm={async () => { await api("DELETE", `/api/users/${removing.id}`); await users.reload(); }} onClose={() => setRemoving(undefined)} />}
     </>
@@ -58,7 +61,7 @@ function UserForm({ user, self, roles, onClose, onSaved }: { user?: User; self: 
     onSaved();
   };
   return (
-    <Dialog title={user ? `Edit ${user.username}` : "Add a user"} onClose={onClose}>
+    <Dialog title={user ? `Edit ${user.username}` : "Add a User"} onClose={onClose}>
       <form noValidate onSubmit={act.submit(save)}>
         {!user && <Input label="Username" value={username} onChange={setUsername} error={act.fields.username} autoFocus />}
         <Input label="Name" value={name} onChange={setName} error={act.fields.name} help="Optional. Shown with the username in the activity log." />

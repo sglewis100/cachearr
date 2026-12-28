@@ -6,11 +6,11 @@ import { AdapterField, Check, Confirm, Dialog, HealthNote, Input, moment, Proble
 
 // Several services of a kind can work side by side, unless there's only one to choose from.
 const kinds: { kind: string; path: string; tab?: string; title: string; about: string; add: string; one?: boolean }[] = [
-  { kind: "debrid", path: "/services", tab: "Debrid", title: "Debrid services", about: "TorBox is asked what it has cached. Real-Debrid and AllDebrid can't say, so Cachearr tries the best few releases there. Each one also needs a mount.", add: "Add debrid service" },
-  { kind: "metadata", path: "/services/details", title: "Movie details", about: "Titles, release dates and artwork.", add: "Add TMDB", one: true },
+  { kind: "debrid", path: "/services", tab: "Debrid", title: "Debrid Services", about: "TorBox is asked what it has cached. Real-Debrid and AllDebrid can't say, so Cachearr tries the best few releases there. Each one also needs a mount.", add: "Add debrid service" },
+  { kind: "metadata", path: "/services/details", title: "Movie Details", about: "Titles, release dates and artwork.", add: "Add TMDB", one: true },
   { kind: "indexer", path: "/services/indexers", title: "Indexers", about: "Where Cachearr searches for releases.", add: "Add Prowlarr", one: true },
   { kind: "mount", path: "/services/mounts", title: "Mounts", about: "Show cached releases as files that your media server can play. TorBox's own WebDAV is needed for Usenet releases.", add: "Add mount" },
-  { kind: "media_server", path: "/services/media-servers", title: "Media servers", about: "Told about each new title as soon as it's linked, and asked what's playing before a file is replaced.", add: "Add media server" },
+  { kind: "media_server", path: "/services/media-servers", title: "Media Servers", about: "Told about each new title as soon as it's linked, and asked what's playing before a file is replaced.", add: "Add media server" },
   { kind: "notifier", path: "/services/notifications", title: "Notifications", about: "Tell you or your group what happens. Each one can send different events.", add: "Add notification service" },
 ];
 

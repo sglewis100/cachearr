@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { api, message, useApi, type Activity as Item } from "./api";
+import { api, message, useApi, type Activity as Item, type User } from "./api";
 import { Choice, Input, moment, Problem, useAction } from "./ui";
-import { actionsOf, activityKinds, person, searchWords, words } from "./words";
+import { Line } from "./log";
+import { can } from "./movies";
+import { actionsOf, activityKinds, person, searchWords } from "./words";
 
 const none = { text: "", who: "", kind: "", when: "", from: "", to: "" };
 const seconds = (local: string) => (local ? Math.floor(new Date(local).getTime() / 1000) || 0 : 0);
@@ -12,7 +14,7 @@ const query = (f: typeof none, before = 0) => ({
   from: f.when === "own" ? seconds(f.from) : f.when ? Math.floor(Date.now() / 1000) - Number(f.when) * 3600 : 0, to: f.when === "own" && f.to ? seconds(f.to) + 59 : 0,
 });
 
-export function Activity() {
+export function Activity({ me, go }: { me: User; go: (p: string) => void }) {
   const people = useApi<{ username: string; name: string }[]>("/api/activity/people");
   const [f, setF] = useState(none);
   const [list, setList] = useState<Item[]>();
@@ -46,7 +48,7 @@ export function Activity() {
         {filtered && list && <div className="browse-count"><p role="status" className="muted">{list.length ? `${end ? list.length : `Latest ${list.length}`} matching ${list.length === 1 ? "entry" : "entries"}` : "Nothing matches."}</p><button onClick={() => setF(none)}>Clear filters</button></div>}
       </section>
       {(error || people.error) && <Problem>{error || people.error}</Problem>}
-      {!!list?.length && <ul className="rows">{list.map((e) => <li key={e.id}><span><strong>{person(e.actor, e.actorName)}</strong> {words[e.action]?.(e) ?? `${e.action} ${e.subject}`}</span><time className="muted">{moment(e.at)}</time></li>)}</ul>}
+      {!!list?.length && <ul className="rows">{list.map((e) => <li key={e.id}><Line e={e} users={can(me, "users.manage")} titles go={go} /><time className="muted">{moment(e.at)}</time></li>)}</ul>}
       {act.error && <Problem>{act.error}</Problem>}
       {!end && list && <button className="after" disabled={act.busy} onClick={() => act.run(async () => {
         const n = turn.current, next = await find(list.at(-1)!.id);

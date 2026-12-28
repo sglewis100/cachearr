@@ -53,6 +53,17 @@ func TestFindActivity(t *testing.T) {
 			t.Errorf("%d: got %s, want %s", n, got, c.want)
 		}
 	}
+	// Only people who are still there can be linked to, and never Cachearr itself.
+	_, text := admin.do("POST", "/api/activity/search", events.Filter{})
+	var l []events.Event
+	if err := json.Unmarshal([]byte(text), &l); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range l {
+		if gone := e.Actor == "gone" || e.Actor == events.System; gone != (e.ActorID == "") || e.Title != "" || (e.Action == "user.created") != (e.SubjectID != "") {
+			t.Errorf("%+v", e)
+		}
+	}
 	if _, x := admin.do("GET", "/api/activity/people", nil); !strings.Contains(x, `"gone"`) || !strings.Contains(x, `"Cachearr"`) {
 		t.Error(x)
 	}

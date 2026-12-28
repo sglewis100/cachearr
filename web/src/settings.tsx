@@ -7,8 +7,8 @@ import { Choice, Input, PathInput, Problem, Tabs, useAction } from "./ui";
 import { same, SaveLine, useUnsaved } from "./unsaved";
 
 const tabs = [
-  { path: "/settings", name: "Library" }, { path: "/settings/profiles", name: "Quality profiles" },
-  { path: "/settings/requests", name: "Requests" }, { path: "/settings/links", name: "Links in notifications" },
+  { path: "/settings", name: "Library" }, { path: "/settings/profiles", name: "Quality Profiles" },
+  { path: "/settings/requests", name: "Requests" }, { path: "/settings/links", name: "Links in Notifications" },
 ];
 
 export function Settings({ path, go }: { path: string; go: (p: string) => void }) {
@@ -72,7 +72,7 @@ function Address() {
   useUnsaved(dirty, save);
   return (
     <section>
-      <h2>Links in notifications</h2>
+      <h2>Links in Notifications</h2>
       {error && <Problem>{error}</Problem>}
       {value !== undefined && <form className="narrow" noValidate onSubmit={(e) => { e.preventDefault(); void save(); }}>
         <Input label="Cachearr's address" value={value} onChange={setTyped} error={act.fields.address} help={<>What people type to open Cachearr, such as https://cachearr.example.com. Leave it empty for messages without links.{!value && <> This page is open at {location.origin}.</>}</>} />

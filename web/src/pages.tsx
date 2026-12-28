@@ -86,7 +86,7 @@ export function Home({ me, go }: { me: User; go: (p: string) => void }) {
       )}
       {coming.length > 0 && (
         <section>
-          <h2>Coming up</h2>
+          <h2>Coming Up</h2>
           <ul className="rows">{coming.map((e) => <li key={e.id}><span><a href={`/shows/${e.id}`} onClick={(x) => { if (x.metaKey || x.ctrlKey || x.shiftKey) return; x.preventDefault(); go(`/shows/${e.id}`); }}>{e.show}</a> {code(e)}</span><time className="muted">{date(e.aired)}</time></li>)}</ul>
         </section>
       )}
@@ -113,9 +113,9 @@ function ServiceSummary({ go }: { go: (p: string) => void }) {
   const trouble = active.filter((i) => i.health.state === "warning" || i.health.state === "error");
   return (
     <>
-      {trouble.length > 0 && <section><h2>Needs attention</h2>{trouble.map((i) => <div className="attention" key={i.id}><h3>{i.name}</h3><HealthNote health={i.health} /></div>)}</section>}
+      {trouble.length > 0 && <section><h2>Needs Attention</h2>{trouble.map((i) => <div className="attention" key={i.id}><h3>{i.name}</h3><HealthNote health={i.health} /></div>)}</section>}
       <section>
-        <h2>Service health</h2>
+        <h2>Service Health</h2>
         <ul className="rows">{data.map((i) => <li key={i.id}><strong>{i.name}</strong><StatusMark state={i.health.state} off={!i.enabled} /></li>)}</ul>
         <button onClick={() => go("/services")}>Manage services</button>
       </section>
@@ -177,7 +177,7 @@ export function Personal({ me, status, onMe, onStatus }: { me: User; status: Sta
       <header className="head"><div><h1>Profile</h1></div></header>
       {error && <Problem>{error}</Problem>}
       <section>
-        <h2>About you</h2>
+        <h2>About You</h2>
         <form className="narrow" noValidate onSubmit={(e) => { e.preventDefault(); void save(); }}>
           <Input label="Name" value={name} onChange={setName} autoComplete="name" error={about.fields.name} help={`Optional. Shown with your username, ${me.username}, in the activity log.`} />
           <Input label="Email address" type="email" value={email} onChange={setEmail} autoComplete="email" error={about.fields.email} help="Optional. For the notifications below. Only you and admins can see it." />
@@ -191,7 +191,7 @@ export function Personal({ me, status, onMe, onStatus }: { me: User; status: Sta
         <AppearancePicker legend="Your appearance" value={mine} onChange={pick} fallback={status.appearance} />
         {(me.mode || me.skin) && <button onClick={() => pick({ mode: "", skin: "" })}>Use the default</button>}
       </section>
-      {me.permissions?.includes("system.manage") && <section><h2>Default for everyone</h2><p className="muted">Used on the sign-in page, and for people who haven't chosen their own.</p><AppearancePicker legend="Default appearance" value={status.appearance} onChange={pickDefault} /></section>}
+      {me.permissions?.includes("system.manage") && <section><h2>Default for Everyone</h2><p className="muted">Used on the sign-in page, and for people who haven't chosen their own.</p><AppearancePicker legend="Default appearance" value={status.appearance} onChange={pickDefault} /></section>}
       <MyNotices me={me} />
       <TwoFactor me={me} onMe={onMe} />
       <section>

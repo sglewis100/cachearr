@@ -92,7 +92,7 @@ function AddShow({ profile: start, pick, go, onClose }: { profile: string; pick?
       </Dialog>
     );
   return (
-    <Dialog key="find" title="Add a show" onClose={onClose}>
+    <Dialog key="find" title="Add a Show" onClose={onClose}>
       <form onSubmit={act.submit(async () => { if (q.trim()) setFound(await api("GET", `/api/lookup/shows?q=${encodeURIComponent(q.trim())}`)); })}>
         <Input label="Title" value={q} onChange={setQ} help="Add the year it started to narrow it down." autoFocus />
         {act.error && <Problem>{act.error}</Problem>}
@@ -109,7 +109,7 @@ function AddShow({ profile: start, pick, go, onClose }: { profile: string; pick?
 
 const marks: Record<Episode["status"], [string, string]> = { ready: ["Ready", "ok"], missing: ["Looking", "warning"], unaired: ["Not aired yet", "unknown"], skipped: ["Not wanted", "unknown"], old: ["Not kept", "unknown"] };
 
-type Shared = { show: string; keep: number; target: number; season: Season; manage: boolean; look: Look; reload: () => Promise<unknown> };
+type Shared = { show: string; keep: number; target: number; season: Season; manage: boolean; me: User; go: (p: string) => void; look: Look; reload: () => Promise<unknown> };
 
 // The search button for a season (number 0) or an episode, with its progress and outcome beside it,
 // and what it found.
@@ -153,7 +153,7 @@ function Search({ show, season, manage, look, reload, number, searchedAt, label,
       {viewing && <Preview what={code({ season: season.number, number })} path={`/api/shows/${show}`} query={`?season=${season.number}&episode=${number}`} busy={busy} onWrong={() => fix(true)} onClose={() => setViewing(false)} />}
       {fixing && <Fix what={code({ season: season.number, number })} onFix={fix} onClose={() => setFixing(false)} />}
       {act.error && <Problem>{act.error}</Problem>}
-      {open && <Dialog read title={`Search results for ${number ? code({ season: season.number, number }) : seasonName(season.number)}`} onClose={() => setOpen(false)}>
+      {open && <Dialog read title={`Search Results for ${number ? code({ season: season.number, number }) : seasonName(season.number)}`} onClose={() => setOpen(false)}>
         <div role="status" className="progress">{progress}</div>
         <Results {...{ show, manage, copy, busy }} list={number ? [] : season.episodes} season={season.number} number={number} pending={starting || working ? asked?.hash : undefined} onUse={setUse} />
       </Dialog>}
@@ -231,11 +231,11 @@ function useOrder(key: string, usual: string) {
 }
 
 // What happened to a show, or to one episode, with a search and a sort.
-function History({ show, season = 0, number = 0 }: { show: string; season?: number; number?: number }) {
+function History({ show, me, go, season = 0, number = 0 }: { show: string; me: User; go: (p: string) => void; season?: number; number?: number }) {
   const { data, error } = useApi<Activity[]>(`/api/shows/${show}/history?season=${season}&episode=${number}`, "shows");
   if (error) return <Problem>{error}</Problem>;
   if (!data) return null;
-  return <Log entries={data} />;
+  return <Log entries={data} me={me} go={go} />;
 }
 
 function EpisodeRow({ e, ...shared }: Shared & { e: Episode }) {
@@ -265,8 +265,8 @@ function EpisodeRow({ e, ...shared }: Shared & { e: Episode }) {
         {manage && <Check label="Get this episode" checked={on} onChange={(wanted) => { if (wanted ? e.older : kept && e.copy) setAsking(true); else void act.run(() => want(wanted)); }} />}
         {act.error && <Problem>{act.error}</Problem>}
         <Search {...shared} number={e.number} searchedAt={e.searchedAt} label="Search now" note={e.note} copy={e.copy} canSearch={!e.older && e.airAt !== 0 && e.airAt * 1000 <= Date.now()} />
-        {e.copy && <details><summary>Current file</summary><p className="release">{e.copy.title}</p><p className="muted">{gb(e.copy.size)} on {e.copy.service}, linked {moment(e.copy.linkedAt)}{e.copy.manual ? ", chosen by hand" : ", the best match when it was linked"}</p><FileState copy={e.copy} /><BackupList backups={e.backups} /><Points points={e.copy.points} score={e.copy.score} />{e.better && <p className="muted">Good enough is {target} points, so a better release may replace this one.</p>}</details>}
-        <section><h3>History</h3><History show={show} season={e.season} number={e.number} /></section>
+        {e.copy && <details><summary>Current File</summary><p className="release">{e.copy.title}</p><p className="muted">{gb(e.copy.size)} on {e.copy.service}, linked {moment(e.copy.linkedAt)}{e.copy.manual ? ", chosen by hand" : ", the best match when it was linked"}</p><FileState copy={e.copy} /><BackupList backups={e.backups} /><Points points={e.copy.points} score={e.copy.score} />{e.better && <p className="muted">Good enough is {target} points, so a better release may replace this one.</p>}</details>}
+        <section><h3>History</h3><History show={show} me={shared.me} go={shared.go} season={e.season} number={e.number} /></section>
         {asking && (on
           ? <Confirm title="Stop keeping this episode?" text={`${code(e)} will no longer be kept on purpose. If it's older than the ${latest}, Cachearr will remove it from your library. Nothing is deleted from your debrid account.`} action="Stop keeping it" onConfirm={() => want(false)} onClose={() => setAsking(false)} />
           : <Confirm title="Keep this older episode?" text={`This show keeps only its ${latest}, and ${code(e)} is older. Cachearr will ${e.copy ? "keep it" : "get it and keep it"} until you untick this box. It doesn't count toward the ${latest}.`} action={e.copy ? "Always keep it" : "Get and keep it"} plain onConfirm={() => want(true)} onClose={() => setAsking(false)} />)}
@@ -354,17 +354,17 @@ export function ShowPage({ id, me, go }: { id: string; me: User; go: (p: string)
         </div>
       </div>
       <section><div className="between"><h2>Seasons</h2>{s.seasons.length > 1 && <Choice label="Seasons Sort" value={order} onChange={setOrder} options={orders} />}</div>
-        {s.seasons.length ? <ul className="seasons">{inOrder(s.seasons, order).map((x) => <SeasonBlock key={x.number} show={id} keep={s.keep} target={s.target} season={x} manage={manage} look={s.look} reload={reload} start={x.number === latest} />)}</ul> : <p className="muted">TMDB doesn't list any episodes yet. Cachearr checks twice a day.</p>}
+        {s.seasons.length ? <ul className="seasons">{inOrder(s.seasons, order).map((x) => <SeasonBlock key={x.number} show={id} keep={s.keep} target={s.target} season={x} manage={manage} me={me} go={go} look={s.look} reload={reload} start={x.number === latest} />)}</ul> : <p className="muted">TMDB doesn't list any episodes yet. Cachearr checks twice a day.</p>}
         <p className="help">Exact air times come from <a href="https://www.tvmaze.com" target="_blank" rel="noreferrer">TVmaze</a>.</p>
       </section>
       {!!i.cast?.length && <section><h2>Cast</h2><ul className="cast">{i.cast.map((p, n) => <li key={n}><Face photo={p.photo} /><span><strong>{p.name}</strong>{p.role && <span className="muted">{p.role}</span>}</span></li>)}</ul></section>}
-      {!!related.data?.length && <section><h2>You might also like</h2><ul className="shelf">{related.data.map((x) => (
+      {!!related.data?.length && <section><h2>You Might Also Like</h2><ul className="shelf">{related.data.map((x) => (
         <li key={x.tmdbId}><Poster info={x} size="w185" /><strong>{x.title}</strong><span className="muted">{x.year || "No date yet"}</span>
           {x.id ? <button aria-label={`Open ${x.title}`} onClick={() => go(`/shows/${x.id}`)}>Open</button> : verb && <button aria-label={`${verb} ${x.title}`} onClick={() => setAdding(x)}>{verb}</button>}</li>
       ))}</ul></section>}
       {related.error && <p className="muted">Recommendations aren't available right now. {related.error}</p>}
       {!!i.keywords?.length && <section><h2>Keywords</h2><ul className="tags">{i.keywords.map((k) => <li key={k}>{k}</li>)}</ul></section>}
-      {history && <Dialog read title={`History of ${i.title}`} onClose={() => setHistory(false)}><History show={id} /></Dialog>}
+      {history && <Dialog read title={`History of ${i.title}`} onClose={() => setHistory(false)}><History show={id} me={me} go={go} /></Dialog>}
       {adding && (manage ? <AddShow pick={adding} profile={set.data?.profile ?? s.profile} go={go} onClose={() => { setAdding(undefined); void related.reload(); }} /> : <Ask kind="show" pick={adding} go={go} onClose={() => setAdding(undefined)} />)}
       {trimming > 0 && keep !== undefined && <Confirm title={`Keep only the latest ${plural(keep, "episode")}?`} text={`Cachearr will remove ${plural(trimming, "older episode")} of ${i.title} from your library now, and older ones from then on as new ones arrive, watched or not. Nothing is deleted from your debrid account.`} action={`Remove ${plural(trimming, "episode")}`}
         onConfirm={async () => { await api("PATCH", `/api/shows/${id}`, { keep }); setKeep(undefined); await reload(); }} onClose={() => setTrimming(0)} />}
