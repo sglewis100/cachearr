@@ -39,6 +39,8 @@ type Way struct {
 	Enabled    bool           `json:"enabled"`
 	Trouble    string         `json:"trouble"`
 	SentAt     int64          `json:"sentAt"`
+	Waiting    int            `json:"waiting"`
+	NextAt     int64          `json:"nextAt"`
 
 	values adapter.Values
 	broken error

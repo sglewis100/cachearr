@@ -34,42 +34,55 @@ var shared = []Kind{
 	{"requested", "Someone requests a title", "Requests", true, auth.ApproveRequests},
 	{"approved", "A request is approved", "Requests", false, auth.ApproveRequests},
 	{"declined", "A request is declined", "Requests", false, auth.ApproveRequests},
+	{"withdrawn", "Someone takes back a request", "Requests", false, auth.ApproveRequests},
 	{"ready", "Something is ready to watch", "Library", true, auth.ViewLibrary},
+	{"added", "Someone adds a title", "Library", false, auth.ManageLibrary},
+	{"removed", "Someone removes a title", "Library", true, auth.ManageLibrary},
+	{"changed", "Someone changes a title", "Library", false, auth.ManageLibrary},
 	{"upgraded", "A file is replaced with a better one", "Library", false, auth.ManageLibrary},
 	{"switched", "A backup copy takes over", "Library", false, auth.ManageLibrary},
 	{"broken", "A file breaks", "Library", false, auth.ManageLibrary},
 	{"unrepaired", "No replacement is found for a broken file", "Library", true, auth.ManageLibrary},
 	{"missing", "Nothing is found after several searches", "Library", false, auth.ManageLibrary},
 	{"blocked", "A release is blocked for good", "Library", false, auth.ManageLibrary},
+	{"signed_in", "Someone signs in or out", "People", false, auth.ManageUsers},
+	{"account", "Someone's account changes", "People", false, auth.ManageUsers},
 	{"paused", "Repairs pause because too much failed at once", "System", true, auth.ManageLibrary},
 	{"service_down", "A service stops working", "System", true, auth.ManageIntegrations},
 	{"service_up", "A service works again", "System", true, auth.ManageIntegrations},
 	{"expiring", "A debrid plan is about to end", "System", true, auth.ManageIntegrations},
+	{"settings", "Someone changes settings or services", "System", false, auth.ManageSystem},
 }
 
 // item is one piece of news.
 type item struct {
 	kind, title, text, path string
 	user                    string // the one person it's for, or empty
+	by                      string // who's behind it, as in "Added by Sam", unless the title says so
+	doer                    string // the username of the person whose own act it is
 }
 
 type event struct {
 	id, at                              int64
 	actor, action, subject, detail, ref string
+	actorName, subjectName              string
 }
 
 // News from the library reads the same for movies and shows.
-var library = map[string]struct{ kind, title string }{
-	"linked":        {"ready", "%s is ready to watch"},
-	"upgraded":      {"upgraded", "%s has a better file"},
-	"switched":      {"switched", "%s switched to its backup copy"},
-	"broken":        {"broken", "The file of %s is broken"},
-	"repair_failed": {"unrepaired", "No replacement found yet for %s"},
-	"not_found":     {"missing", "Nothing found yet for %s"},
+var library = map[string]struct{ kind, title, by string }{
+	"linked":        {"ready", "%s is ready to watch", "Chosen"},
+	"upgraded":      {"upgraded", "%s has a better file", "Replaced"},
+	"switched":      {"switched", "%s switched to its backup copy", "Switched"},
+	"broken":        {"broken", "The file of %s is broken", "Found"},
+	"repair_failed": {"unrepaired", "No replacement found yet for %s", ""},
+	"not_found":     {"missing", "Nothing found yet for %s", ""},
 }
 
 // read turns an event into news, often none.
 func (s *Service) read(ctx context.Context, tx *sql.Tx, e event) ([]item, error) {
+	if out := did(e); out != nil {
+		return out, nil
+	}
 	area, what, _ := strings.Cut(e.action, ".")
 	switch area {
 	case "movie", "show":
@@ -77,7 +90,14 @@ func (s *Service) read(ctx context.Context, tx *sql.Tx, e event) ([]item, error)
 		if !ok {
 			return nil, nil
 		}
-		out := []item{{kind: x.kind, title: fmt.Sprintf(x.title, e.subject), text: e.detail, path: "/" + area + "s/" + e.ref}}
+		by := x.by + " by " + e.who()
+		if x.by == "" || x.kind == "ready" && e.actor == events.System {
+			var err error
+			if by, err = origin(ctx, tx, e.ref); err != nil {
+				return nil, err
+			}
+		}
+		out := []item{{kind: x.kind, title: fmt.Sprintf(x.title, e.subject), text: e.detail, path: "/" + area + "s/" + e.ref, by: by}}
 		if x.kind != "ready" {
 			return out, nil
 		}
@@ -89,7 +109,7 @@ func (s *Service) read(ctx context.Context, tx *sql.Tx, e event) ([]item, error)
 	case "request":
 		return s.readRequest(ctx, tx, what, e)
 	case "integration":
-		at := item{path: "/settings/services", text: e.detail}
+		at := item{path: "/settings/services", text: e.detail, by: "Noticed by " + e.who()}
 		switch what {
 		case "health_error":
 			at.kind, at.title = "service_down", e.subject+" has a problem"
@@ -111,13 +131,17 @@ func (s *Service) read(ctx context.Context, tx *sql.Tx, e event) ([]item, error)
 	case "health":
 		switch what {
 		case "paused":
-			return []item{{kind: "paused", title: "Repairs are paused", text: e.detail + " Something bigger is probably wrong, such as a mount that's down, so Cachearr is leaving your files alone.", path: "/files"}}, nil
-		case "recovered":
-			return []item{{kind: "paused", title: "Repairs started again", text: "The files can be read again.", path: "/files"}}, nil
+			return []item{{kind: "paused", title: "Repairs are paused", text: e.detail + " Something bigger is probably wrong, such as a mount that's down, so Cachearr is leaving your files alone.", path: "/files", by: "Paused by " + e.who()}}, nil
+		case "recovered", "resumed":
+			text := "The files can be read again."
+			if what == "resumed" {
+				text = ""
+			}
+			return []item{{kind: "paused", title: "Repairs started again", text: text, path: "/files", by: "Started again by " + e.who()}}, nil
 		}
 	case "release":
 		if what == "blocked" {
-			return []item{{kind: "blocked", title: "A release is blocked", text: e.subject + ": " + e.detail, path: "/files"}}, nil
+			return []item{{kind: "blocked", title: "A release is blocked", text: e.subject + ": " + e.detail, path: "/files", by: "Blocked by " + e.who()}}, nil
 		}
 	}
 	return nil, nil
@@ -177,7 +201,7 @@ func (s *Service) readRequest(ctx context.Context, tx *sql.Tx, what string, e ev
 	case "approved":
 		var out []item
 		if e.actor != events.System {
-			out = append(out, item{kind: "approved", title: full + " is approved", text: "Requested by " + name + ", approved by " + e.actor + ".", path: "/requests"})
+			out = append(out, item{kind: "approved", title: full + " is approved", text: "Requested by " + name + ", approved by " + e.who() + ".", path: "/requests"})
 		}
 		if there { // it was already watchable, so there's no more news to wait for
 			if _, err := s.arrived(ctx, tx, titleID); err != nil {
@@ -186,7 +210,7 @@ func (s *Service) readRequest(ctx context.Context, tx *sql.Tx, what string, e ev
 			return append(out, item{kind: mine + "ready", title: e.subject + " is ready to watch", text: arrival(kind), path: "/" + kind + "s/" + titleID, user: user}), nil
 		}
 		if e.actor != events.System && e.actor != username {
-			out = append(out, item{kind: mine + "approved", title: "Your request for " + full + " is approved", text: "Cachearr is looking for it now.", path: "/requests", user: user})
+			out = append(out, item{kind: mine + "approved", title: "Your request for " + full + " is approved", text: "Cachearr is looking for it now.", path: "/requests", user: user, by: "Approved by " + e.who()})
 		}
 		return out, nil
 	case "declined":
@@ -194,9 +218,9 @@ func (s *Service) readRequest(ctx context.Context, tx *sql.Tx, what string, e ev
 		if e.detail != "" {
 			text = "Reason: " + e.detail
 		}
-		out := []item{{kind: "declined", title: full + " is declined", text: strings.TrimSpace("Requested by " + name + ", declined by " + e.actor + ". " + text), path: "/requests"}}
+		out := []item{{kind: "declined", title: full + " is declined", text: strings.TrimSpace("Requested by " + name + ", declined by " + e.who() + ". " + text), path: "/requests"}}
 		if e.actor != username {
-			out = append(out, item{kind: mine + "declined", title: "Your request for " + full + " is declined", text: text, path: "/requests", user: user})
+			out = append(out, item{kind: mine + "declined", title: "Your request for " + full + " is declined", text: text, path: "/requests", user: user, by: "Declined by " + e.who()})
 		}
 		return out, nil
 	}

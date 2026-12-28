@@ -4,14 +4,14 @@ import { AppearancePicker } from "./pages";
 import { RequestSettings } from "./requests";
 import { Quality } from "./movies";
 import { Profiles } from "./profiles";
-import { Choice, Input, PathInput, Problem, Tabs, useAction } from "./ui";
+import { Choice, PathInput, Problem, Tabs, useAction } from "./ui";
 import type { Appearance } from "./skins";
 import { same, SaveLine, useUnsaved } from "./unsaved";
 
 const tabs = [
   { path: "/settings", name: "Library" }, { path: "/settings/services", name: "Services" }, { path: "/settings/users", name: "Users" },
   { path: "/settings/profiles", name: "Quality Profiles" }, { path: "/settings/requests", name: "Requests" },
-  { path: "/settings/home", name: "Home" }, { path: "/settings/theme", name: "Theme" }, { path: "/settings/links", name: "Links" },
+  { path: "/settings/home", name: "Home" }, { path: "/settings/theme", name: "Theme" },
 ];
 
 const tabOf = (path: string) => tabs.find((t) => t.path === path || (t.path !== "/settings" && path.startsWith(t.path + "/")))?.path ?? "/settings";
@@ -31,7 +31,6 @@ export function Settings({ path, status, onStatus }: { path: string; status: Sta
       {now === "/settings" && <Library />}
       {now === "/settings/profiles" && <Profiles />}
       {now === "/settings/requests" && <RequestSettings />}
-      {now === "/settings/links" && <Address />}
       {now === "/settings/home" && <HomeLayout />}
       {now === "/settings/theme" && <Theme {...{ status, onStatus }} />}
     </>
@@ -127,29 +126,6 @@ function Theme({ status, onStatus }: { status: Status; onStatus: (s: Status) => 
       <AppearancePicker legend="Default theme" value={status.appearance} onChange={pick} />
       <p role="status">{state?.saving ? <><span className="spinner" aria-hidden="true" />Saving.</> : state && !state.error && "Saved."}</p>
       {state?.error && <Problem>{state.error}</Problem>}
-    </section>
-  );
-}
-
-// Where people open Cachearr, so messages can link to it.
-function Address() {
-  const { data, error } = useApi<{ address: string }>("/api/settings/address");
-  const [typed, setTyped] = useState<string>();
-  const [kept, setKept] = useState<string>();
-  const [saved, setSaved] = useState(false);
-  const act = useAction();
-  const old = kept ?? data?.address, value = typed ?? old, dirty = value !== old;
-  const save = () => act.run(async () => { const a = (await api<{ address: string }>("PUT", "/api/settings/address", { address: value })).address; setKept(a); setTyped(a); setSaved(true); });
-  useUnsaved(dirty, save);
-  return (
-    <section>
-      <h2>Links in Notifications</h2>
-      {error && <Problem>{error}</Problem>}
-      {value !== undefined && <form className="narrow" noValidate onSubmit={(e) => { e.preventDefault(); void save(); }}>
-        <Input label="Cachearr's address" value={value} onChange={setTyped} error={act.fields.address} help={<>What people type to open Cachearr, such as https://cachearr.example.com. Leave it empty for messages without links.{!value && <> This page is open at {location.origin}.</>}</>} />
-        {act.error && <Problem>{act.error}</Problem>}
-        <SaveLine dirty={dirty} saved={saved} busy={act.busy} />
-      </form>}
     </section>
   );
 }

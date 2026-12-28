@@ -3,7 +3,7 @@ import { api, useApi, type Adapter, type Health, type Integration, type LibraryS
 import { servicePage, SetupNote } from "./movies";
 import { anotherDecypharr, MountUse, type Start } from "./mounts";
 import { ConnectBazarr } from "./subtitles";
-import { ChannelDialog, TestButton, type Channels } from "./notices";
+import { Address, ChannelDialog, TestButton, type Channels } from "./notices";
 import { AdapterField, Check, Confirm, Dialog, HealthNote, Input, moment, Problem, StatusMark, Tabs, useAction } from "./ui";
 
 // Several services of a kind can work side by side, unless there's only one to choose from.
@@ -25,7 +25,7 @@ export function Services({ me, path, go }: { me: User; path: string; go: (p: str
   const [open, setOpen] = useState<{ adapter: Adapter; saved?: Integration; start?: Start } | { pick: string }>();
   const [removing, setRemoving] = useState<Integration>();
   const [choosing, setChoosing] = useState<Integration>();
-  const notices = useApi<Channels>("/api/notifications", "integrations");
+  const notices = useApi<Channels>("/api/notifications", "integrations notices");
   const act = useAction();
   const of = (kind: string) => list.data?.filter((i) => i.kind === kind) ?? [];
   const move = (kind: string, n: number, by: number) => act.run(async () => {
@@ -74,6 +74,7 @@ export function Services({ me, path, go }: { me: User; path: string; go: (p: str
           {k.kind === "mount" && find("decypharr") && <MountUse saved={of("mount")} onOwn={(start) => setOpen({ adapter: find("decypharr")!, start })} />}
         </section>
       ))}
+      {now.kind === "notifier" && <Address />}
       {open && "pick" in open && (
         <Dialog title={kinds.find((k) => k.kind === open.pick)!.add} onClose={() => setOpen(undefined)}>
           <div className="picker">
@@ -96,8 +97,8 @@ function Notices({ channel: c, on }: { channel?: Channels["channels"][number]; o
   if (!c.shared) return <p className="muted">Only writes to people at their own address. To try it, send yourself a test from My Profile. To send to a shared address too, add one under Edit.</p>;
   return (
     <>
-      {c.trouble ? <div className="note error"><strong>The last message couldn't be sent.</strong><p>{c.trouble}{c.waiting > 0 && " Cachearr will try again."}</p></div>
-        : (c.sentAt > 0 || c.waiting > 0) && <p className="muted">{c.sentAt > 0 && `Last message ${moment(c.sentAt)}. `}{c.waiting > 0 && `${c.waiting} waiting to be sent.`}</p>}
+      {c.trouble ? <div className="note error"><strong>The last message couldn't be sent.</strong><p>{c.trouble}{c.waiting > 0 && ` Cachearr tries again ${moment(c.nextAt)}.`}</p></div>
+        : (c.sentAt > 0 || c.waiting > 0) && <p className="muted">{c.sentAt > 0 && `Last message ${moment(c.sentAt)}. `}{c.waiting > 0 && `${c.waiting} waiting, to be sent ${moment(c.nextAt)}.`}</p>}
       {on && <TestButton plain path={`/api/notifications/${c.id}/test`} />}
     </>
   );

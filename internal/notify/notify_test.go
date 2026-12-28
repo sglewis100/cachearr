@@ -438,6 +438,47 @@ func TestOwnServices(t *testing.T) {
 	}
 }
 
+// News that's still held back says where it's going and when, to those who may know.
+func TestInboxWaits(t *testing.T) {
+	r := setup(t)
+	ctx := t.Context()
+	boss, err := r.users.Setup(ctx, "boss", "long enough pass")
+	r.must(err)
+	fay, err := r.users.Create(ctx, "boss", "fay", "long enough pass", "full", auth.Details{})
+	r.must(err)
+	_, err = r.db.Exec("UPDATE users SET created_at=1")
+	r.must(err)
+	fay.Permissions = []auth.Permission{auth.ViewLibrary}
+	boss.Permissions = []auth.Permission{auth.ViewLibrary, auth.ManageIntegrations}
+	r.connect("ntfy", adapter.Values{"url": "http://ntfy", "topic": "house"})
+	r.event("M1", events.System, "movie.linked", "Sintel", "x")
+	r.must(r.Round(ctx))
+	look := func(u *auth.User) []Wait {
+		t.Helper()
+		x, err := r.Inbox(ctx, u)
+		r.must(err)
+		if len(x.Items) != 1 {
+			t.Fatalf("%+v", x.Items)
+		}
+		return x.Items[0].Waits
+	}
+	due := r.now.Add(gather).Unix()
+	if w := look(boss); len(w) != 1 || w[0].At != due || w[0].Name == "" {
+		t.Errorf("%+v, want %d", w, due)
+	}
+	if w := look(fay); len(w) != 0 {
+		t.Errorf("fay sees shared services: %+v", w)
+	}
+	_, err = r.db.Exec("UPDATE notices SET user_id=?,way='ntfy',integration_id=NULL", fay.ID)
+	r.must(err)
+	if w := look(fay); len(w) != 1 || w[0].Name != "your Ntfy" {
+		t.Errorf("%+v", w)
+	}
+	if w := look(boss); len(w) != 0 {
+		t.Errorf("the boss sees what fay gets: %+v", w)
+	}
+}
+
 func TestInbox(t *testing.T) {
 	r := setup(t)
 	ctx := t.Context()
@@ -489,5 +530,73 @@ func TestInbox(t *testing.T) {
 	r.must(r.Prune(ctx))
 	if len(titles(boss, 0)) != 0 {
 		t.Error("old news stays")
+	}
+}
+
+func TestNamesWhoDidIt(t *testing.T) {
+	r := setup(t)
+	ctx := t.Context()
+	boss, err := r.users.Setup(ctx, "boss", "long enough pass")
+	r.must(err)
+	sam, err := r.users.Create(ctx, "boss", "sam", "long enough pass", "limited", auth.Details{Name: "Sam Example"})
+	r.must(err)
+	r.must(r.Round(ctx))
+	_, err = r.db.Exec("DELETE FROM news; UPDATE users SET created_at=1")
+	r.must(err)
+	boss.Permissions = nil
+	for _, k := range slices.Concat(shared, personal) {
+		boss.Permissions = append(boss.Permissions, k.need)
+	}
+	sam.Permissions = []auth.Permission{auth.ViewLibrary, auth.CreateRequests}
+	_, err = r.db.Exec("INSERT INTO requests(id,user_id,kind,tmdb_id,title,year,poster,get,status,title_id,created_at) VALUES('R',?,'movie',1,'Elf',2003,'','','approved','M2',1)", sam.ID)
+	r.must(err)
+	for _, e := range [][5]string{
+		{"", "sam", "user.signed_in", "", ""},
+		{"", "boss", "user.password_reset", "sam", ""},
+		{"", "sam", "user.password_changed", "sam", ""},
+		{"M1", "boss", "movie.added", "Sintel", ""},
+		{"M1", events.System, "movie.linked", "Sintel", "x"},
+		{"M2", events.System, "movie.linked", "Elf", "x"},
+		{"M1", "boss", "movie.removed", "Sintel", ""},
+		{"R9", "sam", "request.withdrawn", "Up", ""},
+		{"", "boss", "integration.removed", "TorBox", ""},
+		{"M2", events.System, "movie.switched", "Elf", "x"},
+		{"S1", events.System, "show.trimmed", "24", "x"},
+	} {
+		r.event(e[0], e[1], e[2], e[3], e[4])
+	}
+	r.must(r.Round(ctx))
+	x, err := r.Inbox(ctx, boss)
+	r.must(err)
+	var got []string
+	for _, n := range slices.Backward(x.Items) {
+		if own := strings.HasPrefix(n.Title, "boss "); n.Read != own {
+			t.Errorf("%s: read is %v", n.Title, n.Read)
+		}
+		got = append(got, strings.Trim(n.Title+" / "+n.By, " /"))
+	}
+	want := []string{"Sam Example signed in", "boss set a new password for Sam Example", "Sam Example changed their password", "boss added Sintel",
+		"Sintel is ready to watch / Added by boss", "Elf is ready to watch / Requested by Sam Example", "boss removed Sintel",
+		"Sam Example took back a request for Up", "boss removed the service TorBox", "Elf switched to its backup copy / Switched by Cachearr"}
+	if !slices.Equal(got, want) {
+		t.Errorf("got  %q\nwant %q", got, want)
+	}
+	x, err = r.Inbox(ctx, sam)
+	r.must(err)
+	for _, n := range x.Items {
+		if n.By != "" {
+			t.Errorf("sam sees %s: %s", n.Title, n.By)
+		}
+	}
+	if len(x.Items) != 2 { // what's ready, once as his own
+		t.Errorf("%+v", x.Items)
+	}
+	m := compose([]notice{{title: "Elf is ready", text: "x", by: "Added by Sam"}}, "", r.now)
+	if m.Text != "x\nAdded by Sam." {
+		t.Errorf("%q", m.Text)
+	}
+	m = compose([]notice{{title: "Elf is ready", by: "Added by Sam"}, {title: "Up is ready"}}, "", r.now)
+	if m.Text != "• Elf is ready, added by Sam\n• Up is ready" {
+		t.Errorf("%q", m.Text)
 	}
 }

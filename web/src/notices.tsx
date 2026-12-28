@@ -5,7 +5,7 @@ import { AdapterField, Check, Confirm, Dialog, Input, moment, Problem, useAction
 
 export type NoticeKind = { id: string; label: string; group: string };
 export type NoticeOptions = { events: string[]; quiet: boolean; from: string; to: string; digest: boolean; at: string };
-export type Channels = { kinds: NoticeKind[]; channels: { id: string; options: NoticeOptions; shared: boolean; sentAt: number; trouble: string; waiting: number }[]; zone: string };
+export type Channels = { kinds: NoticeKind[]; channels: { id: string; options: NoticeOptions; shared: boolean; sentAt: number; trouble: string; waiting: number; nextAt: number }[]; zone: string };
 
 // Which events to send, and when.
 function NoticeForm({ kinds, options, zone, onSave, onClose }: { kinds: NoticeKind[]; options: NoticeOptions; zone: string; onSave: (o: NoticeOptions) => Promise<unknown>; onClose?: () => void }) {
@@ -32,7 +32,7 @@ function NoticeForm({ kinds, options, zone, onSave, onClose }: { kinds: NoticeKi
           <Check label="Send nothing during quiet hours" checked={o.quiet} onChange={(quiet) => set({ quiet })} />
           {o.quiet && <div className="times"><Input label="From" type="time" value={o.from} onChange={(from) => set({ from })} error={act.fields.from} /><Input label="Until" type="time" value={o.to} onChange={(to) => set({ to })} error={act.fields.to} /></div>}
         </>}
-        <p className="help">{o.digest || o.quiet ? `Times are in the server's time zone, ${zone}. ` : ""}{o.digest ? "" : "Things that happen within two minutes of each other arrive as one message."}</p>
+        <p className="help">{o.digest || o.quiet ? `Times are in the server's time zone, ${zone}. ` : ""}{o.digest ? "" : "Cachearr waits two minutes before sending, so things that happen close together arrive as one message. Tests are sent at once."}</p>
       </fieldset>
       {act.error && <Problem>{act.error}</Problem>}
       {onClose ? <div className="buttons"><button type="submit" className="primary" disabled={act.busy}>Save</button><button type="button" onClick={onClose}>Cancel</button></div> : <SaveLine dirty={dirty} saved={saved} busy={act.busy} />}
@@ -60,7 +60,7 @@ export function TestButton({ path, plain, onDone }: { path: string; plain?: bool
   );
 }
 
-type Way = { type: string; name: string; settings: Record<string, string>; secretsSet: string[]; enabled: boolean; trouble: string; sentAt: number };
+type Way = { type: string; name: string; settings: Record<string, string>; secretsSet: string[]; enabled: boolean; trouble: string; sentAt: number; waiting: number; nextAt: number };
 type Offer = { type: string; name: string; fields: Field[] };
 type Mine = { kinds: NoticeKind[]; options: NoticeOptions; available: boolean; zone: string; email: Way; ways: Way[]; offers: Offer[] };
 
@@ -94,6 +94,7 @@ function WayRow({ way, about, offer, reload, onEdit, onRemove }: { way: Way; abo
         <div className="muted">
           {about && <p>{about}</p>}
           {!way.enabled ? <p>Off.</p> : way.trouble ? <p className="problem">The last message didn't arrive: {way.trouble}</p> : way.sentAt > 0 && <p>Last sent {moment(way.sentAt)}.</p>}
+          {way.enabled && way.waiting > 0 && <p>{way.waiting} waiting, to be sent {moment(way.nextAt)}.</p>}
         </div>
         {act.error && <Problem>{act.error}</Problem>}
       </div>
@@ -106,7 +107,7 @@ function WayRow({ way, about, offer, reload, onEdit, onRemove }: { way: Way; abo
 }
 
 export function MyNotices({ me }: { me: User }) {
-  const { data, error, reload } = useApi<Mine>("/api/me/notifications");
+  const { data, error, reload } = useApi<Mine>("/api/me/notifications", "notices");
   const [open, setOpen] = useState<{ offer: Offer; saved?: Way }>();
   const [removing, setRemoving] = useState<Way>();
   useEffect(() => { void reload(); }, [me.email]);
@@ -129,6 +130,29 @@ export function MyNotices({ me }: { me: User }) {
       </>}
       {open && <WayDialog {...open} onClose={() => setOpen(undefined)} onSaved={() => { setOpen(undefined); void reload(); }} />}
       {removing && <Confirm title={`Remove ${removing.name}?`} text={`You'll no longer get notifications through ${removing.name}, and Cachearr forgets its key.`} action="Remove" onClose={() => setRemoving(undefined)} onConfirm={async () => { await api("DELETE", `/api/me/notifications/${removing.type}`); await reload(); }} />}
+    </section>
+  );
+}
+
+// Where people open Cachearr, so messages can link to it.
+export function Address() {
+  const { data, error } = useApi<{ address: string }>("/api/settings/address");
+  const [typed, setTyped] = useState<string>();
+  const [kept, setKept] = useState<string>();
+  const [saved, setSaved] = useState(false);
+  const act = useAction();
+  const old = kept ?? data?.address, value = typed ?? old, dirty = value !== old;
+  const save = () => act.run(async () => { const a = (await api<{ address: string }>("PUT", "/api/settings/address", { address: value })).address; setKept(a); setTyped(a); setSaved(true); });
+  useUnsaved(dirty, save);
+  return (
+    <section>
+      <h2>Links in Notifications</h2>
+      {error && <Problem>{error}</Problem>}
+      {value !== undefined && <form className="narrow" noValidate onSubmit={(e) => { e.preventDefault(); void save(); }}>
+        <Input label="Cachearr's address" value={value} onChange={setTyped} error={act.fields.address} help={<>What people type to open Cachearr, such as https://cachearr.example.com. Leave it empty for messages without links.{!value && <> This page is open at {location.origin}.</>}</>} />
+        {act.error && <Problem>{act.error}</Problem>}
+        <SaveLine dirty={dirty} saved={saved} busy={act.busy} />
+      </form>}
     </section>
   );
 }

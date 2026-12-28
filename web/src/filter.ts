@@ -98,11 +98,11 @@ export function pick<R extends Pickable>(list: R[], f: typeof anyRelease): R[] {
   return list.filter((r) => states[f.state]!(r) && (!f.provider || r.service === f.provider || waiting(r).includes(f.provider)) && (!f.quality || lines(r.title) === f.quality) && has(`${r.title} ${r.indexer} ${r.covers ?? ""}`, f.text));
 }
 
-export type News = { id: number; kind: string; title: string; text: string; link: string; at: number; read: boolean };
+export type News = { id: number; kind: string; title: string; text: string; by?: string; link: string; at: number; read: boolean; waits?: { name: string; at: number }[] };
 export const anyNews = { text: "", kind: "", state: "" };
 
 // Every word has to be somewhere in the title or the text.
 export function findNews(list: News[], f: typeof anyNews) {
   const words = f.text.toLowerCase().split(/\s+/).filter(Boolean);
-  return list.filter((n) => (!f.kind || n.kind === f.kind) && (!f.state || n.read === (f.state === "read")) && words.every((w) => `${n.title} ${n.text}`.toLowerCase().includes(w)));
+  return list.filter((n) => (!f.kind || n.kind === f.kind) && (!f.state || n.read === (f.state === "read")) && words.every((w) => `${n.title} ${n.text} ${n.by ?? ""}`.toLowerCase().includes(w)));
 }

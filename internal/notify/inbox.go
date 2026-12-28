@@ -3,6 +3,7 @@ package notify
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"time"
 
 	"cachearr/internal/auth"
@@ -22,9 +23,48 @@ type News struct {
 	Kind  string `json:"kind"`
 	Title string `json:"title"`
 	Text  string `json:"text"`
+	By    string `json:"by"`
 	Link  string `json:"link"`
 	At    int64  `json:"at"`
 	Read  bool   `json:"read"`
+	Waits []Wait `json:"waits,omitempty"`
+}
+
+// Wait is a service that hasn't been sent the news yet.
+type Wait struct {
+	Name string `json:"name"`
+	At   int64  `json:"at"`
+}
+
+type happening struct {
+	at    int64
+	title string
+}
+
+// waits lists what still has to be sent to a person, and to shared services if they manage those.
+func (s *Service) waits(ctx context.Context, u *auth.User) (map[happening][]Wait, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT n.at,n.title,n.way,COALESCE(i.name,''),n.send_at FROM notices n LEFT JOIN integrations i ON i.id=n.integration_id
+		WHERE n.user_id=? OR n.user_id IS NULL AND ? ORDER BY n.send_at,n.id`, u.ID, slices.Contains(u.Permissions, auth.ManageIntegrations))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[happening][]Wait{}
+	for rows.Next() {
+		var h happening
+		var way string
+		var w Wait
+		if err := rows.Scan(&h.at, &h.title, &way, &w.Name, &w.At); err != nil {
+			return nil, err
+		}
+		if way == email {
+			w.Name = "your email"
+		} else if d, ok := s.reg.Get(way); ok {
+			w.Name = "your " + d.Name
+		}
+		out[h] = append(out[h], w)
+	}
+	return out, rows.Err()
 }
 
 type Inbox struct {
@@ -43,7 +83,11 @@ func mayKnow(u *auth.User) string { b, _ := json.Marshal(ids(kindsFor(u))); retu
 
 // Inbox lists everything a person may know about, whatever they chose to be sent.
 func (s *Service) Inbox(ctx context.Context, u *auth.User) (*Inbox, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT n.id,n.kind,n.title,n.text,n.link,n.at,"+seen+visible+" ORDER BY n.id DESC LIMIT ?3", u.ID, mayKnow(u), mostNews)
+	waits, err := s.waits(ctx, u)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, "SELECT n.id,n.kind,n.title,n.text,CASE WHEN n.user_id IS NULL AND NOT ?4 THEN '' ELSE n.by END,n.link,n.at,"+seen+visible+" ORDER BY n.id DESC LIMIT ?3", u.ID, mayKnow(u), mostNews, slices.Contains(u.Permissions, auth.ApproveRequests)) // who asked for what is for those who handle requests
 	if err != nil {
 		return nil, err
 	}
@@ -51,9 +95,10 @@ func (s *Service) Inbox(ctx context.Context, u *auth.User) (*Inbox, error) {
 	out := &Inbox{Kinds: kindsFor(u), Items: []News{}}
 	for rows.Next() {
 		var n News
-		if err := rows.Scan(&n.ID, &n.Kind, &n.Title, &n.Text, &n.Link, &n.At, &n.Read); err != nil {
+		if err := rows.Scan(&n.ID, &n.Kind, &n.Title, &n.Text, &n.By, &n.Link, &n.At, &n.Read); err != nil {
 			return nil, err
 		}
+		n.Waits = waits[happening{n.At, n.Title}]
 		out.Items = append(out.Items, n)
 	}
 	return out, rows.Err()

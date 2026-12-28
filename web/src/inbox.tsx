@@ -49,6 +49,8 @@ export function Notifications({ go }: { go: (p: string) => void }) {
             <div>
               <a href={n.link || "/"} onClick={(e) => { if (!n.read) void mark([n.id]); follow(n.link || "/", go)(e); }}>{n.title}</a>{!n.read && <span className="hidden">, unread</span>}
               {n.text && <p className="muted">{n.text}</p>}
+              {n.by && <p className="muted">{n.by}</p>}
+              {n.waits?.map((w) => <p key={w.name}><small>Waiting to be sent to {w.name}, {moment(w.at)}.</small></p>)}
               <p className="muted"><small>{labels.get(n.kind)}</small></p>
             </div>
             <time className="muted" dateTime={new Date(n.at * 1000).toISOString()}>{moment(n.at)}</time>

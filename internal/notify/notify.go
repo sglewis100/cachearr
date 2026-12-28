@@ -299,7 +299,7 @@ func (s *Service) collect(ctx context.Context) (bool, error) {
 	}
 	defer tx.Rollback()
 	const batch = 500
-	rows, err := tx.QueryContext(ctx, "SELECT id,at,actor,action,subject,detail,ref FROM events WHERE id>? ORDER BY id LIMIT ?", from, batch)
+	rows, err := tx.QueryContext(ctx, "SELECT id,at,actor,action,subject,detail,ref,actor_name,subject_name FROM events WHERE id>? ORDER BY id LIMIT ?", from, batch)
 	if err != nil {
 		return false, err
 	}
@@ -308,7 +308,7 @@ func (s *Service) collect(ctx context.Context) (bool, error) {
 	count := 0
 	for rows.Next() {
 		var e event
-		if err := rows.Scan(&e.id, &e.at, &e.actor, &e.action, &e.subject, &e.detail, &e.ref); err != nil {
+		if err := rows.Scan(&e.id, &e.at, &e.actor, &e.action, &e.subject, &e.detail, &e.ref, &e.actorName, &e.subjectName); err != nil {
 			rows.Close()
 			return false, err
 		}
@@ -329,15 +329,24 @@ func (s *Service) collect(ctx context.Context) (bool, error) {
 		}
 		for _, i := range news {
 			fresh = true
-			if _, err := tx.ExecContext(ctx, "INSERT INTO news(event_id,user_id,kind,title,text,link,at) VALUES(?,NULLIF(?,''),?,?,?,?,?)", e.id, i.user, i.kind, i.title, i.text, i.path, e.at); err != nil {
+			if _, err := tx.ExecContext(ctx, "INSERT INTO news(event_id,user_id,kind,title,text,link,at,by) VALUES(?,NULLIF(?,''),?,?,?,?,?,?)", e.id, i.user, i.kind, i.title, i.text, i.path, e.at, i.by); err != nil {
 				return false, err
 			}
+			if i.doer != "" { // people know what they did themselves
+				if _, err := tx.ExecContext(ctx, "INSERT INTO news_read SELECT id,(SELECT MAX(id) FROM news) FROM users WHERE username=?", i.doer); err != nil {
+					return false, err
+				}
+			}
 			for _, t := range to {
+				by := i.by
+				if i.user == "" && !slices.Contains(t.kinds, "requested") {
+					by = "" // who asked for what is for those who handle requests
+				}
 				if i.user != "" && i.user != t.user || !slices.Contains(t.opts.Events, i.kind) || !slices.Contains(t.kinds, i.kind) {
 					continue
 				}
-				if _, err := tx.ExecContext(ctx, "INSERT INTO notices(integration_id,user_id,way,kind,title,text,link,at,send_at) VALUES(NULLIF(?,''),NULLIF(?,''),?,?,?,?,?,?,?)",
-					t.service, t.user, t.way, i.kind, i.title, i.text, i.path, now.Unix(), t.opts.due(now).Unix()); err != nil {
+				if _, err := tx.ExecContext(ctx, "INSERT INTO notices(integration_id,user_id,way,kind,title,text,link,at,send_at,by) VALUES(NULLIF(?,''),NULLIF(?,''),?,?,?,?,?,?,?,?)",
+					t.service, t.user, t.way, i.kind, i.title, i.text, i.path, e.at, t.opts.due(now).Unix(), by); err != nil {
 					return false, err
 				}
 			}
@@ -358,6 +367,7 @@ func (s *Service) collect(ctx context.Context) (bool, error) {
 type notice struct {
 	id                      int64
 	kind, title, text, path string
+	by                      string
 	tries                   int
 }
 
@@ -416,6 +426,7 @@ func (s *Service) deliver(ctx context.Context) error {
 		})
 	}
 	wg.Wait()
+	s.hub.Publish(InboxTopic) // less is waiting now
 	return all
 }
 
@@ -440,7 +451,7 @@ func (s *Service) pass(ctx context.Context, d dest, svc adapter.NotifierService)
 		_, err := s.db.ExecContext(ctx, "UPDATE notices SET send_at=?"+theirs, at.Unix(), d.service, d.user, d.way)
 		return err
 	}
-	rows, err := s.db.QueryContext(ctx, "SELECT id,kind,title,text,link,tries FROM notices"+theirs+" ORDER BY id", d.service, d.user, d.way)
+	rows, err := s.db.QueryContext(ctx, "SELECT id,kind,title,text,link,tries,by FROM notices"+theirs+" ORDER BY id", d.service, d.user, d.way)
 	if err != nil {
 		return err
 	}
@@ -448,7 +459,7 @@ func (s *Service) pass(ctx context.Context, d dest, svc adapter.NotifierService)
 	tries := 0
 	for rows.Next() {
 		var x notice
-		if err := rows.Scan(&x.id, &x.kind, &x.title, &x.text, &x.path, &x.tries); err != nil {
+		if err := rows.Scan(&x.id, &x.kind, &x.title, &x.text, &x.path, &x.tries, &x.by); err != nil {
 			rows.Close()
 			return err
 		}
@@ -538,7 +549,7 @@ func compose(list []notice, address string, now time.Time) adapter.Message {
 		if n := slices.IndexFunc(all, func(l *line) bool { return l.title == x.title }); n >= 0 {
 			if all[n].kind == x.kind { // otherwise it's the same news, as someone's request and as the library's
 				all[n].count++
-				all[n].text = x.text
+				all[n].text, all[n].by = x.text, x.by
 			}
 		} else {
 			all = append(all, &line{x, 1})
@@ -552,6 +563,9 @@ func compose(list []notice, address string, now time.Time) adapter.Message {
 		if n := all[0].count; n > 1 {
 			m.Text = strings.TrimSpace(fmt.Sprintf("%d updates. The latest: %s", n, m.Text))
 		}
+		if by := all[0].by; by != "" {
+			m.Text = strings.TrimSpace(m.Text + "\n" + by + ".")
+		}
 		return m
 	}
 	m.Title = fmt.Sprintf("%d updates from Cachearr", len(all))
@@ -562,6 +576,9 @@ func compose(list []notice, address string, now time.Time) adapter.Message {
 			break
 		}
 		text := l.title
+		if l.by != "" {
+			text += ", " + strings.ToLower(l.by[:1]) + l.by[1:]
+		}
 		if l.count > 1 {
 			text += fmt.Sprintf(" (%d updates)", l.count)
 		}
@@ -613,6 +630,7 @@ type Channel struct {
 	SentAt  int64   `json:"sentAt"`
 	Trouble string  `json:"trouble"`
 	Waiting int     `json:"waiting"`
+	NextAt  int64   `json:"nextAt"` // when the first of those is sent
 }
 
 type Page struct {
@@ -644,7 +662,7 @@ func (s *Service) Channels(ctx context.Context) (*Page, error) {
 		if c.Options, err = s.options(ctx, i.ID); err != nil {
 			return nil, err
 		}
-		if err := s.db.QueryRowContext(ctx, "SELECT COALESCE((SELECT sent_at FROM channels WHERE integration_id=?1),0),COALESCE((SELECT trouble FROM channels WHERE integration_id=?1),''),(SELECT COUNT(*) FROM notices WHERE integration_id=?1 AND user_id IS NULL)", i.ID).Scan(&c.SentAt, &c.Trouble, &c.Waiting); err != nil {
+		if err := s.db.QueryRowContext(ctx, "SELECT COALESCE((SELECT sent_at FROM channels WHERE integration_id=?1),0),COALESCE((SELECT trouble FROM channels WHERE integration_id=?1),''),(SELECT COUNT(*) FROM notices WHERE integration_id=?1 AND user_id IS NULL),COALESCE((SELECT MIN(send_at) FROM notices WHERE integration_id=?1 AND user_id IS NULL),0)", i.ID).Scan(&c.SentAt, &c.Trouble, &c.Waiting, &c.NextAt); err != nil {
 			return nil, err
 		}
 		p.Channels = append(p.Channels, c)
@@ -776,6 +794,11 @@ func (s *Service) Mine(ctx context.Context, u *auth.User) (*Mine, error) {
 			x.Email.Enabled, x.Email.Trouble, x.Email.SentAt = w.Enabled, w.Trouble, w.SentAt
 		} else {
 			x.Ways = append(x.Ways, w)
+		}
+	}
+	for _, w := range append(slices.Clone(x.Ways), x.Email) {
+		if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*),COALESCE(MIN(send_at),0) FROM notices WHERE user_id=? AND way=?", u.ID, w.Type).Scan(&w.Waiting, &w.NextAt); err != nil {
+			return nil, err
 		}
 	}
 	x.Offers, err = s.offers(ctx)
