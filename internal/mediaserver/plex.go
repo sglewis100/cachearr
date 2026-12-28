@@ -67,7 +67,8 @@ func (p *plex) Check(ctx context.Context) adapter.Health {
 		return remote.Failed("That address doesn't answer like Plex.", "Check the address. Plex usually uses port 32400.")
 	}
 	h := adapter.Health{State: adapter.OK, Message: "Connected", Details: []adapter.Detail{{Label: "Libraries", Value: fmt.Sprint(len(list))}}}
-	// With this on, a scan while a mount is away makes Plex forget titles and what was watched.
+	// With this on, a scan while a mount is away makes Plex drop titles and add them again as new.
+	// Watch history survives that, since Plex keeps it by title.
 	var prefs struct {
 		C struct {
 			Setting []struct {
@@ -80,7 +81,7 @@ func (p *plex) Check(ctx context.Context) adapter.Health {
 		for _, s := range prefs.C.Setting {
 			if on := strings.Trim(string(s.Value), `"`); s.ID == "autoEmptyTrash" && (on == "true" || on == "1") {
 				h.State, h.Message = adapter.Warning, "Connected, but Plex empties its trash after every scan."
-				h.Fix = "In Plex's settings, open Library and turn off \"Empty trash automatically after every scan\". Otherwise Plex can forget titles, and what was watched, if a scan runs while your mount is offline."
+				h.Fix = "In Plex's settings, open Library and turn off \"Empty trash automatically after every scan\". Otherwise, if a scan runs while your mount is offline, Plex can drop titles and add them again later as new, without your collections and custom posters."
 			}
 		}
 	}
