@@ -61,12 +61,6 @@ func Register(r *adapter.Registry, fakes map[string]string) {
 	}, func(v adapter.Values) adapter.Service {
 		return &ntfy{remote.New("ntfy", v["url"], v["url"] != "https://ntfy.sh", remote.Bearer(v["token"])), v["topic"]}
 	})
-	add("gotify", "Gotify", "Sends push messages through your Gotify server.", []adapter.Field{
-		{Key: "url", Label: "Address", Type: adapter.URL, Required: true, Default: "http://gotify"},
-		{Key: "token", Label: "Application token", Type: adapter.Secret, Required: true, Help: "In Gotify, open Apps, create one and copy its token."},
-	}, func(v adapter.Values) adapter.Service {
-		return &gotify{remote.New("Gotify", v["url"], true, func(r *http.Request) { r.Header.Set("X-Gotify-Key", v["token"]) })}
-	})
 	add("apprise", "Apprise", "Passes messages to an Apprise API server, which reaches over a hundred other services.", []adapter.Field{
 		{Key: "url", Label: "Address", Type: adapter.URL, Required: true, Default: "http://apprise:8000"},
 		{Key: "key", Label: "Configuration key", Type: adapter.Secret, Required: true, Help: "The name of the configuration saved on your Apprise server."},
@@ -298,33 +292,6 @@ func (n *ntfy) Send(ctx context.Context, m adapter.Message) error {
 		b["click"] = m.Link
 	}
 	return n.c.Need(n.c.JSON(ctx, "POST", "/", b, nil))
-}
-
-type gotify struct{ c *remote.Client }
-
-func (g *gotify) Check(ctx context.Context) adapter.Health {
-	var r struct {
-		Health string `json:"health"`
-	}
-	status, err := g.c.JSON(ctx, "GET", "/health", nil, &r)
-	if h, bad := g.c.Problem(status, err); bad {
-		return h
-	}
-	if status != 200 || r.Health == "" {
-		return remote.Failed("That address doesn't answer like Gotify.", "Check the address.")
-	}
-	return adapter.Health{State: adapter.OK, Message: "Connected. Use Send a test to try the token."}
-}
-
-func (g *gotify) Send(ctx context.Context, m adapter.Message) error {
-	b := map[string]any{"title": m.Title, "message": m.Text, "priority": 5}
-	if m.Text == "" {
-		b["message"] = m.Title
-	}
-	if m.Link != "" {
-		b["extras"] = map[string]any{"client::notification": map[string]any{"click": map[string]string{"url": m.Link}}}
-	}
-	return g.c.Need(g.c.JSON(ctx, "POST", "/message", b, nil))
 }
 
 type apprise struct {

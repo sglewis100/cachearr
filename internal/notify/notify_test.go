@@ -102,7 +102,6 @@ func setup(t *testing.T) *rig {
 		"discord":  {{Key: "webhook", Label: "Webhook address", Type: adapter.Secret, Required: true}},
 		"telegram": {{Key: "token", Label: "Bot token", Type: adapter.Secret, Required: true}, {Key: "chat", Label: "Chat ID", Type: adapter.Text, Required: true}},
 		"ntfy":     {{Key: "url", Label: "Address", Type: adapter.URL, Required: true, Default: publicNtfy}, {Key: "topic", Label: "Topic", Type: adapter.Secret, Required: true}},
-		"gotify":   {{Key: "url", Label: "Address", Type: adapter.URL, Required: true, Default: "http://gotify"}, {Key: "token", Label: "Token", Type: adapter.Secret, Required: true}},
 		"webhook":  {{Key: "webhook", Label: "Address", Type: adapter.Secret, Required: true}},
 	} {
 		reg.Register(adapter.Definition{Kind: adapter.Notifier, Type: typ, Name: strings.ToUpper(typ[:1]) + typ[1:], Fields: fields, New: func(v adapter.Values) (adapter.Service, error) { return &own{r.own, typ, v}, nil }})
@@ -362,7 +361,7 @@ func TestOwnServices(t *testing.T) {
 	}
 	// Nothing that reaches an address of someone's own choosing.
 	refused("webhook", adapter.Values{"webhook": "http://192.168.1.1"}, "can't be used")
-	refused("gotify", adapter.Values{"token": "x"}, "can't be used")
+	refused("apprise", adapter.Values{"token": "x"}, "can't be used")
 	refused("ntfy", adapter.Values{"topic": "x", "url": "http://192.168.1.1"}, "need attention")
 	refused("ntfy", adapter.Values{"topic": "x", "server": "elsewhere"}, "")
 	refused("telegram", adapter.Values{"chat": "5"}, "need attention") // there's no bot to share yet

@@ -16,7 +16,7 @@ import (
 // People add their own services here, whatever their role. So that nobody can point Cachearr at
 // other machines on its network, these only ever reach the service's own site, or a server an
 // admin connected. That's why webhooks and Apprise aren't offered.
-var ownTypes = []string{"discord", "slack", "telegram", "ntfy", "gotify"}
+var ownTypes = []string{"discord", "slack", "telegram", "ntfy"}
 
 const email = "email"
 
@@ -126,7 +126,7 @@ func (o Offer) open(v adapter.Values) (adapter.NotifierService, error) {
 	}
 	delete(full, "server")
 	switch o.Type {
-	case "ntfy", "gotify":
+	case "ntfy":
 		if v["server"] == "" && o.Type == "ntfy" {
 			full["url"] = publicNtfy
 			break

@@ -46,7 +46,7 @@ func TestChannels(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		got.method, got.path, got.body = r.Method, r.URL.Path, string(b)
-		got.key = r.Header.Get("Authorization") + r.Header.Get("X-Gotify-Key")
+		got.key = r.Header.Get("Authorization")
 		w.WriteHeader(status)
 		io.WriteString(w, reply)
 	}))
@@ -63,7 +63,6 @@ func TestChannels(t *testing.T) {
 		{"webhook", adapter.Values{"webhook": srv.URL + "/hook", "authorization": "Bearer abc"}, "/hook", `"events":["ready"]`, "Bearer abc"},
 		{"telegram", adapter.Values{"token": "12:ab", "chat": "-5"}, "/bot12:ab/sendMessage", `"chat_id":"-5"`, ""},
 		{"ntfy", adapter.Values{"url": srv.URL, "topic": "my-topic", "token": "t"}, "/", `"topic":"my-topic"`, "Bearer t"},
-		{"gotify", adapter.Values{"url": srv.URL, "token": "g"}, "/message", `"title":"Sintel`, "g"},
 		{"apprise", adapter.Values{"url": srv.URL, "key": "home", "tag": "tv"}, "/notify/home", `"tag":"tv"`, ""},
 	} {
 		t.Run(c.typ, func(t *testing.T) {
