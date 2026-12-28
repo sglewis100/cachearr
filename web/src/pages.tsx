@@ -4,9 +4,10 @@ import { skins, type Appearance, type Colors, type Mode } from "./skins";
 import { TwoFactor } from "./twofactor";
 import { MyNotices } from "./notices";
 import { usePending } from "./requests";
-import { can, date, SetupNote } from "./movies";
+import { can, date, gb, SetupNote } from "./movies";
 import { code, type Listed } from "./shows";
 import { Paused, type Files } from "./health";
+import { Lines, type Day } from "./lines";
 import { quality, scores } from "./filter";
 import { SaveLine, useUnsaved } from "./unsaved";
 import { follow, HealthNote, Input, Logo, Problem, StatusMark, useAction } from "./ui";
@@ -74,15 +75,24 @@ function Bars({ title, list, go }: { title: string; list: { label: string; n: nu
   );
 }
 
-function Charts({ page, files, go }: { page: string; files: InFile[]; go: (p: string) => void }) {
-  const count = (f: (x: InFile) => boolean) => files.reduce((n, x) => n + (f(x) ? x.count : 0), 0);
-  const bar = (key: string, value: string, label: string, f: (x: InFile) => boolean) => ({ label, n: count(f), to: `${page}?${new URLSearchParams({ [key]: value })}` });
+const count = (n: number) => n.toLocaleString();
+const size = (n: number) => (n ? gb(n) : "0 GB");
+
+function Charts({ page, files, days, go }: { page: string; files: InFile[]; days?: Day[]; go: (p: string) => void }) {
+  const kind = page === "/movies" ? "movies" : "shows";
+  const sum = (f: (x: InFile) => boolean) => files.reduce((n, x) => n + (f(x) ? x.count : 0), 0);
+  const bar = (key: string, value: string, label: string, f: (x: InFile) => boolean) => ({ label, n: sum(f), to: `${page}?${new URLSearchParams({ [key]: value })}` });
   const inBand = (k: string) => (x: InFile) => x.score >= scores[k]![0] && x.score < scores[k]![1];
   return (
     <div className="charts">
       <Bars title="Video quality" go={go} list={[["4k", "4K"], ["1080p", "1080p"], ["lower", "Below 1080p"]].map(([v, l]) => bar("quality", v!, l!, (x) => quality(x.resolution) === v))} />
       <Bars title="File score" go={go} list={[["high", "80 or more"], ["middle", "60 to 79"], ["low", "Below 60"]].map(([v, l]) => bar("score", v!, l!, inBand(v!)))} />
       <Bars title="Debrid service" go={go} list={[...new Set(files.map((x) => x.service))].sort().map((v) => bar("service", v, v, (x) => x.service === v))} />
+      {days && <>
+        <Lines title={kind === "movies" ? "Movies added" : "Episodes added"} days={days} say={count} lines={[{ value: (d) => d[kind].added }]} />
+        <Lines title="Fixes and redownloads" days={days} say={count} lines={[{ value: (d) => d[kind].replaced }]} />
+        <Lines title="GB downloaded" days={days} say={size} lines={[{ name: "In use", value: (d) => d[kind].bytes }, { name: "Backups", value: (d) => d[kind].backups }]} />
+      </>}
     </div>
   );
 }
@@ -90,6 +100,7 @@ function Charts({ page, files, go }: { page: string; files: InFile[]; go: (p: st
 export function Home({ me, go }: { me: User; go: (p: string) => void }) {
   const movies = useApi<{ status: string; file: (Omit<InFile, "count"> & { better: boolean }) | null }[]>("/api/movies", "movies");
   const shows = useApi<Listed[]>("/api/shows", "shows");
+  const week = useApi<Day[]>("/api/library/week", "movies shows");
   const set = useApi<LibrarySettings>("/api/settings/library", "integrations");
   const sum = (f: (s: Listed) => number) => shows.data?.reduce((n, s) => n + f(s), 0) ?? 0;
   const coming = shows.data?.flatMap((s) => (s.next ? [{ ...s.next, id: s.id, show: s.info.title }] : [])).sort((a, b) => a.airAt - b.airAt).slice(0, 8) ?? [];
@@ -128,7 +139,7 @@ export function Home({ me, go }: { me: User; go: (p: string) => void }) {
                   <Count {...{ go }} to="/movies?status=unreleased" label="Not released yet" n={n(["waiting"])} />
                   <Count {...{ go }} to="/movies?status=better" label="Could use an upgrade" n={movies.data!.filter((m) => m.file?.better).length} />
                 </ul>
-                <Charts page="/movies" go={go} files={movies.data!.flatMap((m) => (m.file ? [{ ...m.file, count: 1 }] : []))} />
+                <Charts page="/movies" go={go} days={week.data} files={movies.data!.flatMap((m) => (m.file ? [{ ...m.file, count: 1 }] : []))} />
               </> : <p className="muted">Movies will appear here once they've been added.</p>}
             </section>
           )}
@@ -141,7 +152,7 @@ export function Home({ me, go }: { me: User; go: (p: string) => void }) {
                 <Count {...{ go }} to="/shows?status=unreleased" label="Episodes not released yet" n={sum((s) => s.unaired)} />
                 <Count {...{ go }} to="/shows?status=better" label="Episodes that could use an upgrade" n={sum((s) => s.better)} />
               </ul>
-              <Charts page="/shows" go={go} files={shows.data.flatMap((s) => s.files)} />
+              <Charts page="/shows" go={go} days={week.data} files={shows.data.flatMap((s) => s.files)} />
             </section>
           )}
         </div>

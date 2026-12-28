@@ -205,6 +205,7 @@ func (s *Server) routes() []route {
 		{"GET", "/api/shows/{id}/preview", auth.ManageLibrary, s.preview},
 		{"POST", "/api/shows/{id}/preview", auth.ManageLibrary, s.preview},
 		{"GET", "/api/clips/{id}", auth.ManageLibrary, s.clip},
+		{"GET", "/api/library/week", auth.ViewLibrary, func(_ http.ResponseWriter, r *request) (any, error) { return s.Library.Week(r.Context()) }},
 		{"GET", "/api/playing", auth.ManageLibrary, func(_ http.ResponseWriter, r *request) (any, error) { return s.Library.NowPlaying(r.Context()) }},
 		{"GET", "/api/files", auth.ManageLibrary, func(_ http.ResponseWriter, r *request) (any, error) { return s.Library.Health(r.Context()) }},
 		{"PUT", "/api/files/settings", auth.ManageSystem, func(_ http.ResponseWriter, r *request) (any, error) {

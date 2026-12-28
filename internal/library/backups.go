@@ -850,6 +850,7 @@ func (s *Service) fetchBackup(ctx context.Context, t, only *tools, u *unit, d in
 			}
 			continue
 		}
+		size := f.Size // counted once for a file with several episodes
 		for _, x := range f.slots {
 			if _, err := tx.ExecContext(ctx, `INSERT INTO backups(title_id,season,number,service_id,service,hash,title,target,size,score,points,added,ok_at,looked_at,check_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 				ON CONFLICT(title_id,season,number,service_id) DO UPDATE SET service=excluded.service,hash=excluded.hash,title=excluded.title,target=excluded.target,size=excluded.size,score=excluded.score,points=excluded.points,
@@ -857,6 +858,10 @@ func (s *Service) fetchBackup(ctx context.Context, t, only *tools, u *unit, d in
 				u.id, x.ref.Season, x.ref.Number, d.ID, d.Name, c.r.Hash, c.r.Title, filepath.Join(dir, f.Name), f.Size, c.score, string(points), added, now, now, now+7*24*3600); err != nil {
 				return err
 			}
+			if err := arrive(ctx, tx, now, u.show, u.id, x.ref, true, size); err != nil {
+				return err
+			}
+			size = 0
 			refs, kept = append(refs, x.ref), append(kept, x)
 		}
 	}

@@ -107,6 +107,11 @@ func TestBackupTakesOver(t *testing.T) {
 	if target, _ := os.Readlink(filepath.Join(h.library, folder, "Big Buck Bunny (2008).mkv")); !strings.Contains(target, "SPARE") {
 		t.Error(target)
 	}
+	// The charts count the backup's size once, when it came in, and not again now that it's in use.
+	var came string
+	if err := h.db.QueryRow("SELECT group_concat(kind||':'||(size>0),' ') FROM (SELECT * FROM arrivals WHERE title_id=? ORDER BY id)", id).Scan(&came); err != nil || came != "first:1 backup:1 again:0" {
+		t.Errorf("%q %v", came, err)
+	}
 	// Now TorBox can hold the backup, but never the release it dropped.
 	h.w.Set(func(w *fake.World) { w.Down["prowlarr"] = false })
 	h.fill()

@@ -878,12 +878,19 @@ func (h *hunt) place(ctx context.Context, c *candidate, dir string, names []stri
 	}
 	var refs []release.Ref
 	for _, name := range names {
-		for _, e := range groups[name] {
+		for n, e := range groups[name] {
 			if err := h.demote(ctx, tx, "episode_copies", "show_id", h.x.ID, e.ref(), c.service.ID, keep); err != nil {
 				return err
 			}
 			if _, err := tx.ExecContext(ctx, "INSERT INTO episode_copies(show_id,season,number,service_id,service,hash,title,target,size,score,points,manual,added,linked_at,ok_at,looked_at,check_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
 				h.x.ID, e.Season, e.Number, c.service.ID, c.service.Name, c.r.Hash, c.r.Title, filepath.Join(dir, name), sizes[name], c.score, string(points), h.q.Hash != "", added, now, now, now, now+24*3600); err != nil {
+				return err
+			}
+			size := sizes[name]
+			if n > 0 || event == "show.switched" { // one file with several episodes, or one that came in as a backup before
+				size = 0
+			}
+			if err := arrive(ctx, tx, now, true, h.x.ID, e.ref(), false, size); err != nil {
 				return err
 			}
 			if _, err := tx.ExecContext(ctx, "UPDATE episodes SET link=?, note='', misses=0, next_at=0 WHERE show_id=? AND season=? AND number=?", links[e], h.x.ID, e.Season, e.Number); err != nil {

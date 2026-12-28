@@ -811,6 +811,12 @@ func (s *Service) place(ctx context.Context, t *tools, m *Movie, c *candidate, t
 		m.ID, c.service.ID, c.service.Name, c.r.Hash, c.r.Title, target, size, c.score, string(points), q.Hash != "", added, now, now, now, now+24*3600); err != nil {
 		return err
 	}
+	if event == "movie.switched" { // it came in as a backup before
+		size = 0
+	}
+	if err := arrive(ctx, tx, now, false, m.ID, release.Ref{}, false, size); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, "UPDATE movies SET status='available', note='', misses=0, searched_at=?, next_at=0, folder=?, link=? WHERE id=?", now, m.folder, m.link, m.ID); err != nil {
 		return err
 	}
