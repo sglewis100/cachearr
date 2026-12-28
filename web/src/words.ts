@@ -98,6 +98,8 @@ export const words: Record<string, (e: Activity) => string> = {
   "profile.reset": (e) => `reset the quality profile ${e.subject}`,
   "profile.removed": (e) => `deleted the quality profile ${e.subject}`,
   "movie.added": (e) => `added ${e.subject}`,
+  "movie.refreshed": (e) => `refreshed the metadata of ${e.subject}`,
+  "show.refreshed": (e) => `refreshed the metadata of ${e.subject}`,
   "movie.removed": (e) => `removed ${e.subject}`,
   "movie.profile_changed": (e) => `changed the quality of ${e.subject} to ${e.detail}`,
   "movie.backup_upgraded": (e) => `replaced a backup copy of ${e.subject} with a better one: ${e.detail}`,
@@ -171,7 +173,7 @@ const kindsOf: [string, RegExp][] = [
   ["Requests", /^request\./],
   ["Signing in and passwords", /^user\.(signed|password|two_factor|recovery)/],
   ["Users", /^user\./],
-  ["Titles added, changed or removed", /^(movie|show)\.(added|removed|profile_changed|kind_changed|keep_changed|followed|unfollowed|kept|unkept|wanted|unwanted|trimmed)$/],
+  ["Titles added, changed or removed", /^(movie|show)\.(added|removed|refreshed|profile_changed|kind_changed|keep_changed|followed|unfollowed|kept|unkept|wanted|unwanted|trimmed)$/],
   ["Broken files and repairs", /^health\.|\.(broken|recovered|reported|relinked|switched|repair_failed|backup_lost)$/],
   ["Backups and upgrades", /\.(backup|backup_upgraded|upgraded)$/],
   ["Services", /^(integration|bazarr)\.|\.server_/],
@@ -220,4 +222,12 @@ export function brightness(data: ArrayLike<number>): "light" | "dark" | "" {
   }
   const mean = seen ? sum / seen : 0.5;
   return mean > 0.7 ? "light" : mean < 0.25 ? "dark" : "";
+}
+
+export type News = { changed: boolean; added: number; updated: number };
+
+// What a refresh of a title's details brought.
+export function news(n: News) {
+  const parts = [n.added && `${n.added} new ${n.added === 1 ? "episode" : "episodes"}`, n.updated && `${n.updated} ${n.updated === 1 ? "episode" : "episodes"} updated`].filter(Boolean).join(", ");
+  return parts ? `${parts}.` : n.changed ? "The details were updated." : "Nothing had changed.";
 }

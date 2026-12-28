@@ -465,10 +465,16 @@ func TestMovieRoles(t *testing.T) {
 		t.Error("no picture", code)
 	}
 	admin.want(404, "GET", "/api/art/w9999/poster.jpg", nil)
-	for _, r := range [][2]string{{"POST", "/api/movies"}, {"PATCH", "/api/movies/" + id}, {"DELETE", "/api/movies/" + id}, {"POST", "/api/movies/" + id + "/search"}, {"GET", "/api/lookup/movies?q=x"}, {"PUT", "/api/settings/library"}} {
+	for _, r := range [][2]string{{"POST", "/api/movies"}, {"PATCH", "/api/movies/" + id}, {"DELETE", "/api/movies/" + id}, {"POST", "/api/movies/" + id + "/search"}, {"POST", "/api/movies/" + id + "/refresh"}, {"POST", "/api/shows/" + id + "/refresh"}, {"GET", "/api/lookup/movies?q=x"}, {"PUT", "/api/settings/library"}} {
 		view.want(403, r[0], r[1], o{})
 	}
+	undated := admin.want(200, "POST", "/api/movies", o{"tmdbId": 999002, "profile": "balanced"})["id"].(string)
 	full, _ := a.user(admin, "helper", "full")
+	if n := full.want(200, "POST", "/api/movies/"+undated+"/refresh", nil); n["changed"] != false {
+		t.Error(n)
+	}
+	full.want(404, "POST", "/api/movies/nope/refresh", nil)
+	full.want(404, "POST", "/api/shows/nope/refresh", nil)
 	full.want(200, "DELETE", "/api/movies/"+id, nil)
 	full.want(404, "GET", "/api/movies/"+id, nil)
 }

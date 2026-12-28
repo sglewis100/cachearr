@@ -1132,7 +1132,7 @@ func (s *Service) refresh(ctx context.Context) error {
 		return nil // no TMDB key, so nothing to do
 	}
 	for _, m := range list {
-		if err := s.renew(ctx, meta, m.ID); err != nil && !errors.Is(err, ErrNotFound) {
+		if _, err := s.renew(ctx, meta, m.ID, false); err != nil && !errors.Is(err, ErrNotFound) {
 			return err
 		}
 	}
@@ -1140,41 +1140,46 @@ func (s *Service) refresh(ctx context.Context) error {
 	return nil
 }
 
-func (s *Service) renew(ctx context.Context, meta adapter.MetadataSource, id string) error {
+// renew gets a movie's details again. When asked by a person, its files are written even if nothing changed.
+func (s *Service) renew(ctx context.Context, meta adapter.MetadataSource, id string, asked bool) (*News, error) {
 	ctx, done, err := s.claim(ctx, id, false)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer done()
 	m, err := s.get(ctx, id)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	info, err := meta.Movie(ctx, m.Info.TMDB)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if info == nil || info.Title == "" { // gone from TMDB: keep what's needed to identify the movie
 		_, err := s.db.ExecContext(ctx, "UPDATE movies SET refreshed_at=? WHERE id=?", s.Now().Unix(), id)
-		return err
+		return &News{gone: true}, err
 	}
 	changed := fmt.Sprint(*info) != fmt.Sprint(m.Info)
 	data, _ := json.Marshal(info)
 	if _, err := s.db.ExecContext(ctx, "UPDATE movies SET data=?, title=?, year=?, refreshed_at=? WHERE id=?", string(data), info.Title, info.Year, s.Now().Unix(), id); err != nil {
-		return err
+		return nil, err
 	}
 	if m.Status == "waiting" {
 		set, err := s.Settings(ctx)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		status, note, next := s.plan(info, set)
 		if _, err := s.db.ExecContext(ctx, "UPDATE movies SET status=?, note=?, next_at=? WHERE id=?", status, note, next, id); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	if m.Info = *info; changed && m.link != "" {
-		s.dress(ctx, m)
+	n := &News{Changed: !sameMovie(*info, m.Info)}
+	if m.Info = *info; m.link != "" {
+		n.folder = m.folder
+		if changed || asked {
+			s.dress(ctx, m)
+		}
 	}
-	return nil
+	return n, nil
 }

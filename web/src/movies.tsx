@@ -6,6 +6,7 @@ import { Browse } from "./browse";
 import { anyRelease, pick, providers, type Entry } from "./filter";
 import { type Backup, BackupList, FileState, Fix, type Look, Looking } from "./health";
 import { Preview } from "./preview";
+import { useRefresh } from "./refresh";
 import { Log } from "./log";
 import { Ask } from "./requests";
 
@@ -220,6 +221,7 @@ export function MoviePage({ id, me, go }: { id: string; me: User; go: (p: string
   const related = useApi<Related>(`/api/movies/${id}/related`, "movies");
   const set = useApi<LibrarySettings>("/api/settings/library", "integrations");
   const act = useAction();
+  const meta = useRefresh(`/api/movies/${id}`, reload);
   // The search asked for on this page, so its outcome can be shown beside the button.
   const [asked, setAsked] = useState<{ before?: Details; hash: string; sent: boolean; fix?: boolean }>();
   const search = async (hash = "") => {
@@ -263,9 +265,9 @@ export function MoviePage({ id, me, go }: { id: string; me: User; go: (p: string
           <Facts i={i} />
           {manage && <div className="controls">
             <Quality value={m.profile} onChange={(profile) => act.run(async () => { await api("PATCH", `/api/movies/${id}`, { profile }); await reload(); })} />
-            <div className="buttons"><button disabled={act.busy || starting || working} onClick={() => act.run(() => search())}>{starting || working ? "Searching…" : "Search now"}</button></div>
-            <div role="status" className="progress">{progress}{!starting && !working && <Looking look={m.look} />}</div>
-            {act.error && <Problem>{act.error}</Problem>}
+            <div className="buttons"><button disabled={act.busy || meta.busy || starting || working} onClick={() => act.run(() => search())}>{starting || working ? "Searching…" : "Search now"}</button>{meta.button(act.busy || starting || working)}</div>
+            <div role="status" className="progress">{meta.note}{progress}{!starting && !working && <Looking look={m.look} />}</div>
+            {(act.error || meta.error) && <Problem>{act.error || meta.error}</Problem>}
           </div>}
           <div className="buttons after">
             {total > 0 && <button aria-haspopup="dialog" onClick={() => setOpen("results")}>Search results</button>}

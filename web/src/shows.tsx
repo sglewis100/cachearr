@@ -4,6 +4,7 @@ import { Browse } from "./browse";
 import { inOrder, type Entry } from "./filter";
 import { type Backup, BackupList, faults, FileState, Fix, type Look, Looking } from "./health";
 import { Preview } from "./preview";
+import { useRefresh } from "./refresh";
 import { Log, orders } from "./log";
 import { can, Copied, date, Face, gb, Name, Points, Poster, Quality, Releases, SetupNote, tongue, type Result } from "./movies";
 import { Ask } from "./requests";
@@ -166,6 +167,7 @@ function Search({ show, season, manage, look, reload, number, searchedAt, label,
 function SearchAll({ show, manage, reload }: { show: Details; manage: boolean; reload: () => Promise<unknown> }) {
   const [asked, setAsked] = useState<{ missing: string[]; sent: boolean }>();
   const act = useAction();
+  const meta = useRefresh(`/api/shows/${show.id}`, reload);
   const episodes = show.seasons.flatMap((x) => x.episodes);
   const working = show.searching || (!!asked && !asked.sent), at = show.seasons.find((x) => x.working >= 0);
   const left = asked ? episodes.filter((e) => asked.missing.includes(code(e)) && e.status === "missing") : [];
@@ -179,14 +181,15 @@ function SearchAll({ show, manage, reload }: { show: Details; manage: boolean; r
   return (
     <div className="search">
       <div className="search-line">
-        <button disabled={act.busy || working || !!at} onClick={() => act.run(search)}>{working ? "Searching…" : "Search now"}</button>
+        <div className="buttons"><button disabled={act.busy || meta.busy || working || !!at} onClick={() => act.run(search)}>{working ? "Searching…" : "Search now"}</button>{meta.button(act.busy || working || !!at)}</div>
         <div role="status">
+          {meta.note}
           {working ? <p><span className="spinner" aria-hidden="true" />{at ? `${seasonName(at.number)}: ${at.progress || "Starting the search."}` : "Starting the search."}</p>
             : asked && <p><strong className="status ok">Search finished.</strong> {asked.missing.length ? outcome(asked.missing.length, left) : "No episodes are missing."}</p>}
           {!working && show.look?.season === -1 && <Looking look={show.look} />}
         </div>
       </div>
-      {act.error && <Problem>{act.error}</Problem>}
+      {(act.error || meta.error) && <Problem>{act.error || meta.error}</Problem>}
     </div>
   );
 }

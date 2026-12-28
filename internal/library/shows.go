@@ -883,70 +883,79 @@ func (s *Service) refreshShows(ctx context.Context) error {
 		return nil // no TMDB key, so nothing to do
 	}
 	for _, x := range list {
-		if err := s.renewShow(ctx, meta, x.ID); err != nil && !errors.Is(err, ErrNotFound) {
+		if _, err := s.renewShow(ctx, meta, x.ID, false); err != nil && !errors.Is(err, ErrNotFound) {
 			return err
 		}
 	}
 	return nil
 }
 
-func (s *Service) renewShow(ctx context.Context, meta adapter.MetadataSource, id string) error {
+func (s *Service) renewShow(ctx context.Context, meta adapter.MetadataSource, id string, asked bool) (*News, error) {
 	ctx, done, err := s.claim(ctx, id, false)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer done()
 	x, err := s.show(ctx, id)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	info, list, err := s.fetchShow(ctx, meta, x.Info.TMDB)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	now := s.Now().Unix()
 	if info == nil { // gone from TMDB: keep what's there
 		_, err := s.db.ExecContext(ctx, "UPDATE shows SET refreshed_at=? WHERE id=?", now, id)
-		return err
+		return &News{gone: true}, err
 	}
+	before, err := s.episodes(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	n := &News{Changed: !sameShow(*info, x.Info), folder: x.folder}
+	n.Added, n.Updated = compare(before, list)
 	data, _ := json.Marshal(info)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer tx.Rollback()
 	r, err := tx.ExecContext(ctx, "UPDATE shows SET data=?, title=?, year=?, refreshed_at=? WHERE id=?", string(data), info.Title, info.Year, now, id)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if n, _ := r.RowsAffected(); n == 0 {
-		return ErrNotFound
+		return nil, ErrNotFound
 	}
 	// Episodes TMDB dropped go, unless they have a file. An empty answer is taken for a mistake.
 	if len(list) > 0 {
 		keep := make([]string, len(list))
-		for n, e := range list {
-			keep[n] = fmt.Sprintf("%d.%d", e.Season, e.Number)
+		for i, e := range list {
+			keep[i] = fmt.Sprintf("%d.%d", e.Season, e.Number)
 			e.Wanted = x.Follow && e.Season > 0
 			if err := saveEpisode(ctx, tx, id, e); err != nil {
-				return err
+				return nil, err
 			}
 		}
 		b, _ := json.Marshal(keep)
 		if _, err := tx.ExecContext(ctx, "DELETE FROM episodes WHERE show_id=? AND link='' AND season||'.'||number NOT IN (SELECT value FROM json_each(?))", id, string(b)); err != nil {
-			return err
+			return nil, err
 		}
 		if _, err := tx.ExecContext(ctx, "DELETE FROM seasons WHERE show_id=?1 AND number NOT IN (SELECT season FROM episodes WHERE show_id=?1)", id); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return err
+		return nil, err
 	}
 	s.hub.Publish(ShowTopic)
-	if changed := fmt.Sprint(*info) != fmt.Sprint(x.Info); changed && x.folder != "" {
-		x.Info = *info
-		s.dressShow(ctx, x)
+	if x.folder != "" {
+		changed := fmt.Sprint(*info) != fmt.Sprint(x.Info)
+		if x.Info = *info; changed || asked {
+			s.dressShow(ctx, x)
+		}
+		s.dressEpisodes(ctx, id)
 	}
-	return nil
+	return n, nil
 }

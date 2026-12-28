@@ -167,6 +167,12 @@ func (s *Server) routes() []route {
 			return done{true}, s.Library.Remove(r.Context(), r.user.Username, r.PathValue("id"))
 		}},
 		{"POST", "/api/movies/{id}/search", auth.ManageLibrary, s.searchMovie},
+		{"POST", "/api/movies/{id}/refresh", auth.ManageLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
+			return s.Library.RefreshMovie(r.Context(), r.user.Username, r.PathValue("id"))
+		}},
+		{"POST", "/api/shows/{id}/refresh", auth.ManageLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
+			return s.Library.RefreshShow(r.Context(), r.user.Username, r.PathValue("id"))
+		}},
 		{"POST", "/api/movies/{id}/fix", auth.ManageLibrary, s.fix},
 		{"POST", "/api/shows/{id}/fix", auth.ManageLibrary, s.fix},
 		{"GET", "/api/movies/{id}/preview", auth.ManageLibrary, s.preview},

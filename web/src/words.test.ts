@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { actor, outcome, tally, upcoming, pace, clock, language, lengthNote, listed, counts, brightness, requestState, words, activityKind, activityKinds, actionsOf, searchWords, around } from "./words";
+import { actor, outcome, tally, upcoming, pace, clock, language, lengthNote, listed, counts, brightness, requestState, words, activityKind, activityKinds, actionsOf, searchWords, around, news } from "./words";
 
 const some = (n: number, season: number, status: string, airAt = 1) => Array.from({ length: n }, () => ({ season, status, airAt }));
 
@@ -98,4 +98,10 @@ test("marks people who are gone, but never Cachearr itself", () => {
   expect(actor({ ...e, actor: "Test" })).toBe("Test (Deleted)");
   expect(actor({ ...e, actor: "sam", actorName: "Sam", actorId: "1" })).toBe("Sam (sam)");
   expect(actor({ ...e, actor: "Cachearr" })).toBe("Cachearr");
+});
+
+test("what a metadata refresh brought", () => {
+  expect(news({ changed: false, added: 0, updated: 0 })).toBe("Nothing had changed.");
+  expect(news({ changed: true, added: 0, updated: 0 })).toBe("The details were updated.");
+  expect(news({ changed: true, added: 1, updated: 2 })).toBe("1 new episode, 2 episodes updated.");
 });
