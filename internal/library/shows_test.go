@@ -166,7 +166,7 @@ func TestShowAirs(t *testing.T) {
 	if e := d.season(2).Episodes[1]; filepath.Base(e.link) != "Open Show - S02E02.mkv" {
 		t.Error(e.link)
 	}
-	if err := h.SearchShow(t.Context(), "sam", d.ID, 2, 3, ""); err == nil || !strings.Contains(err.Error(), "aired") {
+	if err := h.SearchShow(t.Context(), "sam", d.ID, 2, 3, "", false); err == nil || !strings.Contains(err.Error(), "aired") {
 		t.Error(err)
 	}
 }
@@ -403,7 +403,7 @@ func TestSeasonResultsForAnEpisode(t *testing.T) {
 	if err != nil || len(list) != 2 {
 		t.Fatalf("%+v %v", list, err)
 	}
-	if err := h.SearchShow(t.Context(), "sam", d.ID, 1, 2, hash("b")); err != nil {
+	if err := h.SearchShow(t.Context(), "sam", d.ID, 1, 2, hash("b"), false); err != nil {
 		t.Fatal(err)
 	}
 	d = h.hunt(d.ID, 1, 2, hash("b"))
@@ -416,7 +416,7 @@ func TestSeasonResultsForAnEpisode(t *testing.T) {
 			t.Errorf("episode %d: %+v %s", e.Number, e.Copy, e.Note)
 		}
 	}
-	if err := h.SearchShow(t.Context(), "sam", d.ID, 1, 2, hash("f")); err == nil {
+	if err := h.SearchShow(t.Context(), "sam", d.ID, 1, 2, hash("f"), false); err == nil {
 		t.Error("took an unknown release")
 	}
 }

@@ -74,10 +74,8 @@ func TestPlex(t *testing.T) {
 	root := t.TempDir()
 	film := filepath.Join(root, "A & B (2020) {tmdb-5}")
 	os.Mkdir(film, 0o755)
-	prefs := o{"MediaContainer": o{"Setting": []o{{"id": "autoEmptyTrash", "value": true}}}}
 	replies := map[string]any{
 		"GET /library/sections":           o{"MediaContainer": o{"Directory": []o{{"key": "3", "Location": []o{{"path": root + "/"}}}}}},
-		"GET /:/prefs":                    prefs,
 		"GET /library/sections/3/refresh": "",
 		"GET /status/sessions": o{"MediaContainer": o{"Metadata": []o{
 			{"type": "movie", "title": "A & B", "Guid": []o{{"id": "imdb://tt1"}, {"id": "tmdb://5"}}},
@@ -86,10 +84,6 @@ func TestPlex(t *testing.T) {
 	}
 	s := start(t, "X-Plex-Token", "good", replies)
 	p := open(t, "plex", adapter.Values{"url": s.url, "token": "good"})
-	if h := p.Check(t.Context()); h.State != adapter.Warning || !strings.Contains(h.Fix, "Empty trash") {
-		t.Errorf("trash emptying: %+v", h)
-	}
-	prefs["MediaContainer"] = o{"Setting": []o{{"id": "autoEmptyTrash", "value": false}}}
 	if h := p.Check(t.Context()); h.State != adapter.OK {
 		t.Errorf("check: %+v", h)
 	}

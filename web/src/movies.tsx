@@ -224,10 +224,10 @@ export function MoviePage({ id, me, go }: { id: string; me: User; go: (p: string
   const meta = useRefresh(`/api/movies/${id}`, reload);
   // The search asked for on this page, so its outcome can be shown beside the button.
   const [asked, setAsked] = useState<{ before?: Details; hash: string; sent: boolean; fix?: boolean }>();
-  const search = async (hash = "") => {
+  const search = async (hash = "", anyway = false) => {
     const mine = { before: m, hash, sent: false };
     setAsked(mine);
-    try { await api("POST", `/api/movies/${id}/search`, hash ? { hash } : {}); } catch (e) { setAsked(undefined); throw e; }
+    try { await api("POST", `/api/movies/${id}/search`, hash ? { hash, anyway } : {}); } catch (e) { setAsked(undefined); throw e; }
     await reload();
     setAsked({ ...mine, sent: true });
   };
@@ -295,8 +295,8 @@ export function MoviePage({ id, me, go }: { id: string; me: User; go: (p: string
       {open === "history" && <Dialog read title={`History of ${i.title}`} onClose={() => setOpen(undefined)}><Log entries={m.history} me={me} go={go} /></Dialog>}
       {adding && (manage ? <AddMovie pick={adding} profile={set.data?.profile ?? m.profile} go={go} onClose={() => { setAdding(undefined); void related.reload(); }} /> : <Ask kind="movie" pick={adding} go={go} onClose={() => setAdding(undefined)} />)}
       {completing && <AddAll name={more!.collection} movies={lacking} profile={set.data?.profile ?? m.profile} onClose={() => { setCompleting(false); void related.reload(); }} />}
-      {use && <Confirm title={use.service ? "Use this release?" : "Try this release?"} text={`${use.service ? "" : `Cachearr will add it to ${use.untried} to find out whether it's cached. `}${use.title}${use.reason ? `. Cachearr turned it down: ${use.reason}` : ""} The current file stays until the new one has been read successfully.`} action={use.service ? "Use this release" : "Try this release"} plain
-        onConfirm={() => search(use.hash)} onClose={() => setUse(undefined)} />}
+      {use && <Confirm title={use.service ? "Use this release?" : "Try this release?"} text={`${use.service ? "" : `Cachearr will add it to ${use.untried} to find out whether it's cached. `}${use.title}${use.reason ? `. Cachearr turned it down: ${use.reason}` : "."} The current file stays until the new one has been read successfully.`} action={use.service ? "Use this release" : "Try this release"} plain
+        onConfirm={(anyway) => search(use.hash, anyway)} onClose={() => setUse(undefined)} />}
       {removing && <Confirm title={`Remove ${m.info.title}?`} text="Cachearr will delete its link, details and artwork, and ask your media server to drop the movie, which can take it a while. Nothing is deleted from your debrid account." action="Remove movie"
         onConfirm={async () => { await api("DELETE", `/api/movies/${id}`); go("/movies"); }} onClose={() => setRemoving(false)} />}
     </>

@@ -177,13 +177,15 @@ export function useAction() {
   return { busy, error, fields, run, submit: (f: (d: FormData) => Promise<unknown>) => (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); const d = new FormData(e.currentTarget); void run(() => f(d)); } };
 }
 
-export function Confirm({ title, text, action, plain, onConfirm, onClose }: { title: string; text: string; action: string; plain?: boolean; onConfirm: () => Promise<unknown>; onClose: () => void }) {
-  const a = useAction();
+export function Confirm({ title, text, action, plain, onConfirm, onClose }: { title: string; text: string; action: string; plain?: boolean; onConfirm: (anyway: boolean) => Promise<unknown>; onClose: () => void }) {
+  const a = useAction(), [playing, setPlaying] = useState(false);
+  useEffect(() => { if (a.fields.playing) setPlaying(true); }, [a.fields]);
   return (
     <Dialog title={title} onClose={onClose}>
       <p>{text}</p>
+      {a.fields.playing && <Problem>{a.fields.playing}</Problem>}
       {a.error && <Problem>{a.error}</Problem>}
-      <div className="buttons"><button className={plain ? "primary" : "danger"} disabled={a.busy} onClick={async () => { if (await a.run(onConfirm)) onClose(); }}>{action}</button><button onClick={onClose}>Cancel</button></div>
+      <div className="buttons"><button className={plain ? "primary" : "danger"} disabled={a.busy} onClick={async () => { if (await a.run(() => onConfirm(playing))) onClose(); }}>{playing ? "Replace it anyway" : action}</button><button onClick={onClose}>Cancel</button></div>
     </Dialog>
   );
 }

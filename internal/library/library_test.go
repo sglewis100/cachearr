@@ -233,7 +233,7 @@ func TestSearchShowsAtOnceAndRecordsWhen(t *testing.T) {
 		t.Error("the first search has no time")
 	}
 	h.db.Exec("UPDATE movies SET searched_at=1")
-	if err := h.Search(t.Context(), "sam", d.ID, ""); err != nil {
+	if err := h.Search(t.Context(), "sam", d.ID, "", false); err != nil {
 		t.Fatal(err)
 	}
 	if m, _ := h.get(t.Context(), d.ID); m.Status != "working" || m.Note == "" {
@@ -359,7 +359,7 @@ func TestBadReleasesAreSkipped(t *testing.T) {
 	h.Now = func() time.Time { return time.Now().AddDate(5, 0, 0) }
 	h.w.Set(func(w *fake.World) { w.Releases[0].AddError = "" })
 	h.look(d.ID, "", true)
-	if err := h.Search(t.Context(), "sam", d.ID, hash("a")); err == nil {
+	if err := h.Search(t.Context(), "sam", d.ID, hash("a"), false); err == nil {
 		t.Error("a refused release could be picked by hand")
 	}
 	for _, x := range h.w.Added[3:] {

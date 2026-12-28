@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api, message, useApi, type LibrarySettings, type Integration, type Status, type User } from "./api";
 import { skins, type Appearance, type Colors, type Mode } from "./skins";
 import { TwoFactor } from "./twofactor";
@@ -101,6 +101,7 @@ export function Home({ me, go }: { me: User; go: (p: string) => void }) {
       {admin && set.data?.missing && <SetupNote me={me} missing={set.data.missing} go={go} />}
       {can(me, "library.manage") && <FileAlert me={me} go={go} />}
       {pending > 0 && <section className="setup"><h2>{pending === 1 ? "1 request is waiting" : `${pending} requests are waiting`}</h2><button onClick={() => go("/requests")}>Open requests</button></section>}
+      {can(me, "library.manage") && <NowPlaying go={go} />}
       {movies.error && <Problem>{movies.error}</Problem>}
       {shows.error && <Problem>{shows.error}</Problem>}
       <div className="library">
@@ -139,6 +140,30 @@ export function Home({ me, go }: { me: User; go: (p: string) => void }) {
       )}
       {admin && <ServiceSummary go={go} />}
     </>
+  );
+}
+
+type Playing = { server: string; trouble?: string; items: { title: string; episode: boolean; season: number; number: number; movie?: string; show?: string }[] };
+
+// Only there while something is playing, or when a media server can't tell.
+function NowPlaying({ go }: { go: (p: string) => void }) {
+  const { data, reload } = useApi<Playing[]>("/api/playing", "integrations");
+  useEffect(() => {
+    const t = setInterval(() => { if (!document.hidden) void reload(); }, 10_000);
+    return () => clearInterval(t);
+  }, [reload]);
+  if (!data?.some((s) => s.trouble || s.items.length)) return null;
+  return (
+    <section>
+      <h2>Now Playing</h2>
+      <ul className="rows">
+        {data.flatMap((s) => s.items.map((x, n) => {
+          const to = x.movie ? `/movies/${x.movie}` : x.show ? `/shows/${x.show}` : "", title = x.title || "A title it didn't name";
+          return <li key={s.server + n}><span>{to ? <a href={to} onClick={follow(to, go)}>{title}</a> : title}{x.episode && ` ${code(x)}`}{!to && <span className="muted"> (not in Cachearr)</span>}</span><span className="muted">On {s.server}</span></li>;
+        }))}
+        {data.map((s) => s.trouble && <li key={s.server}><span className="muted">{s.trouble}</span></li>)}
+      </ul>
+    </section>
   );
 }
 

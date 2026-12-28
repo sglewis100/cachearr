@@ -875,6 +875,7 @@ func (s *Service) SetProfile(ctx context.Context, actor, id, profile string) (*M
 type request struct {
 	ID      string
 	Hash    string // a release the person picked, or empty to choose the best
+	Anyway  bool   // to switch to it even while the current file is being played
 	Actor   string
 	Manual  bool   // asked for by a person, so release dates don't hold it back
 	Repair  bool   // to replace a broken file
@@ -887,14 +888,18 @@ func (s *Service) enqueue(ctx context.Context, r request, priority int) error {
 	if r.Manual { // never merged into a waiting automatic search, which may decide not to run
 		key += ":manual"
 	}
+	if r.Anyway {
+		key += ":anyway"
+	}
 	if r.Repair || r.Fix != "" {
 		key += ":repair" + r.Fix
 	}
 	return s.queue.Add(ctx, jobs.Job{Type: jobSearch, Payload: r, Key: key, Priority: priority, MaxAttempts: 2})
 }
 
-// Search looks again now, and then for missing backups. With a hash, it switches to that release from the latest results.
-func (s *Service) Search(ctx context.Context, actor, id, hash string) error {
+// Search looks again now, and then for missing backups. With a hash, it switches to that release from the latest results,
+// and anyway means even if the current file is being played.
+func (s *Service) Search(ctx context.Context, actor, id, hash string, anyway bool) error {
 	m, err := s.get(ctx, id)
 	if err != nil {
 		return err
@@ -908,10 +913,15 @@ func (s *Service) Search(ctx context.Context, actor, id, hash string) error {
 		if err != nil {
 			return err
 		}
+		if c, err := s.current(ctx, id); err != nil {
+			return err
+		} else if !anyway && c != nil && !c.bad() && s.holdMovie(ctx, m, request{}) {
+			return errPlaying
+		}
 	}
 	// Shown at once, so the page reacts even if other searches are ahead in line.
 	s.note(ctx, id, "Starting the search.")
-	if err := s.enqueue(ctx, request{ID: id, Hash: hash, Actor: actor, Manual: true}, 20); err != nil {
+	if err := s.enqueue(ctx, request{ID: id, Hash: hash, Anyway: anyway, Actor: actor, Manual: true}, 20); err != nil {
 		s.db.ExecContext(context.WithoutCancel(ctx), "UPDATE movies SET status=?, note=? WHERE id=?", m.Status, m.Note, id)
 		s.hub.Publish(Topic)
 		return err

@@ -99,7 +99,7 @@ function Better({ files, me, reload }: { files: Files; me: User; reload: () => P
   return (
     <section>
       <h2>Upgrades</h2>
-      <p className="muted">When a clearly better release is cached, it replaces the current file. A file that's playing is never swapped, and one you chose by hand stays. Backups are upgraded the same way. Each quality profile says how many points are good enough.</p>
+      <p className="muted">When a clearly better release is cached, it replaces the current file. A file that's playing waits until it's done, and one you chose by hand stays. Backups are upgraded the same way. Each quality profile says how many points are good enough.</p>
       {off && <p>Upgrades are off.</p>}
       <ul className="rows"><li>Movies and episodes below their target<strong>{u.files}</strong></li><li>Backups below their target<strong>{u.spares}</strong></li><li>Upgrades in the last 30 days<strong>{u.done}</strong></li></ul>
       {!off && <>

@@ -764,14 +764,16 @@ func (s *Service) take(ctx context.Context, t *tools, m *Movie, c *candidate, q 
 		return err
 	}
 	event := "movie.linked"
-	if q.Hash == "" && !q.Repair {
+	if !q.Anyway && !q.Repair {
 		if old, err := s.current(ctx, m.ID); err != nil {
 			return err
 		} else if old != nil && !old.bad() && files.Prove(ctx, m.link) == nil {
 			if s.holdMovie(ctx, m, q) { // it may have been started in the meantime
 				return errPlaying
 			}
-			event = "movie.upgraded"
+			if q.Hash == "" {
+				event = "movie.upgraded"
+			}
 		}
 	}
 	return s.place(ctx, t, m, c, target, size, added, q, event)

@@ -33,7 +33,72 @@ var errPlaying = &Stop{"It's being played right now, so nothing changed. Try aga
 type watching struct {
 	at   time.Time
 	list []adapter.Playing
+	on   []OnServer
 	err  error
+}
+
+// OnServer is what one media server says is being played.
+type OnServer struct {
+	Server  string  `json:"server"`
+	Trouble string  `json:"trouble,omitempty"` // why it couldn't tell
+	Items   []Shown `json:"items"`
+	list    []adapter.Playing
+}
+
+// Shown is something being played. Movie or Show is its ID if it's in the library.
+type Shown struct {
+	Title   string `json:"title"`
+	Episode bool   `json:"episode"`
+	Season  int    `json:"season"`
+	Number  int    `json:"number"`
+	Movie   string `json:"movie,omitempty"`
+	Show    string `json:"show,omitempty"`
+}
+
+// IsPlaying reports whether something was refused because the file is being played.
+func IsPlaying(err error) bool { return errors.Is(err, errPlaying) }
+
+// NowPlaying lists what's being played on every media server, matched to the library the same way
+// as when a file is about to be replaced.
+func (s *Service) NowPlaying(ctx context.Context) ([]OnServer, error) {
+	if _, err := s.nowPlaying(ctx); ctx.Err() != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	on := slices.Clone(s.watch.on)
+	s.mu.Unlock()
+	movies, err := s.list(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	shows := map[string]string{}
+	rows, err := s.db.QueryContext(ctx, "SELECT id,title FROM shows")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, title string
+		if err := rows.Scan(&id, &title); err != nil {
+			return nil, err
+		}
+		shows[bare(title)] = id
+	}
+	for i := range on {
+		on[i].Items = []Shown{}
+		for _, p := range on[i].list {
+			x := Shown{Title: p.Title, Episode: p.Episode, Season: p.Season, Number: p.Number}
+			if p.Episode {
+				x.Show = shows[bare(p.Title)]
+			} else if p.Title != "" || p.TMDB > 0 {
+				if n := slices.IndexFunc(movies, func(m *Movie) bool { return moviePlaying([]adapter.Playing{p}, m) }); n >= 0 {
+					x.Movie, x.Title = movies[n].ID, movies[n].Info.Title
+				}
+			}
+			on[i].Items = append(on[i].Items, x)
+		}
+	}
+	return on, rows.Err()
 }
 
 func upgradeJob(priority int) jobs.Job {
@@ -53,18 +118,33 @@ func (s *Service) nowPlaying(ctx context.Context) ([]adapter.Playing, error) {
 		return nil, err
 	}
 	w = watching{at: time.Now(), err: &remote.Outage{Message: "Upgrades need a media server that can tell what's being played. Connect one under Services."}}
+	var wg sync.WaitGroup
 	for _, r := range servers {
-		x, ok := r.Service.(adapter.Watcher)
-		if !ok {
-			continue
+		if _, ok := r.Service.(adapter.Watcher); ok {
+			w.on = append(w.on, OnServer{Server: r.Name})
+			w.err = nil
 		}
-		list, err := x.Playing(ctx)
-		if err != nil { // one that can't be asked may be playing anything
-			w.err = &remote.Outage{Message: "Can't tell what's being played on " + r.Name + ". " + err.Error()}
-			break
+	}
+	n := 0
+	for _, r := range servers {
+		if x, ok := r.Service.(adapter.Watcher); ok {
+			o := &w.on[n]
+			n++
+			wg.Go(func() {
+				list, err := x.Playing(ctx)
+				if err != nil {
+					o.Trouble = "Can't tell what's being played on " + r.Name + ". " + err.Error()
+				}
+				o.list = list
+			})
 		}
-		w.err = nil
-		w.list = append(w.list, list...)
+	}
+	wg.Wait()
+	for _, o := range w.on {
+		w.list = append(w.list, o.list...)
+		if o.Trouble != "" && w.err == nil { // one that can't be asked may be playing anything
+			w.err = &remote.Outage{Message: o.Trouble}
+		}
 	}
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
@@ -116,12 +196,13 @@ func (h *hunt) hold(ctx context.Context, e *Episode) bool {
 	if err != nil && h.q.Upgrade {
 		return true
 	}
-	for _, o := range h.season.Episodes { // a file can hold several
-		if (o == e || o.link == e.link) && episodePlaying(list, o.ref()) {
-			return true
-		}
-	}
-	return false
+	return h.season.playing(list, e)
+}
+
+func (x *Season) playing(list []adapter.Playing, e *Episode) bool {
+	return slices.ContainsFunc(x.Episodes, func(o *Episode) bool { // a file can hold several
+		return (o == e || o.link == e.link) && episodePlaying(list, o.ref())
+	})
 }
 
 // short reports whether a file is worth improving, and still can be.

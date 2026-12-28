@@ -72,7 +72,7 @@ func (s *Service) pin(ctx context.Context, actor string, x *Show, e *Episode) er
 	if e.link != "" {
 		return nil
 	}
-	return s.SearchShow(ctx, actor, x.ID, e.Season, e.Number, "")
+	return s.SearchShow(ctx, actor, x.ID, e.Season, e.Number, "", false)
 }
 
 // unpin puts an episode back under the rule. If the show would keep it anyway, it stops being

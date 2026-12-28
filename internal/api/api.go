@@ -181,6 +181,7 @@ func (s *Server) routes() []route {
 		{"GET", "/api/shows/{id}/preview", auth.ManageLibrary, s.preview},
 		{"POST", "/api/shows/{id}/preview", auth.ManageLibrary, s.preview},
 		{"GET", "/api/clips/{id}", auth.ManageLibrary, s.clip},
+		{"GET", "/api/playing", auth.ManageLibrary, func(_ http.ResponseWriter, r *request) (any, error) { return s.Library.NowPlaying(r.Context()) }},
 		{"GET", "/api/files", auth.ManageLibrary, func(_ http.ResponseWriter, r *request) (any, error) { return s.Library.Health(r.Context()) }},
 		{"PUT", "/api/files/settings", auth.ManageSystem, func(_ http.ResponseWriter, r *request) (any, error) {
 			b, err := read[library.HealthSettings](r)
@@ -443,6 +444,8 @@ func (s *Server) fail(w http.ResponseWriter, r *request, err error) {
 	case errors.As(err, &we):
 		w.Header().Set("Retry-After", strconv.Itoa(int(we.Wait.Seconds())+1))
 		reply(w, http.StatusTooManyRequests, problem{Error: we.Error()})
+	case library.IsPlaying(err):
+		reply(w, http.StatusConflict, problem{err.Error(), map[string]string{"playing": "It's being played right now. Replacing it may interrupt whoever is watching."}})
 	case errors.As(err, &st):
 		reply(w, http.StatusConflict, problem{Error: st.Message})
 	case errors.Is(err, auth.ErrSignIn):
@@ -849,12 +852,13 @@ func (s *Server) saveProfile(_ http.ResponseWriter, r *request) (any, error) {
 
 func (s *Server) searchMovie(_ http.ResponseWriter, r *request) (any, error) {
 	b, err := read[struct {
-		Hash string `json:"hash"` // empty to look for the best one
+		Hash   string `json:"hash"`   // empty to look for the best one
+		Anyway bool   `json:"anyway"` // even while the current file is being played
 	}](r)
 	if err != nil {
 		return nil, err
 	}
-	return done{true}, s.Library.Search(r.Context(), r.user.Username, r.PathValue("id"), b.Hash)
+	return done{true}, s.Library.Search(r.Context(), r.user.Username, r.PathValue("id"), b.Hash, b.Anyway)
 }
 
 // episode names one episode, or a whole season when Episode is 0. Season 0 holds the specials.
@@ -862,6 +866,7 @@ type episode struct {
 	Season  *int   `json:"season"`
 	Episode int    `json:"episode"`
 	Hash    string `json:"hash"`
+	Anyway  bool   `json:"anyway"`
 	Wanted  bool   `json:"wanted"`
 }
 
@@ -885,7 +890,7 @@ func (s *Server) searchShow(_ http.ResponseWriter, r *request) (any, error) {
 	if b.Season == nil || *b.Season < 0 || b.Episode < 0 {
 		return nil, errBadRequest
 	}
-	return done{true}, s.Library.SearchShow(r.Context(), r.user.Username, r.PathValue("id"), *b.Season, b.Episode, b.Hash)
+	return done{true}, s.Library.SearchShow(r.Context(), r.user.Username, r.PathValue("id"), *b.Season, b.Episode, b.Hash, b.Anyway)
 }
 
 func (s *Server) wantEpisodes(_ http.ResponseWriter, r *request) (any, error) {

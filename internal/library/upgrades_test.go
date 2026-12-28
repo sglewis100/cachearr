@@ -367,3 +367,57 @@ func TestTitleLogos(t *testing.T) {
 		t.Errorf("%q", d.Info.Logo)
 	}
 }
+
+// A release chosen by hand waits too, unless the person says to replace the file anyway.
+func TestChosenReleaseWaits(t *testing.T) {
+	h := newHome(t, film("2160p.WEB-DL.H265-MAIN", "a", true, false), film("1080p.WEB-DL.H264-OTHER", "b", true, false))
+	h.Fresh = 0
+	id := h.add(bunny).ID
+	h.look(id, "", false)
+	h.watched(map[string]any{"media_type": "movie", "media_item_id": "10378", "media_title": "Another name", "user_id": "1", "profile_id": "2"})
+	if on, err := h.NowPlaying(t.Context()); err != nil || len(on) != 1 || len(on[0].Items) != 1 || on[0].Items[0].Movie != id {
+		t.Errorf("%+v %v", on, err)
+	}
+	if err := h.Search(t.Context(), "sam", id, hash("b"), false); !IsPlaying(err) {
+		t.Errorf("chosen: %v", err)
+	}
+	if d := h.look(id, hash("b"), true); d.Copy.Hash != hash("a") || !strings.Contains(d.Note, "being played") {
+		t.Errorf("started in the meantime: %+v %q", d.Copy, d.Note)
+	}
+	if err := h.Search(t.Context(), "sam", id, hash("b"), true); err != nil {
+		t.Error(err)
+	}
+	if err := h.search(t.Context(), request{ID: id, Hash: hash("b"), Anyway: true, Actor: "sam", Manual: true}); err != nil || h.details(id).Copy.Hash != hash("b") {
+		t.Errorf("anyway: %v %+v", err, h.details(id).Copy)
+	}
+	h.w.Set(func(w *fake.World) { w.Down["silo"] = true })
+	if on, err := h.NowPlaying(t.Context()); err != nil || !strings.HasPrefix(on[0].Trouble, "Can't tell") {
+		t.Errorf("%+v %v", on, err)
+	}
+	if err := h.Search(t.Context(), "sam", id, hash("a"), false); err != nil {
+		t.Errorf("a person may choose when nobody can tell: %v", err)
+	}
+}
+
+func TestChosenSeasonWaits(t *testing.T) {
+	all := episodeFiles(1, 1, 2, 3, 4)
+	h := newHome(t, pack("Open.Show.S01.2160p.WEB-DL.H265-MAIN", "a", true, all...), pack("Open.Show.S01.1080p.WEB-DL.H264-OTHER", "b", true, all...))
+	h.Fresh = 0
+	d := h.addShow("first")
+	h.hunt(d.ID, 1, 0, "")
+	h.watched(map[string]any{"media_type": "episode", "series_title": "Open Show", "season_number": 1, "episode_number": 2})
+	if on, err := h.NowPlaying(t.Context()); err != nil || len(on) != 1 || len(on[0].Items) != 1 || on[0].Items[0].Show != d.ID {
+		t.Errorf("%+v %v", on, err)
+	}
+	for number, held := range map[int]bool{0: true, 1: false, 2: true} {
+		if err := h.SearchShow(t.Context(), "sam", d.ID, 1, number, hash("b"), false); IsPlaying(err) != held || !held && err != nil {
+			t.Errorf("%d: %v", number, err)
+		}
+	}
+	h.hunt(d.ID, 1, 0, hash("b")) // one started in the meantime
+	for _, e := range h.see(d.ID).season(1).Episodes {
+		if want := map[bool]string{true: hash("a"), false: hash("b")}[e.Number == 2]; e.Copy.Hash != want {
+			t.Errorf("%d %+v", e.Number, e.Copy)
+		}
+	}
+}

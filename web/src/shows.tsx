@@ -125,10 +125,10 @@ function Search({ show, season, manage, look, reload, number, searchedAt, label,
   const working = season.working === number, starting = !!asked && !asked.sent, finished = !!asked?.sent && !working;
   const busy = act.busy || starting || season.working >= 0;
   const mine = look?.season === season.number && look.episode === number ? look : null;
-  const search = async (hash = "") => {
+  const search = async (hash = "", anyway = false) => {
     const mine = { before: searchedAt, hash, sent: false };
     setAsked(mine);
-    try { await api("POST", `/api/shows/${show}/search`, { season: season.number, episode: number, hash }); } catch (e) { setAsked(undefined); throw e; }
+    try { await api("POST", `/api/shows/${show}/search`, { season: season.number, episode: number, hash, anyway }); } catch (e) { setAsked(undefined); throw e; }
     await reload();
     setAsked({ ...mine, sent: true });
   };
@@ -160,7 +160,7 @@ function Search({ show, season, manage, look, reload, number, searchedAt, label,
         <div role="status" className="progress">{progress}</div>
         <Results {...{ show, manage, copy, busy }} list={number ? [] : season.episodes} season={season.number} number={number} pending={starting || working ? asked?.hash : undefined} onUse={setUse} />
       </Dialog>}
-      {use && <Confirm title={use.service ? "Use this release?" : "Try this release?"} text={`${use.service ? "" : `Cachearr will add it to ${use.untried} to find out whether it's cached. `}${use.title} holds ${use.covers || "these episodes"}. ${number ? "Only this episode will change. " : ""}${use.reason ? `Cachearr turned it down: ${use.reason} ` : ""}${number ? "Its current file stays" : "Current files stay"} until the new ${number ? "one has" : "ones have"} been read successfully.`} action={use.service ? "Use this release" : "Try this release"} plain onConfirm={() => search(use.hash)} onClose={() => setUse(undefined)} />}
+      {use && <Confirm title={use.service ? "Use this release?" : "Try this release?"} text={`${use.service ? "" : `Cachearr will add it to ${use.untried} to find out whether it's cached. `}${use.title} holds ${use.covers || "these episodes"}. ${number ? "Only this episode will change. " : ""}${use.reason ? `Cachearr turned it down: ${use.reason} ` : ""}${number ? "Its current file stays" : "Current files stay"} until the new ${number ? "one has" : "ones have"} been read successfully.`} action={use.service ? "Use this release" : "Try this release"} plain onConfirm={(anyway) => search(use.hash, anyway)} onClose={() => setUse(undefined)} />}
     </div>
   );
 }

@@ -38,7 +38,7 @@ func TestKeepsLatestEpisodes(t *testing.T) {
 		}
 	}
 	h.link(d.ID, 1, 3)
-	if err := h.SearchShow(t.Context(), "sam", d.ID, 1, 1, ""); err == nil || !strings.Contains(err.Error(), "older") {
+	if err := h.SearchShow(t.Context(), "sam", d.ID, 1, 1, "", false); err == nil || !strings.Contains(err.Error(), "older") {
 		t.Error(err)
 	}
 	// Once the new one is in, the oldest makes room.

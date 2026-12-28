@@ -33,6 +33,7 @@ type showRequest struct {
 	Season  int // or anySeason for whichever is due
 	Episode int // or 0 for the whole season
 	Hash    string
+	Anyway  bool // to switch to it even for files being played
 	Actor   string
 	Eager   bool   // someone is waiting for the whole show
 	Repair  bool   // to replace broken files
@@ -44,12 +45,12 @@ type showRequest struct {
 func (r showRequest) manual() bool { return r.Season != anySeason }
 
 func (s *Service) enqueueShow(ctx context.Context, r showRequest, priority int) error {
-	return s.queue.Add(ctx, jobs.Job{Type: jobShowSearch, Payload: r, Key: fmt.Sprintf("%s:%s:%d:%d:%s:%t:%t:%s", jobShowSearch, r.ID, r.Season, r.Episode, r.Hash, r.Eager, r.Repair, r.Fix), Priority: priority, MaxAttempts: 2})
+	return s.queue.Add(ctx, jobs.Job{Type: jobShowSearch, Payload: r, Key: fmt.Sprintf("%s:%s:%d:%d:%s:%t:%t:%t:%s", jobShowSearch, r.ID, r.Season, r.Episode, r.Hash, r.Anyway, r.Eager, r.Repair, r.Fix), Priority: priority, MaxAttempts: 2})
 }
 
 // SearchShow looks again now, for an episode or for what a season is missing. With a hash, it
-// switches to that release from the latest results.
-func (s *Service) SearchShow(ctx context.Context, actor, id string, season, number int, hash string) error {
+// switches to that release from the latest results, and anyway means even for files being played.
+func (s *Service) SearchShow(ctx context.Context, actor, id string, season, number int, hash string, anyway bool) error {
 	list, err := s.episodes(ctx, id)
 	if err != nil {
 		return err
@@ -80,9 +81,17 @@ func (s *Service) SearchShow(ctx context.Context, actor, id string, season, numb
 		if !ok {
 			return &Stop{"That release isn't in the latest results. Search again first."}
 		}
+		if !anyway {
+			playing, _ := s.nowPlaying(ctx)
+			for _, e := range list[n].Episodes {
+				if (number == 0 || number == e.Number) && e.link != "" && !e.Copy.bad() && list[n].playing(playing, e) {
+					return errPlaying
+				}
+			}
+		}
 	}
 	s.seasonNote(ctx, id, season, number, "Starting the search.")
-	if err := s.enqueueShow(ctx, showRequest{ID: id, Season: season, Episode: number, Hash: hash, Actor: actor}, 20); err != nil {
+	if err := s.enqueueShow(ctx, showRequest{ID: id, Season: season, Episode: number, Hash: hash, Anyway: anyway, Actor: actor}, 20); err != nil {
 		s.db.ExecContext(context.WithoutCancel(ctx), "UPDATE seasons SET working=-1, progress='' WHERE show_id=? AND number=?", id, season)
 		s.hub.Publish(ShowTopic)
 		return err
@@ -726,8 +735,11 @@ func (h *hunt) improves(ctx context.Context, c *candidate, e *Episode) bool {
 	if h.q.Hash == "" && h.wrongs[e.ref()][c.r.Hash] {
 		return false
 	}
-	if e.link == "" || h.q.Hash != "" || e.Copy.Health == wrong {
+	if e.link == "" || e.Copy.Health == wrong {
 		return true
+	}
+	if h.q.Hash != "" {
+		return h.q.Anyway || e.Copy.bad() || !h.hold(ctx, e)
 	}
 	if c.r.Hash == e.Copy.Hash && !e.Copy.bad() {
 		return false
