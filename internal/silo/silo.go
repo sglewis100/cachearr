@@ -3,16 +3,13 @@ package silo
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"io/fs"
 	"net/url"
-	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 
 	"cachearr/internal/adapter"
+	"cachearr/internal/mediaserver"
 	"cachearr/internal/remote"
 )
 
@@ -59,24 +56,6 @@ func (s *client) Check(ctx context.Context) adapter.Health {
 	return adapter.Health{State: adapter.OK, Message: "Connected", Details: []adapter.Detail{{Label: "Libraries", Value: fmt.Sprint(len(libs))}}}
 }
 
-func under(folder, root string) bool {
-	root = filepath.Clean(root)
-	return folder == root || strings.HasPrefix(folder, strings.TrimSuffix(root, "/")+"/")
-}
-
-// present climbs from a folder that was removed to one that's still there, since Silo refuses
-// to scan a missing path. It never goes above the library's own folder.
-func present(folder, root string) string {
-	root = filepath.Clean(root)
-	for folder != root {
-		if _, err := os.Stat(folder); !errors.Is(err, fs.ErrNotExist) {
-			break
-		}
-		folder = filepath.Dir(folder)
-	}
-	return folder
-}
-
 func (s *client) Refresh(ctx context.Context, folder string) error {
 	libs, status, err := s.libraries(ctx)
 	if err := s.c.Need(status, err); err != nil {
@@ -84,12 +63,12 @@ func (s *client) Refresh(ctx context.Context, folder string) error {
 	}
 	for _, l := range libs {
 		for _, p := range l.Paths {
-			if under(folder, p) {
-				return s.c.Need(s.c.JSON(ctx, "POST", "/api/v2/scan", map[string]string{"library_id": l.ID, "path": present(filepath.Clean(folder), p)}, nil))
+			if mediaserver.Under(folder, p) {
+				return s.c.Need(s.c.JSON(ctx, "POST", "/api/v2/scan", map[string]string{"library_id": l.ID, "path": mediaserver.Present(filepath.Clean(folder), p)}, nil))
 			}
 		}
 	}
-	return &remote.Outage{Message: "No Silo library covers " + folder + ". Add that folder to a library in Silo."}
+	return mediaserver.Uncovered("Silo", folder)
 }
 
 // Playing lists what Silo is showing to anyone, paused or not.

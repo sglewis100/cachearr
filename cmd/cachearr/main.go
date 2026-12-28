@@ -26,6 +26,7 @@ import (
 	"cachearr/internal/jobs"
 	"cachearr/internal/library"
 	"cachearr/internal/live"
+	"cachearr/internal/mediaserver"
 	"cachearr/internal/prowlarr"
 	"cachearr/internal/secret"
 	"cachearr/internal/silo"
@@ -142,6 +143,7 @@ func run(ctx context.Context, log *slog.Logger, addr, data string) error {
 	prowlarr.Register(reg)
 	decypharr.Register(reg)
 	silo.Register(reg)
+	mediaserver.Register(reg)
 	hub := live.New()
 	queue := jobs.New(d, log)
 	queue.Timeout = 8 * time.Minute // a search waits for indexers, the debrid service and the mount

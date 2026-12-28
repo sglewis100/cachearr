@@ -49,7 +49,7 @@ func (s *Service) nowPlaying(ctx context.Context) ([]adapter.Playing, error) {
 	if err != nil {
 		return nil, err
 	}
-	w = watching{at: time.Now(), err: &remote.Outage{Message: "Upgrades need a media server that can tell what's being played. Connect Silo under Services."}}
+	w = watching{at: time.Now(), err: &remote.Outage{Message: "Upgrades need a media server that can tell what's being played. Connect one under Services."}}
 	for _, r := range servers {
 		x, ok := r.Service.(adapter.Watcher)
 		if !ok {
