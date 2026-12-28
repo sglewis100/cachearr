@@ -1,17 +1,20 @@
 import { useEffect, useState } from "react";
-import { api, useApi, type LibrarySettings } from "./api";
+import { api, message, useApi, type LibrarySettings, type Status } from "./api";
+import { AppearancePicker } from "./pages";
 import { RequestSettings } from "./requests";
 import { Quality } from "./movies";
 import { Profiles } from "./profiles";
 import { Choice, Input, PathInput, Problem, Tabs, useAction } from "./ui";
+import type { Appearance } from "./skins";
 import { same, SaveLine, useUnsaved } from "./unsaved";
 
 const tabs = [
   { path: "/settings", name: "Library" }, { path: "/settings/profiles", name: "Quality Profiles" },
   { path: "/settings/requests", name: "Requests" }, { path: "/settings/links", name: "Links in Notifications" },
+  { path: "/settings/theme", name: "Theme" },
 ];
 
-export function Settings({ path, go }: { path: string; go: (p: string) => void }) {
+export function Settings({ path, go, status, onStatus }: { path: string; go: (p: string) => void; status: Status; onStatus: (s: Status) => void }) {
   const now = tabs.some((t) => t.path === path) ? path : "/settings";
   return (
     <>
@@ -21,6 +24,7 @@ export function Settings({ path, go }: { path: string; go: (p: string) => void }
       {now === "/settings/profiles" && <Profiles />}
       {now === "/settings/requests" && <RequestSettings />}
       {now === "/settings/links" && <Address />}
+      {now === "/settings/theme" && <Theme {...{ status, onStatus }} />}
     </>
   );
 }
@@ -56,6 +60,24 @@ function Library() {
         {act.error && <Problem>{act.error}</Problem>}
         <SaveLine dirty={dirty} saved={saved} busy={act.busy} />
       </form>
+    </section>
+  );
+}
+
+// The look of the sign-in page, and of Cachearr for people who haven't chosen their own.
+function Theme({ status, onStatus }: { status: Status; onStatus: (s: Status) => void }) {
+  const [state, setState] = useState<{ saving?: boolean; error?: string }>();
+  const pick = async (a: Appearance) => {
+    setState({ saving: true });
+    try { onStatus({ ...status, appearance: await api("PUT", "/api/settings/appearance", a) }); setState({}); } catch (e) { setState({ error: message(e) }); }
+  };
+  return (
+    <section>
+      <h2>Default Theme</h2>
+      <p className="muted">Used on the sign-in page, and for people who haven't chosen their own. Your own theme is in your Profile. Auto follows each person's device.</p>
+      <AppearancePicker legend="Default theme" value={status.appearance} onChange={pick} />
+      <p role="status">{state?.saving ? <><span className="spinner" aria-hidden="true" />Saving.</> : state && !state.error && "Saved."}</p>
+      {state?.error && <Problem>{state.error}</Problem>}
     </section>
   );
 }

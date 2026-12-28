@@ -134,7 +134,7 @@ function Swatch({ c }: { c: Colors }) {
   );
 }
 
-function AppearancePicker({ legend, value, onChange, fallback }: { legend: string; value: Appearance; onChange: (a: Appearance) => void; fallback?: Appearance }) {
+export function AppearancePicker({ legend, value, onChange, fallback }: { legend: string; value: Appearance; onChange: (a: Appearance) => void; fallback?: Appearance }) {
   const modes: [string, string][] = [["auto", "Auto"], ["day", "Day"], ["night", "Night"]];
   const shown = { mode: value.mode || fallback?.mode || "auto", skin: value.skin || fallback?.skin || "standby" };
   const group = legend.replace(/\W/g, "");
@@ -150,7 +150,7 @@ function AppearancePicker({ legend, value, onChange, fallback }: { legend: strin
   );
 }
 
-export function Personal({ me, status, onMe, onStatus }: { me: User; status: Status; onMe: (u: User) => void; onStatus: (s: Status) => void }) {
+export function Personal({ me, status, onMe }: { me: User; status: Status; onMe: (u: User) => void }) {
   const [error, setError] = useState("");
   const [changed, setChanged] = useState(0);
   const act = useAction();
@@ -168,10 +168,6 @@ export function Personal({ me, status, onMe, onStatus }: { me: User; status: Sta
     setError("");
     try { await api("PUT", "/api/me/appearance", a); } catch (e) { onMe(before); setError(message(e)); }
   };
-  const pickDefault = async (a: Appearance) => {
-    setError("");
-    try { onStatus({ ...status, appearance: await api("PUT", "/api/settings/appearance", a) }); } catch (e) { setError(message(e)); }
-  };
   return (
     <>
       <header className="head"><div><h1>Profile</h1></div></header>
@@ -186,12 +182,11 @@ export function Personal({ me, status, onMe, onStatus }: { me: User; status: Sta
         </form>
       </section>
       <section>
-        <h2>Appearance</h2>
+        <h2>Theme</h2>
         <p className="muted">Auto follows your device.</p>
-        <AppearancePicker legend="Your appearance" value={mine} onChange={pick} fallback={status.appearance} />
+        <AppearancePicker legend="Your theme" value={mine} onChange={pick} fallback={status.appearance} />
         {(me.mode || me.skin) && <button onClick={() => pick({ mode: "", skin: "" })}>Use the default</button>}
       </section>
-      {me.permissions?.includes("system.manage") && <section><h2>Default for Everyone</h2><p className="muted">Used on the sign-in page, and for people who haven't chosen their own.</p><AppearancePicker legend="Default appearance" value={status.appearance} onChange={pickDefault} /></section>}
       <MyNotices me={me} />
       <TwoFactor me={me} onMe={onMe} />
       <section>

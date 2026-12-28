@@ -104,11 +104,11 @@ function Shell({ me, status, setMe, setStatus, go, guard, allowed, page, path }:
         {page?.path === "/calendar" && <Calendar go={go} />}
         {page?.path === "/files" && <FileHealth me={me} go={go} />}
         {page?.path === "/requests" && <Requests me={me} go={go} />}
-        {page?.path === "/settings" && <Settings path={path} go={go} />}
+        {page?.path === "/settings" && <Settings path={path} go={go} status={status} onStatus={setStatus} />}
         {page?.path === "/services" && <Services me={me} path={path} go={go} />}
         {page?.path === "/users" && <Users me={me} path={path} go={go} />}
         {page?.path === "/activity" && <Activity me={me} go={go} />}
-        {page?.path === "/profile" && <Personal me={me} status={status} onMe={setMe} onStatus={setStatus} />}
+        {page?.path === "/profile" && <Personal me={me} status={status} onMe={setMe} />}
       </main>
     </div>
   );

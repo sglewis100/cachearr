@@ -158,7 +158,7 @@ export const words: Record<string, (e: Activity) => string> = {
   "settings.requests_changed": () => "changed the request settings",
   "settings.address_changed": (e) => (e.detail ? `set Cachearr's address to ${e.detail}` : "removed Cachearr's address"),
   "settings.health_changed": () => "changed the file check settings",
-  "settings.appearance_changed": () => "changed the default appearance",
+  "settings.appearance_changed": () => "changed the default theme",
 };
 
 // What an entry says, cut around the person or title it's about, so that name can be a link.
