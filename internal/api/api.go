@@ -108,7 +108,7 @@ func (s *Server) routes() []route {
 		{"GET", "/api/roles", auth.ManageUsers, func(_ http.ResponseWriter, r *request) (any, error) { return s.Auth.Roles(r.Context()) }},
 
 		{"GET", "/api/adapters", auth.ManageIntegrations, func(http.ResponseWriter, *request) (any, error) { return s.Registry.List(), nil }},
-		{"GET", "/api/integrations", auth.ManageIntegrations, func(_ http.ResponseWriter, r *request) (any, error) { return s.Integrations.List(r.Context()) }},
+		{"GET", "/api/integrations", auth.ManageIntegrations, s.listIntegrations},
 		{"POST", "/api/integrations", auth.ManageIntegrations, s.saveIntegration},
 		{"POST", "/api/integrations/test", auth.ManageIntegrations, s.testIntegration},
 		{"PUT", "/api/integrations/order", auth.ManageIntegrations, s.reorder},
@@ -733,6 +733,14 @@ func (s *Server) updateUser(_ http.ResponseWriter, r *request) (any, error) {
 func (s *Server) deleteUser(_ http.ResponseWriter, r *request) (any, error) {
 	defer s.Hub.Publish("users")
 	return done{true}, s.Auth.Delete(r.Context(), r.user.Username, r.PathValue("id"))
+}
+
+func (s *Server) listIntegrations(_ http.ResponseWriter, r *request) (any, error) {
+	list, err := s.Integrations.List(r.Context())
+	if err == nil {
+		err = s.Library.ShowUse(r.Context(), list)
+	}
+	return list, err
 }
 
 func (s *Server) saveIntegration(_ http.ResponseWriter, r *request) (any, error) {

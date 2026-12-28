@@ -219,7 +219,7 @@ func (s *Service) claimLow(ctx context.Context, id string) (context.Context, fun
 // places lists the debrid services that can hold copies, in the order the user put them.
 func (s *Service) places(ctx context.Context, t *tools) ([]integrations.Ready, error) {
 	all, err := s.conn.Ready(ctx, adapter.Debrid)
-	return slices.DeleteFunc(all, func(d integrations.Ready) bool { return t.mountFor(d.Type) == nil && t.usenetOn(d.Type) == nil }), err
+	return slices.DeleteFunc(all, func(d integrations.Ready) bool { return t.mountFor(d.Type) == nil && t.usenetFor(&d) == nil }), err
 }
 
 // fillBackups looks for the next few missing backups.

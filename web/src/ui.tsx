@@ -134,7 +134,7 @@ export function Tabs({ label, tabs, now, go }: { label: string; tabs: { path: st
 // Builds the right input from an adapter's own description of a setting.
 export function AdapterField({ field, value, saved, onChange, error }: { field: Field; value: string | undefined; saved: boolean; onChange: (v: string) => void; error?: string }) {
   const v = value ?? field.default ?? "";
-  if (field.type === "bool") return <Check label={field.label} checked={v === "true"} onChange={(c) => onChange(String(c))} />;
+  if (field.type === "bool") return <div><Check label={field.label} checked={v === "true"} onChange={(c) => onChange(String(c))} />{field.help && <p className="help">{field.help}</p>}</div>;
   if (field.type === "select") return <Choice label={field.label} value={v} onChange={onChange} options={field.options ?? []} error={error} />;
   const help = <>{saved && value === undefined ? "Saved. Leave blank to keep it. " : ""}{field.help}{field.link && <> <a href={field.link} target="_blank" rel="noreferrer">Open the page</a></>}</>;
   if (field.type === "folder") return <PathInput label={field.label} value={v} onChange={onChange} error={error} help={help} />;

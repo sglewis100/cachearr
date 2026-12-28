@@ -38,12 +38,17 @@ func (t *tools) usenetOn(service string) adapter.UsenetMount {
 	return nil
 }
 
+// usenetFor is the same, if Usenet is turned on for the service. What was added before keeps working without.
+func (t *tools) usenetFor(d *integrations.Ready) adapter.UsenetMount {
+	if x, ok := d.Service.(adapter.UsenetChecker); !ok || !x.UsesUsenet() {
+		return nil
+	}
+	return t.usenetOn(d.Type)
+}
+
 // usenet reports whether Usenet releases are of any use.
 func (t *tools) usenet() bool {
-	return slices.ContainsFunc(t.debrids, func(d integrations.Ready) bool {
-		_, ok := d.Service.(adapter.UsenetChecker)
-		return ok && t.usenetOn(d.Type) != nil
-	})
+	return slices.ContainsFunc(t.debrids, func(d integrations.Ready) bool { return t.usenetFor(&d) != nil })
 }
 
 // reach returns the mount for one release on a service.
@@ -72,7 +77,7 @@ func (s *Service) checkUsenet(ctx context.Context, t *tools, list []*candidate, 
 	slices.SortStableFunc(news, func(a, b *candidate) int { return b.v.Score() - a.v.Score() })
 	for n := range t.debrids {
 		d := &t.debrids[n]
-		mount := t.usenetOn(d.Type)
+		mount := t.usenetFor(d)
 		check, ok := d.Service.(adapter.UsenetChecker)
 		if mount == nil || !ok {
 			continue
@@ -81,9 +86,17 @@ func (s *Service) checkUsenet(ctx context.Context, t *tools, list []*candidate, 
 		if err != nil {
 			return err
 		}
+		room, err := s.allowance(ctx, d)
+		if err != nil {
+			return err
+		}
 		for _, c := range news {
 			if err := s.known(ctx, c); err != nil {
 				return err
+			}
+			if no := room.over(c.r.Size); no != "" && !room.held[c.r.Hash] { // no use in downloading its file
+				c.v.Rejected, c.capped = no, true
+				continue
 			}
 			c.unasked = true
 			picked := t.pick != "" && c.r.Hash == t.pick
@@ -256,6 +269,9 @@ func (s *Service) addUsenet(ctx context.Context, m adapter.UsenetMount, c *candi
 			return false, err
 		}
 	}
+	if err := s.allowed(ctx, c); err != nil {
+		return false, err
+	}
 	b, err := s.readNZB(c.r.Hash)
 	if err != nil {
 		// Forget where it came from, so the next search downloads it again.
@@ -267,7 +283,7 @@ func (s *Service) addUsenet(ctx context.Context, m adapter.UsenetMount, c *candi
 		return false, err
 	}
 	_, err = s.db.ExecContext(ctx, "UPDATE nzbs SET remote=? WHERE hash=?", theirs, c.r.Hash)
-	return true, err
+	return true, errors.Join(err, s.count(ctx, c))
 }
 
 // late reports whether a release was added but takes a while to show up. Others can be tried meanwhile.

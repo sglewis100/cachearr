@@ -108,3 +108,30 @@ func httpOf(s adapter.Service) *http.Client {
 type roundTrip func(*http.Request) (*http.Response, error)
 
 func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestTorBoxOptions(t *testing.T) {
+	reg := adapter.NewRegistry()
+	Register(reg, nil)
+	d, _ := reg.Get("torbox")
+	for _, x := range []struct {
+		in     adapter.Values
+		limits adapter.Limits
+		usenet bool
+	}{
+		{adapter.Values{"api_key": "k"}, adapter.Limits{MaxSize: 200e9}, false},
+		{adapter.Values{"api_key": "k", "max_size": "", "usenet": "true"}, adapter.Limits{}, true},
+		{adapter.Values{"api_key": "k", "max_size": "999999999999", "download_limit": "500"}, adapter.Limits{MaxSize: 1e18, Quota: 500e9}, false},
+	} {
+		v, bad := d.Validate(x.in)
+		if len(bad) > 0 {
+			t.Fatal(bad)
+		}
+		s, _ := d.New(v)
+		if b := s.(*torbox); b.Limits() != x.limits || b.UsesUsenet() != x.usenet {
+			t.Errorf("%v: %+v %v", x.in, b.Limits(), b.UsesUsenet())
+		}
+	}
+	if s, _ := d.New(adapter.Values{"api_key": "k"}); s.(*torbox).Limits().MaxSize != 200e9 {
+		t.Error("settings saved before this one existed have no limit")
+	}
+}

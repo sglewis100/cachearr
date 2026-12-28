@@ -436,6 +436,8 @@ func (h *hunt) why(e *Episode) string {
 		return "That release didn't work, so nothing changed."
 	case e.link != "" && !e.Copy.bad():
 		return "Nothing found is clearly better."
+	case !has(func(c *candidate) bool { return c.v.Rejected == "" }) && has(func(c *candidate) bool { return c.capped }):
+		return overLimits
 	case has(func(c *candidate) bool { return c.tried }):
 		return "The cached releases found didn't work."
 	case h.untried(e):

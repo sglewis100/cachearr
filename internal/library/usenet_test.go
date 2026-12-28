@@ -20,6 +20,7 @@ func (h *home) dav(daily string) {
 	if _, err := h.conn.Save(h.t.Context(), "sam", "", integrations.Input{Type: "torbox_mount", Values: adapter.Values{"api_key": "good", "mount_path": h.w.Dav, "daily": daily}}); err != nil {
 		h.t.Fatal(err)
 	}
+	h.torbox(adapter.Values{"usenet": "true"})
 }
 
 func posts() []fake.Release {

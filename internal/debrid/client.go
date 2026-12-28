@@ -31,13 +31,13 @@ func Register(r *adapter.Registry, override map[string]string) {
 			New: func(v adapter.Values) (adapter.Service, error) {
 				s := service{&client{remote.New(name, base, false, remote.Bearer(v["api_key"]))}, check}
 				if typ == "torbox" {
-					return &torbox{s}, nil
+					return newTorBox(s, v), nil
 				}
 				return &s, nil
 			}})
 	}
 	add("torbox", "TorBox", "Checks its cache before adding. Supports torrents and Usenet.", []adapter.Capability{adapter.CacheCheck, adapter.Usenet},
-		key("Find it in your TorBox settings.", "https://torbox.app/settings"), checkTorBox)
+		append(key("Find it in your TorBox settings.", "https://torbox.app/settings"), torboxOptions...), checkTorBox)
 	add("realdebrid", "Real-Debrid", "Can't say what it has cached, so Cachearr tries the best few releases there.", nil,
 		key("Find your private API token on Real-Debrid.", "https://real-debrid.com/apitoken"), checkRealDebrid)
 	add("alldebrid", "AllDebrid", "Can't say what it has cached, so Cachearr tries the best few releases there.", nil,

@@ -35,6 +35,8 @@ type candidate struct {
 	service *integrations.Ready
 	untried []*integrations.Ready // where it may be cached, but only adding it will tell
 	score   int
+	size    int64         // of the whole release, where it's cached
+	capped  bool          // a limit set for the service rules it out
 	refs    []release.Ref // the episodes in it, for shows
 	tried   bool
 
@@ -85,7 +87,7 @@ func (s *Service) toolsFor(ctx context.Context, lacking func(context.Context) (s
 	}
 	all, err := s.conn.Ready(ctx, adapter.Debrid)
 	for _, d := range all {
-		if t.mountFor(d.Type) == nil && t.usenetOn(d.Type) == nil {
+		if t.mountFor(d.Type) == nil && t.usenetFor(&d) == nil {
 			continue
 		}
 		if _, ok := d.Service.(adapter.CacheChecker); ok {
@@ -321,6 +323,8 @@ func (s *Service) run(ctx context.Context, m *Movie, q request) error {
 	left := slices.ContainsFunc(usable, func(c *candidate) bool { return c.service == nil && len(c.untried) > 0 })
 	note := "Nothing found yet."
 	switch ok := slices.IndexFunc(list, func(c *candidate) bool { return c.v.Rejected == "" }); {
+	case ok < 0 && slices.ContainsFunc(list, func(c *candidate) bool { return c.capped }):
+		note = overLimits
 	case failed > 0:
 		note = "The cached releases found didn't work."
 	case left:
@@ -365,6 +369,10 @@ func (s *Service) failed(ctx context.Context, c *candidate, err error, id, title
 		return err
 	}
 	c.v.Rejected = no.Message
+	if no.Limit {
+		c.capped = true
+		return nil
+	}
 	if no.Broken {
 		if err := strike(ctx, s.db, c.service.Type, c.r.Hash, c.r.Title, no.Message, false, s.Now()); err != nil {
 			return err
@@ -498,10 +506,23 @@ func (s *Service) checkCache(ctx context.Context, t *tools, list []*candidate, f
 	why := map[*candidate]string{} // what's wrong with it where it is cached
 	checked := 0
 	var failure error
+	rooms := map[string]*allowance{}
+	for n := range t.debrids {
+		room, err := s.allowance(ctx, &t.debrids[n])
+		if err != nil {
+			return err
+		}
+		rooms[t.debrids[n].ID] = room
+	}
 	mark := func(c *candidate, d *integrations.Ready, x adapter.Cached, avoid map[string]avoided) {
+		c.size = max(c.size, x.Size)
 		no, bad := avoid[c.r.Hash]
 		if bad && no.forever {
 			why[c] = no.why
+			return
+		}
+		if no := rooms[d.ID].over(c.bytes()); no != "" && !rooms[d.ID].held[c.r.Hash] {
+			why[c], c.capped = no, c.v.Rejected == ""
 			return
 		}
 		if c.service == nil {
@@ -817,7 +838,13 @@ func (s *Service) obtain(ctx context.Context, t *tools, c *candidate) (dir strin
 		}
 	}
 	if added = dir == ""; added {
+		if err = s.allowed(ctx, c); err != nil {
+			return
+		}
 		if err = mount.Add(ctx, c.service.Type, c.r.Hash, c.r.Title); err != nil {
+			return
+		}
+		if err = s.count(ctx, c); err != nil {
 			return
 		}
 	}

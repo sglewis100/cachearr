@@ -80,7 +80,8 @@ Behind a reverse proxy, use HTTPS and pass on `X-Forwarded-Proto`. Serving Cache
 | Notifications | Email, Discord, Slack, Telegram, Pushover, ntfy, Gotify, Apprise, webhooks |
 
 - **Mounts** must be visible to Cachearr and your media server at the same path. Add a volume for each one you use beside Decypharr's, such as `/srv/torbox:/media/torbox`.
-- **Usenet** needs a TorBox plan that includes it, the TorBox WebDAV mount and a Usenet indexer in Prowlarr. Only releases TorBox already has are used.
+- **TorBox** can be limited to a number of GB added in 30 days (no limit unless you set one) and to a largest download (200 GB unless you change it). A release over a limit is still used from your other debrid services.
+- **Usenet** is off until you turn it on in the TorBox settings. It needs TorBox Pro, the TorBox WebDAV mount and a Usenet indexer in Prowlarr. Only releases TorBox already has are used.
 - **Plex** should have "Empty trash automatically after every scan" turned off, or a mount that's briefly down can cost you watch history. Cachearr warns you if it's on.
 
 So far, only Silo and Decypharr have been used with real servers. The other media servers, rdt-client, TorBox WebDAV and the notification services are tested against stand-ins.

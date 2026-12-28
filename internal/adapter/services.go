@@ -165,6 +165,7 @@ type IndexerService interface {
 type UsenetChecker interface {
 	Service
 	CachedUsenet(ctx context.Context, keys []string) (*Cached, error)
+	UsesUsenet() bool // whether an admin turned it on
 }
 
 // UsenetMount is a mount that can also add cached Usenet releases.
@@ -184,7 +185,19 @@ type File struct {
 	Size int64
 }
 
-type Cached struct{ Files []File }
+type Cached struct {
+	Files []File
+	Size  int64 // of everything in it, or 0 if that isn't known
+}
+
+// Limits are what an admin allows on one debrid service. 0 means there's no limit.
+type Limits struct {
+	MaxSize int64 // the largest release, in bytes
+	Quota   int64 // how much may be added in 30 days, in bytes
+}
+
+// Limited is a debrid service with limits to keep to.
+type Limited interface{ Limits() Limits }
 
 // CacheChecker is a debrid service that can look in its cache without adding anything.
 type CacheChecker interface {
@@ -245,6 +258,7 @@ type Refused struct {
 	Forever  bool
 	Uncached bool // it only isn't there yet
 	Broken   bool // it was added, but its file can't be read
+	Limit    bool // it would break a limit set in Cachearr, so nothing is wrong with it
 }
 
 func (r *Refused) Error() string { return r.Message }

@@ -339,7 +339,7 @@ func (s *Service) lacking(ctx context.Context, shows bool) (string, error) {
 		}
 		c.Folder = c.Shows
 	}
-	got, served := map[adapter.Kind]int{}, false
+	got, served, off := map[adapter.Kind]int{}, false, false
 	var mounts tools
 	for _, k := range []adapter.Kind{adapter.Metadata, adapter.Indexer, adapter.Mount, adapter.Debrid} {
 		list, err := s.conn.Ready(ctx, k)
@@ -351,10 +351,15 @@ func (s *Service) lacking(ctx context.Context, shows bool) (string, error) {
 			if m, ok := r.Service.(adapter.Mounter); ok {
 				mounts.mounts = append(mounts.mounts, m)
 			}
-			served = served || k == adapter.Debrid && (mounts.mountFor(r.Type) != nil || mounts.usenetOn(r.Type) != nil)
+			served = served || k == adapter.Debrid && (mounts.mountFor(r.Type) != nil || mounts.usenetFor(&r) != nil)
+			off = off || k == adapter.Debrid && mounts.usenetOn(r.Type) != nil
 		}
 	}
-	return missing(c, got, served), nil
+	msg := missing(c, got, served)
+	if msg != "" && missing(c, got, true) == "" && off {
+		msg = "Turn on Usenet downloads for TorBox under Services, or add a mount for torrents."
+	}
+	return msg, nil
 }
 
 func (s *Service) metadata(ctx context.Context) (adapter.MetadataSource, error) {
