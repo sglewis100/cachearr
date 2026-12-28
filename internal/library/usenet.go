@@ -286,7 +286,23 @@ func (s *Service) addUsenet(ctx context.Context, m adapter.UsenetMount, c *candi
 	return true, errors.Join(err, s.count(ctx, c))
 }
 
-// late reports whether a release was added but takes a while to show up. Others can be tried meanwhile.
+// slow reports whether a release would take a while to show up once it's added. While one is on its
+// way, nothing else may be added for the same thing through such a mount: each would look missing
+// too, and they'd all end up in the debrid account.
+func (t *tools) slow(c *candidate) bool {
+	d := c.service
+	if d == nil && len(c.untried) > 0 {
+		d = c.untried[0]
+	}
+	if d == nil {
+		return false
+	}
+	_, ok := t.reach(d.Type, c.r.Hash).(adapter.Patient)
+	return ok
+}
+
+// late reports whether a release was added but takes a while to show up. Only what shows up at
+// once can be tried meanwhile.
 func late(err error, trouble **remote.Outage) bool {
 	var out *remote.Outage
 	if !errors.As(err, &out) || !out.Late {

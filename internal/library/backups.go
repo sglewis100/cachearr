@@ -698,7 +698,7 @@ func (s *Service) fillFrom(ctx context.Context, t, only *tools, u *unit, d integ
 		return false, err
 	}
 	var trouble *remote.Outage
-	fails, misses := 0, 0
+	fails, misses, coming := 0, 0, map[release.Ref]bool{}
 	for fails < tries {
 		lacking := u.lacking(d.ID, mode)
 		if len(lacking) == 0 {
@@ -707,9 +707,9 @@ func (s *Service) fillFrom(ctx context.Context, t, only *tools, u *unit, d integ
 		var best *candidate
 		top := 0
 		for _, c := range list {
-			n := 0
+			n, slow := 0, len(coming) > 0 && t.slow(c)
 			for _, x := range lacking {
-				if slices.Contains(c.refs, x.ref) && x.suits(d.ID, c) {
+				if slices.Contains(c.refs, x.ref) && !(slow && coming[x.ref]) && x.suits(d.ID, c) {
 					n++
 				}
 			}
@@ -736,6 +736,9 @@ func (s *Service) fillFrom(ctx context.Context, t, only *tools, u *unit, d integ
 		case ctx.Err() != nil:
 			return left, ctx.Err()
 		case late(err, &trouble):
+			for _, r := range best.refs {
+				coming[r] = true
+			}
 			continue
 		case errors.Is(err, errElsewhere), errors.Is(err, errNoBetter):
 			continue

@@ -379,6 +379,28 @@ func (w *World) Handler() http.Handler {
 			return
 		}
 	})
+	on("torbox", "POST /v1/api/torrents/createtorrent", bearer, func(rw http.ResponseWriter, r *http.Request) {
+		if r.FormValue("add_only_if_cached") != "true" {
+			panic("asked TorBox to download something")
+		}
+		for _, x := range w.Releases {
+			if x.Usenet || !strings.Contains(r.FormValue("magnet"), x.Hash) {
+				continue
+			}
+			if !x.Cached {
+				send(rw, 400, obj{"success": false, "error": "DOWNLOAD_NOT_CACHED"})
+				return
+			}
+			if !slices.Contains(w.Added, x.Title) { // asking again adds no second copy
+				w.Added = append(w.Added, x.Title)
+			}
+			if !w.Hide {
+				w.fill(w.Dav, x)
+			}
+			send(rw, 200, obj{"success": true, "data": obj{"hash": x.Hash, "torrent_id": 1}})
+			return
+		}
+	})
 	on("torbox", "GET /v1/api/usenet/mylist", bearer, func(rw http.ResponseWriter, r *http.Request) {
 		list := []any{}
 		for _, x := range w.Releases {

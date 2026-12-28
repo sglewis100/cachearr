@@ -163,6 +163,7 @@ type hunt struct {
 	asked   map[release.Ref]bool            // those looked for as fully as possible
 	wrongs  map[release.Ref]map[string]bool // releases a person reported
 	broken  map[release.Ref]bool            // whether the current file can no longer be read
+	coming  map[release.Ref]bool            // those in a release that was added but takes a while to show up
 	trouble *remote.Outage                  // with a service that has to be tried, while others still work
 	started time.Time
 }
@@ -689,9 +690,9 @@ func (h *hunt) assign(ctx context.Context) error {
 			if c.tried || !c.ready() || c.service == nil && (misses >= h.t.budget() || time.Since(h.started) > searchTime) || h.q.Hash == "" && c.v.Rejected != "" || h.q.Hash != "" && c.r.Hash != h.q.Hash {
 				continue
 			}
-			n := 0
+			n, slow := 0, len(h.coming) > 0 && h.t.slow(c)
 			for _, r := range c.refs {
-				if e := h.left[r]; e != nil && h.improves(ctx, c, e) {
+				if e := h.left[r]; e != nil && !(slow && h.coming[r]) && h.improves(ctx, c, e) {
 					n++
 				}
 			}
@@ -724,6 +725,12 @@ func (h *hunt) assign(ctx context.Context) error {
 				}
 			}
 			if late(err, &h.trouble) {
+				if h.coming == nil {
+					h.coming = map[release.Ref]bool{}
+				}
+				for _, r := range best.refs {
+					h.coming[r] = true
+				}
 				continue
 			}
 			if err := h.failed(ctx, best, err, h.x.ID, h.x.Info.Title); err != nil {

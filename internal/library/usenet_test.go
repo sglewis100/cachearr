@@ -149,3 +149,61 @@ func TestUsenetEpisodes(t *testing.T) {
 		t.Errorf("%d episodes linked with %d files", n, h.w.NZBs)
 	}
 }
+
+// onlyDav leaves TorBox's own WebDAV as the only mount, for torrents too, and slow to show new items.
+func (h *home) onlyDav() {
+	h.t.Helper()
+	h.dav("50")
+	var dav, other string
+	h.db.QueryRow("SELECT id FROM integrations WHERE type='torbox_mount'").Scan(&dav)
+	h.db.QueryRow("SELECT id FROM integrations WHERE type='decypharr'").Scan(&other)
+	if _, err := h.conn.Save(h.t.Context(), "sam", dav, integrations.Input{Type: "torbox_mount", Values: adapter.Values{"mount_path": h.w.Dav, "daily": "50", "torrents": "true"}}); err != nil {
+		h.t.Fatal(err)
+	}
+	if err := h.conn.Delete(h.t.Context(), "sam", other); err != nil {
+		h.t.Fatal(err)
+	}
+	h.w.Hide = true
+}
+
+// While one release is on its way, others aren't added as well: they'd all look missing, one after another.
+func TestSlowMountGetsOneRelease(t *testing.T) {
+	var list []fake.Release
+	for n, group := range []string{"ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX"} {
+		list = append(list, fake.Release{Title: "Big.Buck.Bunny.2008.1080p.WEB-DL.H264-" + group, Hash: hash(string(rune('1' + n))), Size: 1e9, Cached: true})
+	}
+	h := newHome(t, list...)
+	h.onlyDav()
+	m := h.add(bunny)
+	for range 3 {
+		if d := h.look(m.ID, "", false); d.Copy != nil || !strings.Contains(d.Note, "takes up to 15 minutes") || len(h.w.Added) != 1 {
+			t.Fatalf("%s, added %q", d.Note, h.w.Added)
+		}
+	}
+	// One that never shows up makes room for the next.
+	h.Now = func() time.Time { return time.Now().Add(time.Hour) }
+	if h.look(m.ID, "", false); len(h.w.Added) != 2 {
+		t.Errorf("added %q", h.w.Added)
+	}
+}
+
+func TestSlowMountGetsOneReleaseAnEpisode(t *testing.T) {
+	var list []fake.Release
+	for n, x := range []string{"E01.1080p.WEB-DL.H264-ONE", "E01.1080p.WEB-DL.H264-TWO", "E02.1080p.WEB-DL.H264-ONE", "E02.1080p.WEB-DL.H264-TWO"} {
+		list = append(list, fake.Release{Title: "Open.Show.S01" + x, Hash: hash(string(rune('1' + n))), Size: 1e9, Cached: true, Files: []string{"Open.Show.S01" + x[:3] + ".mkv"}})
+	}
+	h := newHome(t, list...)
+	h.onlyDav()
+	x, err := h.AddShow(t.Context(), "sam", NewShow{TMDB: 777, Profile: "best4k", Get: "first"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := h.searchShow(t.Context(), showRequest{ID: x.ID, Season: 1}); err != nil {
+			t.Log(err)
+		}
+		if len(h.w.Added) != 2 || h.w.Added[0][:16] == h.w.Added[1][:16] {
+			t.Fatalf("added %q", h.w.Added)
+		}
+	}
+}

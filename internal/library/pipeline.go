@@ -281,11 +281,11 @@ func (s *Service) run(ctx context.Context, m *Movie, q request) error {
 	if q.Hash == "" && current != nil && !current.bad() && len(usable) > 0 && s.holdMovie(ctx, m, q) {
 		return errPlaying
 	}
-	fails, misses, failed := 0, 0, 0
+	fails, misses, failed, coming := 0, 0, 0, false
 	var trouble *remote.Outage
 	for n := 0; n < len(usable) && fails < tries; {
 		c := usable[n]
-		if !c.ready() || c.service == nil && misses >= t.budget() {
+		if !c.ready() || c.service == nil && misses >= t.budget() || coming && t.slow(c) {
 			n++
 			continue
 		}
@@ -309,7 +309,7 @@ func (s *Service) run(ctx context.Context, m *Movie, q request) error {
 			}
 		}
 		if late(err, &trouble) {
-			n++
+			n, coming = n+1, true
 			continue
 		}
 		n, fails, failed = n+1, fails+1, failed+1
