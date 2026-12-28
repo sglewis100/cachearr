@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { anyRelease, apply, extras, none, type Entry, has, inOrder, pick, providers, anyRequest, findRequests, waitingTitles } from "./filter";
+import { asked, anyRelease, apply, extras, none, type Entry, has, inOrder, pick, providers, anyRequest, findRequests, waitingTitles } from "./filter";
 
 const entry = (title: string, x: Partial<Entry> = {}): Entry => ({ id: title, title, names: [], year: 2000, minutes: 100, genres: [], rating: "", votes: 0, status: "missing", added: 0, addedBy: "sam", ...x });
 const file = { service: "TorBox", resolution: 2160, hdr: true, size: 54e9, score: 95, manual: false };
@@ -78,4 +78,17 @@ test("finds requests, and lists each waiting title once", () => {
   expect([found({ state: "ready" }), found({ state: "declined" }), found({ text: "2010 up" })]).toEqual(["Upsam", "Sintelkim", "Upsam"]);
   expect(waitingTitles(list, "").map((x) => x.username + x.kind)).toEqual(["sammovie", "kimshow"]);
   expect(waitingTitles(list, "kim")).toHaveLength(2);
+});
+
+test("a show can have episodes in several states, and files of several kinds", () => {
+  const list = [entry("A", { has: ["ready", "unreleased"], files: [{ service: "TorBox", resolution: 2160, score: 82 }, { service: "AllDebrid", resolution: 1080, score: 61 }] }), entry("B", { has: ["missing"], files: [] })];
+  const found = (f: Partial<typeof none>) => apply(list, { ...none, ...f }).map((e) => e.title).join("");
+  expect([found({ status: "ready" }), found({ status: "unreleased" }), found({ status: "missing" })]).toEqual(["A", "A", "B"]);
+  expect([found({ quality: "4k", service: "TorBox" }), found({ quality: "4k", service: "AllDebrid" }), found({ score: "middle" }), found({ score: "low" })]).toEqual(["A", "", "A", ""]);
+});
+
+test("a link to a list can carry filters", () => {
+  expect(asked("?status=ready")).toEqual({ ...none, status: "ready" });
+  expect(asked("?service=TorBox&nonsense=1")?.service).toBe("TorBox");
+  expect(asked("") ?? asked("?nonsense=1&genres=x")).toBeUndefined();
 });

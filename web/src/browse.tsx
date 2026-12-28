@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { apply, extras, none, type Entry, type Filter } from "./filter";
+import { apply, asked, extras, matches, none, type Entry, type Filter } from "./filter";
 import { Check, Choice, Input } from "./ui";
 
 const any = (label: string, ...o: [string, string][]) => [{ value: "", label }, ...o.map(([value, label]) => ({ value, label }))];
@@ -7,16 +7,18 @@ const any = (label: string, ...o: [string, string][]) => [{ value: "", label }, 
 // The search bar and filters above a list of titles. Choices last until the browser tab is closed.
 export function Browse({ what, entries, onShown }: { what: string; entries: Entry[]; onShown: (ids: string[]) => void }) {
   const files = what === "movies"; // a show has many files, so filters about one don't apply
-  const [f, setF] = useState<Filter>(() => { try { return { ...none, ...JSON.parse(sessionStorage.getItem("browse." + what) ?? "{}") }; } catch { return none; } });
+  const [f, setF] = useState<Filter>(() => { const link = asked(location.search); if (link) return link; try { return { ...none, ...JSON.parse(sessionStorage.getItem("browse." + what) ?? "{}") }; } catch { return none; } });
   const [open, setOpen] = useState(() => extras(f) > 0);
   const set = (x: Partial<Filter>) => setF({ ...f, ...x });
   const shown = useMemo(() => apply(entries, f), [entries, f]);
   useEffect(() => { sessionStorage.setItem("browse." + what, JSON.stringify(f)); }, [f]);
+  // The filters can change from here on, so the address stops naming them.
+  useEffect(() => { if (location.search) history.replaceState(null, "", location.pathname); }, []);
   useEffect(() => onShown(shown.map((e) => e.id)), [shown]);
   const list = (pick: (e: Entry) => string[]) => [...new Set(entries.flatMap(pick).filter(Boolean))].sort((a, b) => a.localeCompare(b));
-  const genres = list((e) => e.genres), services = list((e) => (e.file ? [e.file.service] : [])), people = list((e) => [e.addedBy]), ratings = list((e) => [e.rating]);
-  const n = extras(f), count = (s: string) => entries.filter((e) => e.status === s).length;
-  const choice = (label: string, key: "length" | "quality" | "hdr" | "size" | "service" | "chosen" | "by" | "rating", options: { value: string; label: string }[]) => <Choice label={label} value={f[key]} onChange={(v) => set({ [key]: v })} options={options} />;
+  const genres = list((e) => e.genres), services = list((e) => (e.files ?? (e.file ? [e.file] : [])).map((x) => x.service)), people = list((e) => [e.addedBy]), ratings = list((e) => [e.rating]);
+  const n = extras(f), count = (s: string) => entries.filter((e) => matches(e, { ...none, status: s })).length;
+  const choice = (label: string, key: "length" | "quality" | "hdr" | "size" | "service" | "chosen" | "by" | "rating" | "score", options: { value: string; label: string }[]) => <Choice label={label} value={f[key]} onChange={(v) => set({ [key]: v })} options={options} />;
   return (
     <section className="browse" aria-label={`Search and filter ${what}`}>
       <div className="browse-main">
@@ -32,7 +34,8 @@ export function Browse({ what, entries, onShown }: { what: string; entries: Entr
           <Input label="To year" type="number" value={f.to} onChange={(to) => set({ to })} />
           {files && choice("Length", "length", any("Any", ["short", "Under 1½ hours"], ["medium", "1½ to 2 hours"], ["long", "2 to 2½ hours"], ["epic", "2½ hours or more"]))}
           {ratings.length > 0 && choice("Age rating", "rating", any("Any", ...ratings.map((s): [string, string] => [s, s])))}
-          {files && choice("File quality", "quality", any("Any", ["4k", "4K"], ["1080p", "1080p"], ["lower", "Below 1080p"]))}
+          {choice("File quality", "quality", any("Any", ["4k", "4K"], ["1080p", "1080p"], ["lower", "Below 1080p"]))}
+          {choice("File score", "score", any("Any", ["high", "80 or more"], ["middle", "60 to 79"], ["low", "Below 60"]))}
           {files && choice("HDR", "hdr", any("Any", ["yes", "HDR"], ["no", "Not HDR"]))}
           {files && choice("File size", "size", any("Any", ["small", "Under 5 GB"], ["medium", "5 to 20 GB"], ["large", "20 to 50 GB"], ["huge", "50 GB or more"]))}
           {(services.length > 1 || f.service) && choice("Debrid service", "service", any("Any", ...services.map((s): [string, string] => [s, s])))}

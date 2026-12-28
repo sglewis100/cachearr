@@ -41,7 +41,7 @@ function App() {
   const here = useRef(path);
   here.current = path;
 
-  const move = (p: string) => { history.pushState(null, "", p); setPath(p); window.scrollTo(0, 0); };
+  const move = (p: string) => { history.pushState(null, "", p); setPath(p.split("?")[0]!); window.scrollTo(0, 0); };
   const guard = (then: () => void) => (unsaved() ? setLeaving(() => then) : then());
   const load = async () => {
     setError("");
@@ -92,9 +92,9 @@ function Shell({ me, status, setMe, setStatus, go, guard, allowed, page, path }:
       <nav aria-label="Main">
         <a className="brand" href="/" onClick={link("/")}><Logo small />Cachearr</a>
         <ul ref={menu}>{allowed.map((p) => <li key={p.path}><a href={p.path} aria-current={p === page ? "page" : undefined} onClick={link(p.path)}>{p.name}{p.path === "/requests" && pending > 0 && <span className="badge"><span aria-hidden="true">{pending}</span><span className="hidden">, {pending} waiting</span></span>}</a></li>)}</ul>
-        <div className="who"><span title={me.username}>{me.username}</span><button disabled={act.busy} onClick={() => guard(() => void act.run(async () => { await api("DELETE", "/api/session"); setMe(null);
+        <div className="who"><span title={me.username}>{me.username}</span><small>{/^\d/.test(status.version) ? `Version ${status.version}` : status.version}</small><button disabled={act.busy} onClick={() => guard(() => void act.run(async () => { await api("DELETE", "/api/session"); setMe(null);
           // Load the page again, so the sign-in form is always the current version and password managers see a new page.
-          setTimeout(() => location.assign("/")); }))}>Sign out</button>{act.error && <Problem>{act.error}</Problem>}</div>
+          setTimeout(() => location.assign("/")); }))}>Sign Out</button>{act.error && <Problem>{act.error}</Problem>}</div>
       </nav>
       <main>
         {!page && <div className="empty"><h1>Page not found</h1><p>It may have moved, or your account can't open it.</p><button onClick={() => go("/")}>Go home</button></div>}

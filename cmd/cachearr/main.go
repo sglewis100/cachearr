@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -44,7 +45,17 @@ import (
 	"cachearr/web"
 )
 
-var version = "dev"
+// A build can set its own version. Otherwise it's the one in version.txt.
+var version string
+
+//go:embed version.txt
+var numbered string
+
+func init() {
+	if version == "" {
+		version = strings.TrimSpace(numbered)
+	}
+}
 
 func env(k, def string) string {
 	if v := os.Getenv(k); v != "" {

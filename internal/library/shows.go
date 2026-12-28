@@ -139,15 +139,25 @@ func (s *Service) showList(ctx context.Context, where string, args ...any) ([]*S
 // ListedShow is a show with what the overview needs.
 type ListedShow struct {
 	*Show
-	Added           string `json:"addedBy"`
-	Ready           int    `json:"ready"`
-	Missing         int    `json:"missing"`         // aired and wanted, but without a file
-	Broken          int    `json:"broken"`          // ready, but the file no longer works
-	SpecialsReady   int    `json:"specialsReady"`   // part of Ready
-	SpecialsMissing int    `json:"specialsMissing"` // part of Missing
-	Better          int    `json:"better"`          // ready, but could be better
-	Working         bool   `json:"working"`
-	Next            *Next  `json:"next"`
+	Added           string   `json:"addedBy"`
+	Ready           int      `json:"ready"`
+	Missing         int      `json:"missing"`         // aired and wanted, but without a file
+	Broken          int      `json:"broken"`          // ready, but the file no longer works
+	SpecialsReady   int      `json:"specialsReady"`   // part of Ready
+	SpecialsMissing int      `json:"specialsMissing"` // part of Missing
+	Better          int      `json:"better"`          // ready, but could be better
+	Unaired         int      `json:"unaired"`         // wanted, but not out yet
+	Working         bool     `json:"working"`
+	Next            *Next    `json:"next"`
+	Files           []*Alike `json:"files"`
+}
+
+// Alike counts a show's files that are the same in what the overview filters by.
+type Alike struct {
+	Service    string `json:"service"`
+	Resolution int    `json:"resolution"`
+	Score      int    `json:"score"`
+	Count      int    `json:"count"`
 }
 
 // Next is a wanted episode that hasn't aired yet.
@@ -170,7 +180,7 @@ func (s *Service) Shows(ctx context.Context) ([]*ListedShow, error) {
 		for i := range x.Info.Cast {
 			x.Info.Cast[i] = adapter.Person{Name: x.Info.Cast[i].Name}
 		}
-		out[n] = &ListedShow{Show: x}
+		out[n] = &ListedShow{Show: x, Files: []*Alike{}}
 		byID[x.ID] = out[n]
 	}
 	better, err := s.improvables(ctx)
@@ -206,12 +216,12 @@ func (s *Service) Shows(ctx context.Context) ([]*ListedShow, error) {
 	return out, errors.Join(
 		read(func(r *sql.Rows) error {
 			var id string
-			var ready, missing, specials, lacking int
-			err := r.Scan(&id, &ready, &missing, &specials, &lacking)
+			var ready, missing, specials, lacking, unaired int
+			err := r.Scan(&id, &ready, &missing, &specials, &lacking, &unaired)
 			x := get(id)
-			x.Ready, x.Missing, x.SpecialsReady, x.SpecialsMissing = ready, missing, specials, lacking
+			x.Ready, x.Missing, x.SpecialsReady, x.SpecialsMissing, x.Unaired = ready, missing, specials, lacking, unaired
 			return err
-		}, "SELECT show_id, SUM(link<>''), SUM(link='' AND wanted=1 AND aside=0 AND air_at<>0 AND air_at<=?1), SUM(link<>'' AND season=0), SUM(link='' AND wanted=1 AND aside=0 AND air_at<>0 AND air_at<=?1 AND season=0) FROM episodes GROUP BY show_id", now),
+		}, "SELECT show_id, SUM(link<>''), SUM(link='' AND wanted=1 AND aside=0 AND air_at<>0 AND air_at<=?1), SUM(link<>'' AND season=0), SUM(link='' AND wanted=1 AND aside=0 AND air_at<>0 AND air_at<=?1 AND season=0), SUM(link='' AND wanted=1 AND aside=0 AND (air_at>?1 OR air_at=0 AND season>0)) FROM episodes GROUP BY show_id", now),
 		read(func(r *sql.Rows) error {
 			var id string
 			x := &Next{}
@@ -228,6 +238,15 @@ func (s *Service) Shows(ctx context.Context) ([]*ListedShow, error) {
 			get(id).Broken = n
 			return err
 		}, "SELECT show_id,COUNT(*) FROM episode_copies WHERE current=1 AND health IN ('broken','wrong') GROUP BY show_id"),
+		read(func(r *sql.Rows) error {
+			var id, title string
+			f := &Alike{}
+			err := r.Scan(&id, &f.Service, &title, &f.Score, &f.Count)
+			f.Resolution = release.Parse(title).Resolution
+			x := get(id)
+			x.Files = append(x.Files, f)
+			return err
+		}, "SELECT show_id,service,title,score,COUNT(*) FROM episode_copies WHERE current=1 GROUP BY show_id,service,title,score"),
 		read(func(r *sql.Rows) error {
 			var id string
 			err := r.Scan(&id)

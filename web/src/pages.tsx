@@ -7,8 +7,9 @@ import { usePending } from "./requests";
 import { can, date, SetupNote } from "./movies";
 import { code, type Listed } from "./shows";
 import { Paused, type Files } from "./health";
+import { quality, scores } from "./filter";
 import { SaveLine, useUnsaved } from "./unsaved";
-import { HealthNote, Input, Logo, Problem, StatusMark, useAction } from "./ui";
+import { follow, HealthNote, Input, Logo, Problem, StatusMark, useAction } from "./ui";
 
 export function Entry({ setup, onDone }: { setup: boolean; onDone: (u: User) => void }) {
   const [who, setWho] = useState({ username: "", password: "" });
@@ -54,8 +55,40 @@ export function Entry({ setup, onDone }: { setup: boolean; onDone: (u: User) => 
   );
 }
 
+type InFile = { service: string; resolution: number; score: number; count: number };
+
+// A count that opens the list of what it counts.
+const Count = ({ to, go, label, n }: { to: string; go: (p: string) => void; label: string; n: number }) =>
+  <li><a href={to} onClick={follow(to, go)}>{label}<strong>{n.toLocaleString()}</strong></a></li>;
+
+// Bars with their names and numbers beside them. Each opens the list of what it counts.
+function Bars({ title, list, go }: { title: string; list: { label: string; n: number; to: string }[]; go: (p: string) => void }) {
+  const some = list.filter((x) => x.n > 0), all = some.reduce((n, x) => n + x.n, 0), most = Math.max(...some.map((x) => x.n));
+  if (!some.length) return null;
+  return (
+    <figure className="bars">
+      <figcaption>{title}</figcaption>
+      <ul>{some.map((x) => <li key={x.label}><a href={x.to} title={`${x.n.toLocaleString()} of ${all.toLocaleString()} (${Math.round((x.n / all) * 100)}%)`} onClick={follow(x.to, go)}>
+        <span>{x.label}</span><span className="track" aria-hidden="true"><span style={{ width: `${(x.n / most) * 100}%` }} /></span><strong>{x.n.toLocaleString()}</strong></a></li>)}</ul>
+    </figure>
+  );
+}
+
+function Charts({ page, files, go }: { page: string; files: InFile[]; go: (p: string) => void }) {
+  const count = (f: (x: InFile) => boolean) => files.reduce((n, x) => n + (f(x) ? x.count : 0), 0);
+  const bar = (key: string, value: string, label: string, f: (x: InFile) => boolean) => ({ label, n: count(f), to: `${page}?${new URLSearchParams({ [key]: value })}` });
+  const inBand = (k: string) => (x: InFile) => x.score >= scores[k]![0] && x.score < scores[k]![1];
+  return (
+    <div className="charts">
+      <Bars title="Video quality" go={go} list={[["4k", "4K"], ["1080p", "1080p"], ["lower", "Below 1080p"]].map(([v, l]) => bar("quality", v!, l!, (x) => quality(x.resolution) === v))} />
+      <Bars title="File score" go={go} list={[["high", "80 or more"], ["middle", "60 to 79"], ["low", "Below 60"]].map(([v, l]) => bar("score", v!, l!, inBand(v!)))} />
+      <Bars title="Debrid service" go={go} list={[...new Set(files.map((x) => x.service))].sort().map((v) => bar("service", v, v, (x) => x.service === v))} />
+    </div>
+  );
+}
+
 export function Home({ me, go }: { me: User; go: (p: string) => void }) {
-  const movies = useApi<{ status: string }[]>("/api/movies", "movies");
+  const movies = useApi<{ status: string; file: (Omit<InFile, "count"> & { better: boolean }) | null }[]>("/api/movies", "movies");
   const shows = useApi<Listed[]>("/api/shows", "shows");
   const set = useApi<LibrarySettings>("/api/settings/library", "integrations");
   const sum = (f: (s: Listed) => number) => shows.data?.reduce((n, s) => n + f(s), 0) ?? 0;
@@ -69,25 +102,39 @@ export function Home({ me, go }: { me: User; go: (p: string) => void }) {
       {can(me, "library.manage") && <FileAlert me={me} go={go} />}
       {pending > 0 && <section className="setup"><h2>{pending === 1 ? "1 request is waiting" : `${pending} requests are waiting`}</h2><button onClick={() => go("/requests")}>Open requests</button></section>}
       {movies.error && <Problem>{movies.error}</Problem>}
-      {movies.data && (movies.data.length > 0 || !admin) && (
-        <section>
-          <h2>Movies</h2>
-          {movies.data.length ? <ul className="rows"><li>Ready to watch<strong>{n(["available"])}</strong></li><li>Being looked for<strong>{n(["wanted", "working"])}</strong></li><li>Not released yet<strong>{n(["waiting"])}</strong></li></ul> : <p className="muted">Movies will appear here once they've been added.</p>}
-          <button onClick={() => go("/movies")}>Open movies</button>
-        </section>
-      )}
       {shows.error && <Problem>{shows.error}</Problem>}
-      {!!shows.data?.length && (
-        <section>
-          <h2>TV Shows</h2>
-          <ul className="rows"><li>Episodes ready to watch<strong>{sum((s) => s.ready)}</strong></li><li>Episodes being looked for<strong>{sum((s) => s.missing)}</strong></li></ul>
-          <button onClick={() => go("/shows")}>Open TV Shows</button>
-        </section>
-      )}
+      <div className="library">
+        {movies.data && (movies.data.length > 0 || !admin) && (
+          <section>
+            <h2><a className="quiet" href="/movies" onClick={follow("/movies", go)}>Movies</a></h2>
+            {movies.data.length ? <>
+              <ul className="rows counts">
+                <Count {...{ go }} to="/movies?status=ready" label="Ready to watch" n={n(["available"])} />
+                <Count {...{ go }} to="/movies?status=missing" label="Being looked for" n={n(["wanted", "working"])} />
+                <Count {...{ go }} to="/movies?status=unreleased" label="Not released yet" n={n(["waiting"])} />
+                <Count {...{ go }} to="/movies?status=better" label="Could use an upgrade" n={movies.data.filter((m) => m.file?.better).length} />
+              </ul>
+              <Charts page="/movies" go={go} files={movies.data.flatMap((m) => (m.file ? [{ ...m.file, count: 1 }] : []))} />
+            </> : <p className="muted">Movies will appear here once they've been added.</p>}
+          </section>
+        )}
+        {!!shows.data?.length && (
+          <section>
+            <h2><a className="quiet" href="/shows" onClick={follow("/shows", go)}>TV Shows</a></h2>
+            <ul className="rows counts">
+              <Count {...{ go }} to="/shows?status=ready" label="Episodes ready to watch" n={sum((s) => s.ready)} />
+              <Count {...{ go }} to="/shows?status=missing" label="Episodes being looked for" n={sum((s) => s.missing)} />
+              <Count {...{ go }} to="/shows?status=unreleased" label="Episodes not released yet" n={sum((s) => s.unaired)} />
+              <Count {...{ go }} to="/shows?status=better" label="Episodes that could use an upgrade" n={sum((s) => s.better)} />
+            </ul>
+            <Charts page="/shows" go={go} files={shows.data.flatMap((s) => s.files)} />
+          </section>
+        )}
+      </div>
       {coming.length > 0 && (
         <section>
           <h2>Coming Up</h2>
-          <ul className="rows">{coming.map((e) => <li key={e.id}><span><a href={`/shows/${e.id}`} onClick={(x) => { if (x.metaKey || x.ctrlKey || x.shiftKey) return; x.preventDefault(); go(`/shows/${e.id}`); }}>{e.show}</a> {code(e)}</span><time className="muted">{date(e.aired)}</time></li>)}</ul>
+          <ul className="rows">{coming.map((e) => <li key={e.id}><span><a href={`/shows/${e.id}`} onClick={follow(`/shows/${e.id}`, go)}>{e.show}</a> {code(e)}</span><time className="muted">{date(e.aired)}</time></li>)}</ul>
         </section>
       )}
       {admin && <ServiceSummary go={go} />}
@@ -116,7 +163,7 @@ function ServiceSummary({ go }: { go: (p: string) => void }) {
       {trouble.length > 0 && <section><h2>Needs Attention</h2>{trouble.map((i) => <div className="attention" key={i.id}><h3>{i.name}</h3><HealthNote health={i.health} /></div>)}</section>}
       <section>
         <h2>Service Health</h2>
-        <ul className="rows">{data.map((i) => <li key={i.id}><strong>{i.name}</strong><StatusMark state={i.health.state} off={!i.enabled} /></li>)}</ul>
+        <ul className="rows two">{data.map((i) => <li key={i.id}><strong>{i.name}</strong><StatusMark state={i.health.state} off={!i.enabled} /></li>)}</ul>
         <button onClick={() => go("/services")}>Manage services</button>
       </section>
     </>

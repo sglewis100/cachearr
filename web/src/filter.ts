@@ -3,9 +3,11 @@ export type Entry = {
   id: string; title: string; names: string[]; year: number; minutes: number; genres: string[];
   rating: string; votes: number; status: "ready" | "missing" | "unreleased"; added: number; addedBy: string;
   broken?: boolean; better?: boolean;
+  has?: string[]; // for shows, whose episodes can be in several states at once
+  files?: { service: string; resolution: number; score: number }[]; // for shows
   file?: { service: string; resolution: number; hdr: boolean; size: number; score: number; manual: boolean; broken?: boolean; better?: boolean };
 };
-export const none = { text: "", status: "", sort: "title", genres: [] as string[], from: "", to: "", length: "", quality: "", hdr: "", size: "", service: "", chosen: "", by: "", rating: "" };
+export const none = { text: "", status: "", sort: "title", genres: [] as string[], from: "", to: "", length: "", quality: "", hdr: "", size: "", service: "", chosen: "", by: "", rating: "", score: "" };
 export type Filter = typeof none;
 
 // Accents and punctuation don't matter, so "wall e" finds WALL·E and "amelie" finds Amélie.
@@ -21,14 +23,15 @@ export const inOrder = <T extends { number: number }>(list: T[], order: string) 
 const minutes: Record<string, [number, number]> = { short: [1, 90], medium: [90, 120], long: [120, 150], epic: [150, Infinity] };
 const bytes: Record<string, [number, number]> = { small: [0, 5e9], medium: [5e9, 20e9], large: [20e9, 50e9], huge: [50e9, Infinity] };
 const within = (n: number, r?: [number, number]) => !r || (n >= r[0] && n < r[1]);
-const quality = (n: number) => (n >= 2160 ? "4k" : n >= 1080 ? "1080p" : "lower");
+export const scores: Record<string, [number, number]> = { high: [80, Infinity], middle: [60, 80], low: [-Infinity, 60] };
+export const quality = (n: number) => (n >= 2160 ? "4k" : n >= 1080 ? "1080p" : "lower");
 
 export function matches(e: Entry, f: Filter): boolean {
   const all = plain([e.title, ...e.names, e.year || "", ...e.genres].join(" "));
   const joined = all.replaceAll(" ", "");
   const words = plain(f.text).split(" ").filter(Boolean);
   if (!words.every((w) => all.includes(w)) && !(words.length && joined.includes(words.join("")))) return false;
-  if (f.status === "broken" ? !e.broken : f.status === "better" ? !e.better : f.status && e.status !== f.status) return false;
+  if (f.status === "broken" ? !e.broken : f.status === "better" ? !e.better : f.status && !(e.has ?? [e.status]).includes(f.status)) return false;
   if (f.genres.length && !f.genres.some((g) => e.genres.includes(g))) return false;
   if (Number(f.from) && e.year < Number(f.from)) return false;
   if (Number(f.to) && (!e.year || e.year > Number(f.to))) return false;
@@ -36,9 +39,10 @@ export function matches(e: Entry, f: Filter): boolean {
   if (f.rating && e.rating !== f.rating) return false;
   if (f.by && e.addedBy !== f.by) return false;
   const file = e.file;
-  if (!file) return !(f.quality || f.hdr || f.size || f.service || f.chosen);
-  return (!f.quality || quality(file.resolution) === f.quality) && (!f.hdr || file.hdr === (f.hdr === "yes")) && within(file.size, bytes[f.size]) &&
-    (!f.service || file.service === f.service) && (!f.chosen || file.manual === (f.chosen === "hand"));
+  if ((f.quality || f.service || f.score) && !(e.files ?? (file ? [file] : [])).some((x) =>
+    (!f.quality || quality(x.resolution) === f.quality) && (!f.service || x.service === f.service) && within(x.score, scores[f.score]))) return false;
+  if (!file) return !(f.hdr || f.size || f.chosen);
+  return (!f.hdr || file.hdr === (f.hdr === "yes")) && within(file.size, bytes[f.size]) && (!f.chosen || file.manual === (f.chosen === "hand"));
 }
 
 // "The Matrix" sorts under M.
@@ -52,7 +56,18 @@ const orders: Record<string, (a: Entry, b: Entry) => number> = {
 
 export const apply = (list: Entry[], f: Filter) => list.filter((e) => matches(e, f)).sort((a, b) => (orders[f.sort] ?? byName)(a, b) || byName(a, b));
 // How many of the filters behind the Filters button are in use.
-export const extras = (f: Filter) => f.genres.length + [f.from || f.to, f.length, f.quality, f.hdr, f.size, f.service, f.chosen, f.by, f.rating].filter(Boolean).length;
+export const extras = (f: Filter) => f.genres.length + [f.from || f.to, f.length, f.quality, f.hdr, f.size, f.service, f.chosen, f.by, f.rating, f.score].filter(Boolean).length;
+
+// A link to a list can carry filters, such as /movies?status=ready.
+export function asked(query: string): Filter | undefined {
+  const q = new URLSearchParams(query), f: Filter = { ...none };
+  let some = false;
+  for (const k of Object.keys(none) as (keyof Filter)[]) {
+    const v = q.get(k);
+    if (v && k !== "genres") { f[k] = v; some = true; }
+  }
+  return some ? f : undefined;
+}
 
 // Searching the requests people made.
 export type Asked = { kind: string; tmdbId: number; title: string; year: number; username: string; name: string; status: string; state: string };

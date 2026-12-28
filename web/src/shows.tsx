@@ -16,7 +16,7 @@ export type Info = { tmdbId: number; title: string; originalTitle?: string; alia
 type Found = Info & { id?: string };
 type Show = { id: string; profile: string; kind: "standard" | "daily" | "anime"; follow: boolean; keep: number; createdAt: number; info: Info };
 export type Next = { season: number; number: number; title: string; airAt: number; aired: string };
-export type Listed = Show & { addedBy: string; ready: number; missing: number; specialsReady: number; specialsMissing: number; broken: number; better: number; working: boolean; next: Next | null };
+export type Listed = Show & { addedBy: string; ready: number; missing: number; specialsReady: number; specialsMissing: number; broken: number; better: number; unaired: number; working: boolean; next: Next | null; files: { service: string; resolution: number; score: number; count: number }[] };
 type Episode = { season: number; number: number; title: string; overview: string; aired: string; airAt: number; runtime: number; wanted: boolean; note: string; searchedAt: number; nextAt: number; status: "ready" | "missing" | "unaired" | "skipped" | "old"; better?: boolean; older: boolean; kept: boolean; copy: Copied | null; backups?: Backup[] };
 type Season = { number: number; note: string; progress: string; working: number; searchedAt: number; episodes: Episode[] };
 type Details = Show & { target: number; searching: boolean; seasons: Season[]; look: Look };
@@ -33,7 +33,8 @@ export function Shows({ me, go }: { me: User; go: (p: string) => void }) {
   const [shown, setShown] = useState<string[]>();
   const manage = can(me, "library.manage");
   const entries = useMemo(() => data?.map((s): Entry => ({ id: s.id, title: s.info.title, names: [s.info.originalTitle ?? "", ...(s.info.aliases ?? []), ...(s.info.networks ?? []), ...(s.info.creators ?? []), ...(s.info.cast ?? []).map((p) => p.name)], year: s.info.year, minutes: s.info.runtime ?? 0,
-    genres: s.info.genres ?? [], rating: s.info.rating ?? "", votes: s.info.score ?? 0, status: s.missing ? "missing" : s.ready ? "ready" : "unreleased", added: s.createdAt, addedBy: s.addedBy, broken: s.broken > 0, better: s.better > 0 })) ?? [], [data]);
+    genres: s.info.genres ?? [], rating: s.info.rating ?? "", votes: s.info.score ?? 0, status: s.missing ? "missing" : s.ready ? "ready" : "unreleased", added: s.createdAt, addedBy: s.addedBy, broken: s.broken > 0, better: s.better > 0, files: s.files,
+    has: [s.ready && "ready", s.missing && "missing", s.unaired && "unreleased"].filter((x) => !!x) as string[] })) ?? [], [data]);
   const byId = new Map(data?.map((s) => [s.id, s]));
   const ask = !manage && can(me, "requests.create");
   const add = <button className="primary" disabled={!set.data || set.data.missingShows.includes("TMDB")} onClick={() => setAdding(true)}>{ask ? "Request a show" : "Add show"}</button>;

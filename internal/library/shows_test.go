@@ -116,7 +116,7 @@ func TestShowSeason(t *testing.T) {
 		t.Error(d.states(2))
 	}
 	list, err := h.Shows(t.Context())
-	if err != nil || len(list) != 1 || list[0].Ready != 5 || list[0].Missing != 0 || list[0].Next == nil || list[0].Next.Number != 2 || list[0].Added != "sam" || list[0].Working {
+	if err != nil || len(list) != 1 || list[0].Ready != 5 || list[0].Missing != 0 || list[0].Next == nil || list[0].Next.Number != 2 || list[0].Added != "sam" || list[0].Working || list[0].Unaired == 0 || len(list[0].Files) == 0 || list[0].Files[0].Resolution != 1080 {
 		t.Errorf("%+v %v", list[0], err)
 	}
 	rs, _ := h.ShowResults(t.Context(), d.ID, 1, 0)
