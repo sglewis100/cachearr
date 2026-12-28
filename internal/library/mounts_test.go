@@ -232,3 +232,56 @@ func TestLeftoversAreIgnored(t *testing.T) {
 		}
 	}
 }
+
+// A service that refuses some releases may still have another, so the search goes on.
+func TestRefusalsDontEndTheSearch(t *testing.T) {
+	list := []fake.Release{film("2160p.WEB-DL.H265-MAIN", "a", true, false)}
+	for _, n := range []string{"b", "c", "d", "e", "f"} {
+		x := film("1080p.WEB-DL.H264-NO"+n, n, false, true)
+		x.RDError = "infringing_file: copyright"
+		list = append(list, x)
+	}
+	list = append(list, film("480p.WEB-DL.H264-LAST", "9", false, true))
+	h := newHome(t, list...)
+	h.realDebrid(false)
+	id := h.add(bunny).ID
+	h.look(id, hash("a"), true)
+	for range 2 {
+		h.fill()
+		h.later(61 * time.Minute)
+	}
+	if d := h.details(id); len(d.Backups) != 1 || d.Backups[0].hash != hash("9") {
+		t.Errorf("%+v %v", d.Backups, h.w.Tried)
+	}
+}
+
+// Backups found today don't use up the day's reads, and one broken file has the rest of its release read next.
+func TestPackIsNoticedEarly(t *testing.T) {
+	all := episodeFiles(1, 1, 2, 3, 4)
+	h := newHome(t, pack("Open.Show.S01.1080p.WEB-DL.H264-GOOD", "a", true, all...))
+	d := h.addShow("first")
+	h.hunt(d.ID, 1, 0, "")
+	for n := range 80 { // as many as were found in a day
+		if _, err := h.db.Exec("INSERT INTO backups(title_id,season,number,service_id,service,hash,title,target,size,score,points,added,ok_at,looked_at,check_at) VALUES(?,1,?,'x','Other',?,'t',?,1,1,'[]',1,?,?,?)",
+			d.ID, 100+n, hash("7"), h.folderOf("something else"), h.Now().Unix(), h.Now().Unix(), h.Now().AddDate(1, 0, 0).Unix()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.db.Exec("UPDATE episode_copies SET check_at=0 WHERE number=1")
+	h.db.Exec("UPDATE episode_copies SET check_at=? WHERE number>1", h.Now().AddDate(0, 0, 20).Unix())
+	for _, f := range all {
+		os.WriteFile(filepath.Join(h.folderOf("Open.Show.S01.1080p.WEB-DL.H264-GOOD"), f), make([]byte, 1<<17), 0o644)
+	}
+	h.round()
+	h.later(11 * time.Minute)
+	h.round()
+	bad := 0
+	for _, e := range h.see(d.ID).season(1).Episodes {
+		if e.Copy != nil && e.Copy.Health != "" {
+			bad++
+		}
+	}
+	if bad != 4 {
+		t.Error(bad, "of 4 noticed")
+	}
+}

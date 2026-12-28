@@ -643,7 +643,8 @@ func (s *Service) fillFrom(ctx context.Context, t, only *tools, u *unit, d integ
 		return false, err
 	}
 	var trouble *remote.Outage
-	for fails, misses := 0, 0; fails < tries; {
+	fails, misses := 0, 0
+	for fails < tries {
 		lacking := u.lacking(d.ID, mode)
 		if len(lacking) == 0 {
 			return false, nil
@@ -692,10 +693,19 @@ func (s *Service) fillFrom(ctx context.Context, t, only *tools, u *unit, d integ
 				continue
 			}
 		}
+		var no *adapter.Refused
+		barred := errors.As(err, &no) && no.Forever
 		if err := s.failed(ctx, best, err, u.id, u.name); err != nil {
 			return left, err
 		}
-		fails++
+		if barred { // that's quick to find out, and says nothing about the next one
+			misses++
+		} else {
+			fails++
+		}
+	}
+	if fails >= tries {
+		left = left || slices.ContainsFunc(list, func(c *candidate) bool { return !c.tried && c.ready() && c.v.Rejected == "" })
 	}
 	if trouble != nil {
 		return left, trouble

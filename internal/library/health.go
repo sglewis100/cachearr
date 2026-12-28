@@ -553,7 +553,7 @@ func (s *Service) inspect(ctx context.Context) error {
 	}
 	due, today, most := []*linked{}, 0, max(50, 2*len(everything)/min(p.set.Days, int(keepAlive/(24*time.Hour))))
 	for _, f := range everything {
-		if f.lookedAt > now-24*3600 {
+		if f.lookedAt > now-24*3600 && (f.passes > 0 || f.health != "") { // not those just found and read then
 			today++
 		}
 		if f.dueAt <= now {
@@ -566,7 +566,17 @@ func (s *Service) inspect(ctx context.Context) error {
 		}
 		return int(a.dueAt - b.dueAt)
 	})
+	// One file of each release goes before the second of any, because a release usually breaks as a whole.
+	nth, seen := map[*linked]int{}, map[string]int{}
+	for _, f := range due {
+		if f.health == "" && f.dueAt >= 0 {
+			key := f.serviceID + " " + f.hash
+			seen[key]++
+			nth[f] = seen[key]
+		}
+	}
 	if n := slices.IndexFunc(due, func(f *linked) bool { return f.health == "" }); n >= 0 {
+		slices.SortStableFunc(due[n:], func(a, b *linked) int { return nth[a] - nth[b] })
 		due = due[:min(len(due), n+min(perRound, max(0, most-today)))]
 	}
 	var mu sync.Mutex
@@ -596,6 +606,17 @@ func (s *Service) inspect(ctx context.Context) error {
 		})
 	}
 	wg.Wait()
+	for _, f := range due {
+		if nth[f] == 0 || f.health != suspect {
+			continue
+		}
+		for _, o := range everything { // the rest of its release comes next
+			if o.health == "" && o.dueAt >= 0 && o.hash == f.hash && o.serviceID == f.serviceID {
+				o.dueAt = -1
+				fail = errors.Join(fail, s.mark(ctx, s.db, o))
+			}
+		}
+	}
 	s.felt(cmp.Or(trouble, p.trouble))
 	if fail != nil || ctx.Err() != nil {
 		return fail
