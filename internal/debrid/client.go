@@ -4,6 +4,7 @@ package debrid
 import (
 	"context"
 	"net/http"
+	"strconv"
 	"time"
 
 	"cachearr/internal/adapter"
@@ -19,8 +20,9 @@ var Addresses = map[string]string{
 
 // Register adds all three services. Entries in override replace the default addresses.
 func Register(r *adapter.Registry, override map[string]string) {
-	key := func(help, link string) []adapter.Field {
-		return []adapter.Field{{Key: "api_key", Label: "API key", Type: adapter.Secret, Required: true, Help: help, Link: link}}
+	key := func(name, help, link string) []adapter.Field {
+		return []adapter.Field{{Key: "api_key", Label: "API key", Type: adapter.Secret, Required: true, Help: help, Link: link},
+			{Key: "download_limit", Label: "Download limit (GB in 30 days)", Type: adapter.Number, Help: "Counts what Cachearr adds to " + name + ". Leave it empty for no limit."}}
 	}
 	add := func(typ, name, desc string, caps []adapter.Capability, fields []adapter.Field, check func(context.Context, *client) adapter.Health) {
 		base := Addresses[typ]
@@ -29,7 +31,7 @@ func Register(r *adapter.Registry, override map[string]string) {
 		}
 		r.Register(adapter.Definition{Kind: adapter.Debrid, Type: typ, Name: name, Description: desc, Capabilities: caps, Fields: fields,
 			New: func(v adapter.Values) (adapter.Service, error) {
-				s := service{&client{remote.New(name, base, false, remote.Bearer(v["api_key"]))}, check}
+				s := service{&client{remote.New(name, base, false, remote.Bearer(v["api_key"]))}, check, adapter.Limits{Quota: gigabytes(v["download_limit"])}}
 				if typ == "torbox" {
 					return newTorBox(s, v), nil
 				}
@@ -37,16 +39,24 @@ func Register(r *adapter.Registry, override map[string]string) {
 			}})
 	}
 	add("torbox", "TorBox", "Checks its cache before adding. Supports torrents and Usenet.", []adapter.Capability{adapter.CacheCheck, adapter.Usenet},
-		append(key("Find it in your TorBox settings.", "https://torbox.app/settings"), torboxOptions...), checkTorBox)
+		append(key("TorBox", "Find it in your TorBox settings.", "https://torbox.app/settings"), torboxOptions...), checkTorBox)
 	add("realdebrid", "Real-Debrid", "Can't say what it has cached, so Cachearr tries the best few releases there.", nil,
-		key("Find your private API token on Real-Debrid.", "https://real-debrid.com/apitoken"), checkRealDebrid)
+		key("Real-Debrid", "Find your private API token on Real-Debrid.", "https://real-debrid.com/apitoken"), checkRealDebrid)
 	add("alldebrid", "AllDebrid", "Can't say what it has cached, so Cachearr tries the best few releases there.", nil,
-		key("Create a key on AllDebrid's API keys page.", "https://alldebrid.com/apikeys"), checkAllDebrid)
+		key("AllDebrid", "Create a key on AllDebrid's API keys page.", "https://alldebrid.com/apikeys"), checkAllDebrid)
 }
 
 type service struct {
-	c     *client
-	check func(context.Context, *client) adapter.Health
+	c      *client
+	check  func(context.Context, *client) adapter.Health
+	limits adapter.Limits
+}
+
+func (s *service) Limits() adapter.Limits { return s.limits }
+
+func gigabytes(v string) int64 {
+	n, _ := strconv.ParseInt(v, 10, 64)
+	return min(n, 1e9) * 1e9
 }
 
 func (s *service) Check(ctx context.Context) adapter.Health { return s.check(ctx, s.c) }

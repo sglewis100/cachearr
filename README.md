@@ -80,7 +80,7 @@ Behind a reverse proxy, use HTTPS and pass on `X-Forwarded-Proto`. Serving Cache
 | Notifications | Email, Discord, Slack, Telegram, Pushover, ntfy, Gotify, Apprise, webhooks |
 
 - **Mounts** must be visible to Cachearr and your media server at the same path. Add a volume for each one you use beside Decypharr's, such as `/srv/torbox:/media/torbox`.
-- **TorBox** can be limited to a number of GB added in 30 days (no limit unless you set one) and to a largest download (200 GB unless you change it). A release over a limit is still used from your other debrid services.
+- **Limits:** each debrid service can have a number of GB that Cachearr may add in 30 days (no limit unless you set one). TorBox also has a largest download, 200 GB unless you change it. A release over one service's limit can still come from another.
 - **Usenet** is off until you turn it on in the TorBox settings. It needs TorBox Pro, the TorBox WebDAV mount and a Usenet indexer in Prowlarr. Only releases TorBox already has are used.
 - **Plex** should have "Empty trash automatically after every scan" turned off, or a mount that's briefly down can cost you watch history. Cachearr warns you if it's on.
 
@@ -101,6 +101,8 @@ With two or more debrid services, Cachearr can keep a second copy of each movie 
 A mount can hold each release only once. If your services share one, a backup is a different release, so its quality or subtitles can differ. With one mount for each service, a backup can be the same release. Backups count toward your accounts' limits, and Cachearr doesn't delete anything from them.
 
 ## Upgrades
+
+Cachearr comes with four quality profiles: 4K - Best, 4K - Moderate, 1080p - Balanced and Low Bandwidth - Smallest Files. Each has a largest file size and a highest and lowest resolution, which are never crossed. You can change them, or add your own.
 
 Each quality profile says how many points are good enough (80 to start with). Until a file scores that much, Cachearr looks for a better release now and then, and uses one if it's cached and at least 10 points better. Backups are upgraded the same way. The old copy stays until the new one has been read.
 

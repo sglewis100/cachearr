@@ -108,6 +108,45 @@ func TestDownloadLimit(t *testing.T) {
 	}
 }
 
+// A service that can't say what it has cached keeps to its limit too, and a miss doesn't count.
+func TestDownloadLimitOnRealDebrid(t *testing.T) {
+	h := newHome(t,
+		film("2160p.WEB-DL.H265-ONE", "a", false, false),
+		film("1080p.WEB-DL.H264-TWO", "b", false, true),
+		film("1080p.BluRay.H264-THREE", "c", false, true))
+	h.realDebrid(true)
+	list, _ := h.conn.List(t.Context())
+	for _, i := range list {
+		if i.Type == "realdebrid" {
+			if _, err := h.conn.Save(t.Context(), "sam", i.ID, integrations.Input{Values: adapter.Values{"download_limit": "6"}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	m := h.add(bunny)
+	d := h.look(m.ID, "", false)
+	if d.Copy == nil || d.Copy.Service != "Real-Debrid" {
+		t.Fatalf("%s %+v", d.Note, d.Copy)
+	}
+	if n, err := h.used(t.Context(), "realdebrid"); n != 5e9 || err != nil {
+		t.Error(n, err)
+	}
+	tried := len(h.w.Tried)
+	d = h.look(m.ID, "", true)
+	if len(h.w.Tried) != tried {
+		t.Error("tried more although the limit is reached")
+	}
+	over := 0
+	for _, r := range d.Results {
+		if strings.Contains(r.Reason, "download limit of 6 GB in 30 days set for Real-Debrid") {
+			over++
+		}
+	}
+	if over == 0 {
+		t.Errorf("%+v", d.Results)
+	}
+}
+
 func TestUsenetIsOffUntilTurnedOn(t *testing.T) {
 	h := newHome(t, posts()...)
 	h.dav("50")

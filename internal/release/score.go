@@ -26,15 +26,20 @@ var bases = map[string]points{
 		source:     map[string]int{"Remux": 20, "BluRay": 18, "WEB-DL": 16, "WEBRip": 12, "HDTV": 5, "DVD": 3, "": 6},
 		sizes:      map[int]sizeRange{2160: {100, 700}, 1080: {25, 300}, 720: {12, 80}, 0: {4, 40}},
 		hdr:        map[string]int{"DV + HDR": 8, "HDR": 6, "DV": 2}, codec: map[string]int{"H.265": 4, "H.264": 3, "AV1": 2, "": 1}},
+	"moderate4k": {
+		resolution: map[int]int{2160: 40, 1080: 30, 720: 15},
+		source:     map[string]int{"WEB-DL": 20, "BluRay": 20, "WEBRip": 14, "Remux": 8, "HDTV": 5, "DVD": 3, "": 6},
+		sizes:      map[int]sizeRange{2160: {50, 220}, 1080: {20, 130}, 720: {10, 60}, 0: {4, 30}},
+		hdr:        map[string]int{"DV + HDR": 8, "HDR": 7, "DV": 2}, codec: map[string]int{"H.265": 4, "H.264": 3, "AV1": 2, "": 1}},
 	"balanced": {
 		resolution: map[int]int{1080: 40, 2160: 28, 720: 24, 480: 4},
 		source:     map[string]int{"BluRay": 20, "WEB-DL": 19, "WEBRip": 14, "Remux": 12, "HDTV": 6, "DVD": 3, "": 6},
 		sizes:      map[int]sizeRange{2160: {60, 250}, 1080: {20, 130}, 720: {10, 60}, 0: {4, 30}},
 		hdr:        map[string]int{"DV + HDR": 4, "HDR": 4, "": 4}, codec: map[string]int{"H.264": 4, "H.265": 3, "AV1": 1, "": 1}},
 	"small": {
-		resolution: map[int]int{1080: 40, 720: 34, 2160: 12, 480: 12},
+		resolution: map[int]int{720: 40, 1080: 34, 480: 22, 2160: 5},
 		source:     map[string]int{"WEB-DL": 20, "WEBRip": 18, "BluRay": 18, "HDTV": 8, "DVD": 6, "Remux": 2, "": 8},
-		sizes:      map[int]sizeRange{2160: {30, 90}, 1080: {8, 40}, 720: {5, 20}, 0: {3, 12}},
+		sizes:      map[int]sizeRange{2160: {30, 90}, 1080: {6, 25}, 720: {4, 15}, 0: {2, 9}},
 		hdr:        map[string]int{"": 4, "HDR": 3, "DV + HDR": 3}, codec: map[string]int{"H.265": 4, "AV1": 3, "H.264": 2, "": 1}},
 }
 
@@ -42,9 +47,10 @@ var bases = map[string]points{
 func BuiltIn() []Profile {
 	cam := func() []Rule { return []Rule{{Kind: "source", Value: "CAM", Block: true}} }
 	return []Profile{
-		{ID: "best4k", Name: "Best 4K", Description: "The highest quality available, in 4K where possible.", Base: "best4k", MaxGB: 120, Target: EnoughPoints, Preferred: []string{}, Rules: cam(), BuiltIn: true},
-		{ID: "balanced", Name: "Balanced", Description: "Good 1080p at a sensible size. Plays almost anywhere.", Base: "balanced", MaxGB: 80, Target: EnoughPoints, Preferred: []string{}, Rules: cam(), BuiltIn: true},
-		{ID: "small", Name: "Small files", Description: "Easy on slow connections, while still looking good.", Base: "small", MaxGB: 40, Target: EnoughPoints, Preferred: []string{}, Rules: cam(), BuiltIn: true},
+		{ID: "best4k", Name: "4K - Best", Description: "The highest quality available. Uses 1080p or lower only when there's no good 4K.", Base: "best4k", MaxGB: 120, Highest: 2160, Target: EnoughPoints, Preferred: []string{}, Rules: cam(), BuiltIn: true},
+		{ID: "moderate4k", Name: "4K - Moderate", Description: "4K at a sensible size. Uses 1080p or lower only when there's no good 4K.", Base: "moderate4k", MaxGB: 40, Highest: 2160, Target: EnoughPoints, Preferred: []string{}, Rules: cam(), BuiltIn: true},
+		{ID: "balanced", Name: "1080p - Balanced", Description: "Good 1080p at a sensible size. Plays almost anywhere.", Base: "balanced", MaxGB: 20, Highest: 1080, Target: EnoughPoints, Preferred: []string{}, Rules: cam(), BuiltIn: true},
+		{ID: "small", Name: "Low Bandwidth - Smallest Files", Description: "For slow connections. Prefers small 720p files.", Base: "small", MaxGB: 6, Highest: 1080, Target: EnoughPoints, Preferred: []string{}, Rules: cam(), BuiltIn: true},
 	}
 }
 
@@ -114,6 +120,10 @@ func (v *Verdict) grade(bytes int64, runtime int, p Profile) {
 			v.Rejected, v.Blocked = "Blocked by "+p.Name+": "+b.Label()+".", true
 			return
 		}
+	}
+	if no := p.outside(i.Resolution); no != "" {
+		v.Rejected, v.Blocked = "Blocked by "+p.Name+": "+no+".", true
+		return
 	}
 	w := bases[p.Base]
 	res := "Not stated"

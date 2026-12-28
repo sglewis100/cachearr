@@ -507,7 +507,7 @@ func TestProfileRules(t *testing.T) {
 	}
 	blocked := 0
 	for _, r := range d.Results {
-		if strings.HasPrefix(r.Reason, "Blocked by Best 4K") {
+		if strings.HasPrefix(r.Reason, "Blocked by 4K - Best") {
 			blocked++
 		}
 	}
@@ -528,7 +528,7 @@ func TestProfileRules(t *testing.T) {
 	if err := h.RestoreProfiles(ctx, "sam", "best4k"); err != nil {
 		t.Fatal(err)
 	}
-	if list, _ := h.Profiles(ctx); len(list) != 3 || list[0].Changed || len(list[0].Rules) != 1 || list[0].Rules[0].Value != "CAM" || list[0].Movies != 1 || !list[0].Default {
+	if list, _ := h.Profiles(ctx); len(list) != 4 || list[0].Changed || len(list[0].Rules) != 1 || list[0].Rules[0].Value != "CAM" || list[0].Movies != 1 || !list[0].Default {
 		t.Errorf("%+v", list)
 	}
 	mine := save("", release.Profile{Name: "Travel", Base: "small", MaxGB: 5})
@@ -541,7 +541,7 @@ func TestProfileRules(t *testing.T) {
 			t.Errorf("deleted with movies going to %q", to)
 		}
 	}
-	for _, x := range [][2]string{{"best4k", mine.ID}, {"balanced", ""}, {"small", ""}} {
+	for _, x := range [][2]string{{"best4k", mine.ID}, {"moderate4k", ""}, {"balanced", ""}, {"small", ""}} {
 		if err := h.DeleteProfile(ctx, "sam", x[0], x[1]); err != nil {
 			t.Fatal(x, err)
 		}
@@ -555,8 +555,8 @@ func TestProfileRules(t *testing.T) {
 	if d = h.look(d.ID, "", true); d.Status != "available" || d.Profile != mine.ID {
 		t.Errorf("%+v", d.Movie)
 	}
-	// Restoring brings back the original three and leaves people's own alone.
-	save(mine.ID, release.Profile{Name: "best 4k", Base: "small", MaxGB: 5})
+	// Restoring brings back the original ones and leaves people's own alone.
+	save(mine.ID, release.Profile{Name: "4k - best", Base: "small", MaxGB: 5})
 	if h.RestoreProfiles(ctx, "sam", "") == nil {
 		t.Error("two profiles with one name after restoring")
 	}
@@ -564,7 +564,7 @@ func TestProfileRules(t *testing.T) {
 	if err := h.RestoreProfiles(ctx, "sam", ""); err != nil {
 		t.Fatal(err)
 	}
-	if list, _ := h.Profiles(ctx); len(list) != 4 || list[0].ID != "best4k" || list[3].Name != "Trips" || list[3].Movies != 1 {
+	if list, _ := h.Profiles(ctx); len(list) != 5 || list[0].ID != "best4k" || list[4].Name != "Trips" || list[4].Movies != 1 {
 		t.Errorf("%+v", list)
 	}
 	if h.RestoreProfiles(ctx, "sam", mine.ID) == nil {

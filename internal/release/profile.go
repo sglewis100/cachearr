@@ -17,6 +17,8 @@ type Profile struct {
 	Description string   `json:"description"`
 	Base        string   `json:"base"`      // the built-in profile whose points it uses
 	MaxGB       float64  `json:"maxGB"`     // the largest file allowed
+	Highest     int      `json:"highest"`   // the highest resolution allowed, or 0 for any
+	Lowest      int      `json:"lowest"`    // the lowest, or 0 for any
 	Target      int      `json:"target"`    // the points at which a file is good enough to stop looking for a better one
 	Preferred   []string `json:"preferred"` // release groups worth a few extra points
 	Rules       []Rule   `json:"rules"`
@@ -96,6 +98,18 @@ func (r Rule) matches(i Info) bool {
 	return false
 }
 
+// outside says how a resolution breaks the profile's limits, or "". One that isn't stated is allowed.
+func (p Profile) outside(resolution int) string {
+	switch {
+	case resolution == 0:
+	case p.Highest > 0 && resolution > p.Highest:
+		return fmt.Sprintf("%dp is above the highest resolution, %dp", resolution, p.Highest)
+	case resolution < p.Lowest:
+		return fmt.Sprintf("%dp is below the lowest resolution, %dp", resolution, p.Lowest)
+	}
+	return ""
+}
+
 // by reports whether a group made the release. Some put their name in brackets or after a space,
 // so it also counts anywhere after the title, unless it's too short to be told from other words.
 func (i Info) by(group string) bool {
@@ -134,6 +148,14 @@ func (p *Profile) Clean() map[string]string {
 	}
 	if !(p.MaxGB >= 1 && p.MaxGB <= 1000) {
 		bad["maxGB"] = "Enter a size from 1 to 1000 GB."
+	}
+	for key, n := range map[string]int{"highest": p.Highest, "lowest": p.Lowest} {
+		if n != 0 && !slices.Contains([]int{2160, 1080, 720, 480}, n) {
+			bad[key] = "Choose one from the list."
+		}
+	}
+	if p.Highest > 0 && p.Lowest > p.Highest {
+		bad["lowest"] = "This is above the highest resolution."
 	}
 	if p.Target == 0 {
 		p.Target = EnoughPoints

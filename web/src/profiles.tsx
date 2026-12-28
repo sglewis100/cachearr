@@ -3,14 +3,15 @@ import { api, useApi, type Profile, type Rule, type RuleKind } from "./api";
 import { Choice, Confirm, Dialog, Input, Problem, useAction } from "./ui";
 import { summary } from "./rules";
 
-const bases = [{ value: "best4k", label: "Best 4K" }, { value: "balanced", label: "Balanced" }, { value: "small", label: "Small files" }];
+const bases = [{ value: "best4k", label: "4K - Best" }, { value: "moderate4k", label: "4K - Moderate" }, { value: "balanced", label: "1080p - Balanced" }, { value: "small", label: "Low Bandwidth - Smallest Files" }];
+const sizes = [{ value: "0", label: "No limit" }, { value: "2160", label: "2160p (4K)" }, { value: "1080", label: "1080p" }, { value: "720", label: "720p" }, { value: "480", label: "480p" }];
 const common: { label: string; rule: Rule }[] = [
   { label: "Block remux", rule: { kind: "source", value: "Remux", block: true, points: 0 } },
   { label: "Avoid Dolby Vision only", rule: { kind: "hdr", value: "DV", block: false, points: 40 } },
   { label: "Block AV1", rule: { kind: "codec", value: "AV1", block: true, points: 0 } },
 ];
 
-const blank: Profile = { id: "", name: "", description: "", base: "balanced", maxGB: 80, target: 80, preferred: [], rules: [{ kind: "source", value: "CAM", block: true, points: 0 }], builtIn: false, changed: false, movies: 0, shows: 0, default: false };
+const blank: Profile = { id: "", name: "", description: "", base: "balanced", maxGB: 20, highest: 1080, lowest: 0, target: 80, preferred: [], rules: [{ kind: "source", value: "CAM", block: true, points: 0 }], builtIn: false, changed: false, movies: 0, shows: 0, default: false };
 const uses = (p: Profile) => [p.movies ? `${p.movies} ${p.movies === 1 ? "movie" : "movies"}` : "", p.shows ? `${p.shows} ${p.shows === 1 ? "show" : "shows"}` : "", p.default ? "new titles" : ""].filter(Boolean).join(", ").replace(/, ([^,]*)$/, " and $1");
 
 export function Profiles() {
@@ -49,9 +50,9 @@ export function Profiles() {
       {open && kinds.data && <ProfileForm profile={open} kinds={kinds.data} onClose={() => setOpen(undefined)} onSaved={() => { setOpen(undefined); void list.reload(); }} />}
       {deleting && <DeleteProfile profile={deleting} others={list.data!.filter((p) => p.id !== deleting.id)} onClose={() => setDeleting(undefined)} onDone={() => { setDeleting(undefined); void list.reload(); }} />}
       {resetting === "all" && <Confirm title="Restore the original profiles?" action="Restore defaults"
-        text="Best 4K, Balanced and Small files go back to how they came, including any you deleted. Changes you made to those three are lost. Profiles you added stay, and movies and shows keep their files."
+        text="The four profiles that come with Cachearr go back to how they were, including any you deleted. Changes you made to them are lost. Profiles you added stay, and movies and shows keep their files."
         onConfirm={async () => { await api("POST", "/api/profiles/restore", {}); await list.reload(); }} onClose={() => setResetting(undefined)} />}
-      {resetting && resetting !== "all" && <Confirm title={`Reset ${resetting.name}?`} action="Reset profile" text="Its name, size limit, groups and rules go back to how they came. Movies keep the files they have."
+      {resetting && resetting !== "all" && <Confirm title={`Reset ${resetting.name}?`} action="Reset profile" text="Its name, limits, groups and rules go back to how they came. Movies keep the files they have."
         onConfirm={async () => { await api("POST", `/api/profiles/${resetting.id}/reset`, {}); await list.reload(); }} onClose={() => setResetting(undefined)} />}
     </section>
   );
@@ -95,8 +96,13 @@ function ProfileForm({ profile, kinds, onClose, onSaved }: { profile: Profile; k
       <form onSubmit={act.submit(save)} noValidate>
         <div className="pair">
           <Input label="Name" value={p.name} onChange={(name) => change({ name })} error={act.fields.name} />
-          <Input label="Largest file, in GB" type="number" value={size} onChange={setSize} error={act.fields.maxGB} help="Anything bigger is turned down." />
+          <Input label="Largest file, in GB" type="number" value={size} onChange={setSize} error={act.fields.maxGB} help="Anything bigger is turned down. For shows, this is per episode." />
         </div>
+        <div className="pair">
+          <Choice label="Highest resolution" value={String(p.highest)} onChange={(v) => change({ highest: Number(v) })} options={sizes} error={act.fields.highest} />
+          <Choice label="Lowest resolution" value={String(p.lowest)} onChange={(v) => change({ lowest: Number(v) })} options={sizes} error={act.fields.lowest} />
+        </div>
+        <p className="help">Releases outside these are never picked, even if nothing else is found. Within them, higher points win.</p>
         <Input label="Description" value={p.description} onChange={(description) => change({ description })} error={act.fields.description} />
         {!p.builtIn && <Choice label="Scores like" value={p.base} onChange={(base) => change({ base })} options={bases} error={act.fields.base} />}
         <Input label="Good enough at, in points" type="number" value={target} onChange={setTarget} error={act.fields.target} help="Cachearr stops looking for a better file once one scores this much." />

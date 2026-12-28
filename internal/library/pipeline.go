@@ -580,8 +580,16 @@ func (s *Service) checkCache(ctx context.Context, t *tools, list []*candidate, f
 		if err != nil {
 			return err
 		}
+		room, err := s.allowance(ctx, d)
+		if err != nil {
+			return err
+		}
 		for _, c := range list {
 			if c.r.Hash == "" || release.IsNZB(c.r.Hash) || count[c] > 0 {
+				continue
+			}
+			if no := room.over(c.bytes()); no != "" && !room.held[c.r.Hash] {
+				why[c], c.capped = no, c.v.Rejected == ""
 				continue
 			}
 			if no, bad := avoid[c.r.Hash]; !bad {

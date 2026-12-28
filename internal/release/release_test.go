@@ -78,11 +78,14 @@ func TestOrder(t *testing.T) {
 	if a, b, c, d := score(0, remux, 70), score(0, web4k, 20), score(0, hd, 12), score(0, sd, 1.4); !(a > b && b > c && c > d) {
 		t.Error("best 4K", a, b, c, d)
 	}
-	if a, b := score(1, hd, 12), score(1, remux, 70); a <= b {
-		t.Error("balanced should prefer 1080p", a, b)
+	if a, b := score(1, web4k, 20), score(1, hd, 12); a <= b {
+		t.Error("moderate 4K should prefer 4K", a, b)
 	}
-	if a, b := score(2, "Dune.2021.1080p.WEB-DL.x265.AAC", 4), score(2, hd, 25); a <= b {
-		t.Error("small files", a, b)
+	if v := Judge(adapter.Release{Title: web4k, Size: 10e9}, dune, BuiltIn()[2], []string{"en"}); !v.Blocked {
+		t.Errorf("1080p took 4K: %+v", v)
+	}
+	if a, b := score(3, "Dune.2021.720p.WEB-DL.x265.AAC", 2), score(3, "Dune.2021.1080p.WEB-DL.x265.AAC", 5); a <= b {
+		t.Error("smallest files", a, b)
 	}
 }
 
@@ -201,5 +204,54 @@ func TestCleanProfile(t *testing.T) {
 	p = Profile{Base: "huge"}
 	if bad := p.Clean(); len(bad) != 3 {
 		t.Error(bad)
+	}
+}
+
+func TestResolutionLimits(t *testing.T) {
+	judge := func(name string, p Profile) Verdict {
+		return Judge(adapter.Release{Title: name, Size: 5e9}, dune, p, []string{"en"})
+	}
+	mine := Profile{Name: "Mine", Base: "best4k", MaxGB: 50, Highest: 1080, Lowest: 720}
+	for name, ok := range map[string]bool{"Dune.2021.2160p.WEB-DL": false, "Dune.2021.1080p.WEB-DL": true, "Dune.2021.720p.WEB-DL": true, "Dune.2021.480p.WEB-DL": false, "Dune.2021.WEB-DL": true} {
+		if v := judge(name, mine); (v.Rejected == "") != ok || v.Blocked == ok {
+			t.Errorf("%s: %+v", name, v)
+		}
+	}
+	if v := judge("Dune.2021.2160p.WEB-DL", mine); v.Rejected != "Blocked by Mine: 2160p is above the highest resolution, 1080p." {
+		t.Error(v.Rejected)
+	}
+	mine.Highest, mine.Lowest = 0, 0 // saved before there were limits
+	if v := judge("Dune.2021.2160p.WEB-DL", mine); v.Rejected != "" {
+		t.Error(v.Rejected)
+	}
+	mine.Highest, mine.Lowest = 720, 1080
+	if bad := mine.Clean(); bad["lowest"] == "" {
+		t.Error(bad)
+	}
+	mine.Highest, mine.Lowest = 999, 0
+	if bad := mine.Clean(); bad["highest"] == "" {
+		t.Error(bad)
+	}
+}
+
+// Each profile that comes with Cachearr picks what its name promises.
+func TestBuiltInChoices(t *testing.T) {
+	offers := map[string]int64{
+		"Dune.2021.2160p.UHD.BluRay.REMUX.DV.HDR.HEVC.TrueHD.Atmos-A": 80e9,
+		"Dune.2021.2160p.WEB-DL.HDR.H265.DDP5.1-B":                    20e9,
+		"Dune.2021.1080p.WEB-DL.H264.DDP5.1-C":                        8e9,
+		"Dune.2021.1080p.BluRay.REMUX.AVC.DTS-HD.MA.5.1-D":            35e9,
+		"Dune.2021.720p.WEB-DL.H264.AAC2.0-E":                         2e9,
+	}
+	for n, want := range []string{"-A", "-B", "-C", "-E"} {
+		p, best, top := BuiltIn()[n], "", 0
+		for name, size := range offers {
+			if v := Judge(adapter.Release{Title: name, Size: size}, dune, p, []string{"en"}); v.Rejected == "" && v.Score() > top {
+				best, top = name, v.Score()
+			}
+		}
+		if !strings.HasSuffix(best, want) || top+7 < EnoughPoints { // being cached gives 7
+			t.Errorf("%s picked %s with %d points", p.Name, best, top)
+		}
 	}
 }
