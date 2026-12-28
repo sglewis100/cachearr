@@ -22,6 +22,7 @@ const (
 	MediaServer Kind = "media_server"
 	Metadata    Kind = "metadata"
 	Notifier    Kind = "notifier"
+	Manager     Kind = "manager" // another app whose library can be imported
 )
 
 type Capability string

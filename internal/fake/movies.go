@@ -239,6 +239,13 @@ func (w *World) Handler() http.Handler {
 		}
 		send(rw, 200, x)
 	})
+	on("tmdb", "GET /3/find/{id}", key, func(rw http.ResponseWriter, r *http.Request) {
+		out := []any{}
+		if r.PathValue("id") == "7777" && r.URL.Query().Get("external_source") == "tvdb_id" {
+			out = append(out, obj{"id": openShow})
+		}
+		send(rw, 200, obj{"tv_results": out, "movie_results": []any{}})
+	})
 	on("tmdb", "GET /3/tv/{id}/recommendations", key, func(rw http.ResponseWriter, r *http.Request) { send(rw, 200, obj{"results": []any{}}) })
 	on("tvmaze", "GET /lookup/shows", nil, func(rw http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("thetvdb") != "7777" {

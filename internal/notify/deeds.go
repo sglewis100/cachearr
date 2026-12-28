@@ -59,6 +59,7 @@ var deeds = map[string]deed{
 	"profile.removed":             {"settings", "deleted the quality profile {s}", "/settings/profiles"},
 	"profile.reset":               {"settings", "reset the quality profile {s}", "/settings/profiles"},
 	"profile.restored":            {"settings", "restored the original quality profiles", "/settings/profiles"},
+	"import.started":              {"added", "started importing {d} from {s}", "/settings/import"},
 	"release.allowed":             {"settings", "allowed a release again: {s}", "/files"},
 	"settings.library_changed":    {"settings", "changed the library settings", "/settings"},
 	"settings.requests_changed":   {"settings", "changed the request settings", "/settings/requests"},
@@ -123,7 +124,7 @@ func origin(ctx context.Context, tx *sql.Tx, title string) (string, error) {
 		return "Requested by " + names[0], nil
 	}
 	var who string
-	err = tx.QueryRowContext(ctx, "SELECT COALESCE((SELECT COALESCE(NULLIF(actor_name,''),(SELECT NULLIF(name,'') FROM users WHERE username=actor),actor) FROM events WHERE ref=? AND action IN ('movie.added','show.added') ORDER BY id DESC LIMIT 1),'')", title).Scan(&who)
+	err = tx.QueryRowContext(ctx, "SELECT COALESCE((SELECT COALESCE(NULLIF(actor_name,''),(SELECT NULLIF(name,'') FROM users WHERE username=actor),actor) FROM events WHERE ref=? AND action IN ('movie.added','show.added','movie.imported','show.imported') ORDER BY id DESC LIMIT 1),'')", title).Scan(&who)
 	if who == "" || err != nil {
 		return "", err
 	}

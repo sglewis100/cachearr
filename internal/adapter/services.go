@@ -128,6 +128,8 @@ type MetadataSource interface {
 	SearchShows(ctx context.Context, query string) ([]Show, error)
 	// Show returns nil if the service no longer has the show.
 	Show(ctx context.Context, id int) (*Show, []Episode, error)
+	// FindShow returns the number of a show that TheTVDB lists under another, or 0.
+	FindShow(ctx context.Context, tvdb int) (int, error)
 	// Namesake gives what tells a show apart from others of its name, or nil if it's gone.
 	Namesake(ctx context.Context, id int) (*Namesake, error)
 	RecommendedShows(ctx context.Context, id int) ([]Show, error)
@@ -229,6 +231,40 @@ type Locator interface {
 	Mounter
 	// Locate returns a release's folder and the type of its service. The type is "" if that isn't known.
 	Locate(ctx context.Context, hash, title string) (dir, service string, err error)
+}
+
+// Managed is a title in another app that looks after movies or shows.
+type Managed struct {
+	ID         int      `json:"id"`
+	TMDB       int      `json:"tmdbId"`
+	TVDB       int      `json:"tvdbId"`
+	Title      string   `json:"title"`
+	Year       int      `json:"year"`
+	Monitored  bool     `json:"monitored"`
+	Follow     bool     `json:"-"` // new seasons are monitored as well
+	Quality    string   `json:"quality"`
+	Genres     []string `json:"genres"`
+	Tags       []string `json:"tags"`
+	Ended      bool     `json:"ended"`
+	Files      int      `json:"files"`
+	Episodes   int      `json:"episodes"`
+	Size       int64    `json:"size"`
+	Resolution int      `json:"resolution"` // of a movie's file
+	Added      int64    `json:"added"`
+}
+
+type ManagedEpisode struct {
+	Season, Number     int
+	Aired              string
+	Monitored, HasFile bool
+}
+
+// Library is another app's list of movies or shows.
+type Library interface {
+	Service
+	Shows() bool
+	Titles(ctx context.Context) ([]Managed, error)
+	Episodes(ctx context.Context, id int) ([]ManagedEpisode, error)
 }
 
 // SubtitleFinder is an app that puts subtitles beside the videos it reads about in Cachearr.

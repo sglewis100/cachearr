@@ -587,3 +587,44 @@ func TestProfileRules(t *testing.T) {
 		t.Errorf("%+v", set)
 	}
 }
+
+// Between releases that score about the same, the one that's in the account already is used.
+func TestUsesWhatIsThere(t *testing.T) {
+	h := newHome(t,
+		film("2160p.WEB-DL.H265-ONE", "a", true, false),
+		film("2160p.WEB-DL.H265-TWO", "b", true, false),
+		film("1080p.WEB-DL.H264-LOW", "c", true, false))
+	again := func(there string) *Details {
+		t.Helper()
+		id := h.add(bunny).ID
+		h.look(id, "", false)
+		if there != "" {
+			h.look(id, hash(there), true)
+		}
+		d, err := h.Details(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := h.Remove(t.Context(), "sam", id); err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	if d := again("c"); d.Copy.Hash != hash("c") {
+		t.Fatal(d.Copy.Title)
+	}
+	// The best is there from before, and so is a much worse one, which doesn't win for that.
+	added := len(h.w.Added)
+	if d := again(""); d.Copy.Hash != hash("a") || len(h.w.Added) != added {
+		t.Fatal(d.Copy.Title, h.w.Added)
+	}
+	os.RemoveAll(filepath.Join(h.w.Mount, "__all__", "Big.Buck.Bunny.2008.2160p.WEB-DL.H265-ONE"))
+	if d := again("b"); d.Copy.Hash != hash("b") {
+		t.Fatal(d.Copy.Title)
+	}
+	os.RemoveAll(filepath.Join(h.w.Mount, "__all__", "Big.Buck.Bunny.2008.2160p.WEB-DL.H265-ONE"))
+	added = len(h.w.Added)
+	if d := again(""); d.Copy.Hash != hash("b") || d.Copy.Score != d.Results[0].Score || len(h.w.Added) != added {
+		t.Error(d.Copy.Title, h.w.Added[added:])
+	}
+}

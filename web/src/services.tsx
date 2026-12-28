@@ -14,6 +14,7 @@ const kinds: { kind: string; path: string; tab?: string; title: string; about: s
   { kind: "mount", path: "/settings/services/mounts", title: "Mounts", about: "Show cached releases as files that your media server can play. TorBox's own WebDAV is needed for Usenet releases.", add: "Add mount" },
   { kind: "media_server", path: "/settings/services/media-servers", title: "Media Servers", about: "Told about each new title as soon as it's linked, and asked what's playing before a file is replaced.", add: "Add media server" },
   { kind: "subtitles", path: "/settings/services/subtitles", title: "Subtitles", about: "Finds subtitles for what's in your library.", add: "Add Bazarr", one: true },
+  { kind: "manager", path: "/settings/services/import", title: "Sonarr and Radarr", about: "Where titles can be imported from. Choose them under Import in Settings. You can remove these when you've finished importing.", add: "Add Sonarr or Radarr" },
   { kind: "notifier", path: "/settings/services/notifications", title: "Notifications", about: "Tell you or your group what happens. Each one can send different events.", add: "Add notification service" },
 ];
 
@@ -70,6 +71,7 @@ export function Services({ me, path, go }: { me: User; path: string; go: (p: str
           <h2>{k.title}</h2><p className="muted">{k.about}</p>
           {of(k.kind).length > 0 && <ol className="services">{of(k.kind).map(card)}</ol>}
           {(!k.one || of(k.kind).length === 0) && <button className={of(k.kind).length ? "" : "primary"} onClick={() => add(k.kind)}>{k.add}</button>}
+          {k.kind === "manager" && of(k.kind).length > 0 && <button className="primary" onClick={() => go("/settings/import")}>Choose what to import</button>}
           {k.kind === "subtitles" && of(k.kind).length > 0 && <ConnectBazarr />}
           {k.kind === "mount" && find("decypharr") && <MountUse saved={of("mount")} onOwn={(start) => setOpen({ adapter: find("decypharr")!, start })} />}
         </section>

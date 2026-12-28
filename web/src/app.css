@@ -386,3 +386,12 @@ ol.bullets { list-style: decimal; }
 .dot.on { width: 12px; height: 12px; margin: -6px 0 0 -6px; }
 .days { position: absolute; inset: -1rem 0; display: grid; grid-template-columns: repeat(7, 1fr); }
 .names { display: grid; grid-template-columns: repeat(7, 1fr); margin-top: 0.5rem; font-size: 0.75rem; color: var(--muted); text-align: center; }
+
+.import-now { display: grid; gap: 0.5rem; padding: 1.125rem 1.25rem; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+.import-now progress { width: 100%; height: 0.625rem; accent-color: var(--accent); }
+.import-tools { display: flex; flex-wrap: wrap; align-items: end; gap: 1rem; margin-top: 1rem; }
+.import-from { max-width: 20rem; margin-bottom: 1rem; }
+.import-dialog { display: grid; gap: 1rem; }
+.import-dialog > .filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr)); gap: 1rem; }
+.import-dialog .rows li { flex-wrap: nowrap; }
+@media (max-width: 40rem) { .import-dialog .rows li { flex-wrap: wrap; } }

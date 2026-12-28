@@ -21,6 +21,7 @@ import (
 	"cachearr/internal/auth"
 	"cachearr/internal/events"
 	"cachearr/internal/files"
+	"cachearr/internal/imports"
 	"cachearr/internal/integrations"
 	"cachearr/internal/library"
 	"cachearr/internal/live"
@@ -37,6 +38,7 @@ type Server struct {
 	Integrations *integrations.Service
 	Library      *library.Service
 	Requests     *requests.Service
+	Imports      *imports.Service
 	Notify       *notify.Service
 	Registry     *adapter.Registry
 	Hub          *live.Hub
@@ -241,6 +243,27 @@ func (s *Server) routes() []route {
 		{"GET", "/api/calendar", auth.ViewLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
 			return s.Library.Calendar(r.Context(), r.URL.Query().Get("from"), r.URL.Query().Get("to"))
 		}},
+		{"GET", "/api/imports", auth.ManageIntegrations, func(_ http.ResponseWriter, r *request) (any, error) { return s.Imports.State(r.Context()) }},
+		{"GET", "/api/imports/titles/{id}", auth.ManageIntegrations, func(_ http.ResponseWriter, r *request) (any, error) {
+			return s.Imports.Titles(r.Context(), r.PathValue("id"))
+		}},
+		{"POST", "/api/imports", auth.ManageIntegrations, func(_ http.ResponseWriter, r *request) (any, error) {
+			b, err := read[imports.Choice](r)
+			if err != nil {
+				return nil, err
+			}
+			n, err := s.Imports.Add(r.Context(), r.user.Username, b)
+			return map[string]int{"count": n}, err
+		}},
+		{"PUT", "/api/imports/settings", auth.ManageIntegrations, func(_ http.ResponseWriter, r *request) (any, error) {
+			b, err := read[imports.Settings](r)
+			if err != nil {
+				return nil, err
+			}
+			return b, s.Imports.SaveSettings(r.Context(), b)
+		}},
+		{"POST", "/api/imports/remove", auth.ManageIntegrations, importRows(s.Imports.Remove)},
+		{"POST", "/api/imports/retry", auth.ManageIntegrations, importRows(s.Imports.Retry)},
 		{"GET", "/api/bazarr", auth.ManageIntegrations, func(_ http.ResponseWriter, r *request) (any, error) {
 			k, err := s.Arr.Key(r.Context())
 			return s.bazarr(r, k, err)
@@ -504,6 +527,18 @@ func read[T any](r *request) (T, error) {
 		return v, errBadRequest
 	}
 	return v, nil
+}
+
+func importRows(do func(context.Context, []int64) error) handler {
+	return func(_ http.ResponseWriter, r *request) (any, error) {
+		b, err := read[struct {
+			IDs []int64 `json:"ids"`
+		}](r)
+		if err != nil {
+			return nil, err
+		}
+		return done{true}, do(r.Context(), b.IDs)
+	}
 }
 
 // bazarr is what someone needs to connect Bazarr to Cachearr.

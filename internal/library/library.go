@@ -516,7 +516,7 @@ func (s *Service) List(ctx context.Context) ([]Listed, error) {
 		return nil, err
 	}
 	who := map[string]string{}
-	added, err := s.db.QueryContext(ctx, "SELECT ref,actor FROM events WHERE ref<>'' AND action='movie.added'")
+	added, err := s.db.QueryContext(ctx, "SELECT ref,actor FROM events WHERE ref<>'' AND action IN ('movie.added','movie.imported')")
 	if err != nil {
 		return nil, err
 	}
@@ -751,12 +751,30 @@ func (s *Service) Related(ctx context.Context, id string) (*Related, error) {
 func explain(err error) error {
 	var o *remote.Outage
 	if errors.As(err, &o) {
-		return &Stop{o.Message}
+		return &passing{&Stop{o.Message}, err}
 	}
 	return err
 }
 
+// passing is a Stop that may be over by itself, with what caused it.
+type passing struct {
+	stop  *Stop
+	cause error
+}
+
+func (p *passing) Error() string   { return p.stop.Message }
+func (p *passing) Unwrap() []error { return []error{p.stop, p.cause} }
+
+// Imported adds a movie from another app. It's looked for after anything people ask for here.
+func (s *Service) Imported(ctx context.Context, actor string, tmdb int, profile string) (*Movie, error) {
+	return s.add(ctx, actor, tmdb, profile, "movie.imported", importPriority)
+}
+
 func (s *Service) Add(ctx context.Context, actor string, tmdb int, profile string) (*Movie, error) {
+	return s.add(ctx, actor, tmdb, profile, "movie.added", 5)
+}
+
+func (s *Service) add(ctx context.Context, actor string, tmdb int, profile, event string, priority int) (*Movie, error) {
 	if _, ok, err := s.findProfile(ctx, profile); err != nil {
 		return nil, err
 	} else if !ok {
@@ -794,7 +812,7 @@ func (s *Service) Add(ctx context.Context, actor string, tmdb int, profile strin
 	if n, _ := r.RowsAffected(); n == 0 {
 		return nil, &Stop{info.Title + " is already in your library."}
 	}
-	if err := events.AddFor(ctx, tx, id, actor, "movie.added", info.Title, ""); err != nil {
+	if err := events.AddFor(ctx, tx, id, actor, event, info.Title, ""); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -802,7 +820,7 @@ func (s *Service) Add(ctx context.Context, actor string, tmdb int, profile strin
 	}
 	s.hub.Publish(Topic)
 	if status == "wanted" {
-		if err := s.enqueue(ctx, request{ID: id}, 5); err != nil {
+		if err := s.enqueue(ctx, request{ID: id}, priority); err != nil {
 			return nil, err
 		}
 	}

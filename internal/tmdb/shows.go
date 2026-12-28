@@ -159,6 +159,22 @@ func (c *client) RecommendedShows(ctx context.Context, id int) ([]adapter.Show, 
 	return c.shows(ctx, fmt.Sprintf("/3/tv/%d/recommendations", id))
 }
 
+func (c *client) FindShow(ctx context.Context, tvdb int) (int, error) {
+	var r struct {
+		Shows []struct {
+			ID int `json:"id"`
+		} `json:"tv_results"`
+	}
+	status, err := c.api.JSON(ctx, "GET", fmt.Sprintf("/3/find/%d?external_source=tvdb_id", tvdb), nil, &r)
+	if status == http.StatusNotFound {
+		return 0, nil
+	}
+	if err := c.api.Need(status, err); err != nil || len(r.Shows) != 1 {
+		return 0, err
+	}
+	return r.Shows[0].ID, nil
+}
+
 func (c *client) shows(ctx context.Context, path string) ([]adapter.Show, error) {
 	var r struct {
 		Results []show `json:"results"`

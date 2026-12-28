@@ -677,6 +677,11 @@ func (h *hunt) look(ctx context.Context, words ...string) error {
 // assign links the best release for what's left, over and over. Between similar ones, the release
 // with more of the season wins, so a season's episodes match each other.
 func (h *hunt) assign(ctx context.Context) error {
+	if h.q.Hash == "" {
+		h.there(ctx, h.t, slices.DeleteFunc(slices.Clone(h.list), func(c *candidate) bool {
+			return c.tried || !c.ready() || c.v.Rejected != "" || !slices.ContainsFunc(c.refs, func(r release.Ref) bool { return h.left[r] != nil })
+		}))
+	}
 	for fails, misses := 0, 0; len(h.left) > 0 && fails < tries; {
 		var best *candidate
 		top := 0
@@ -693,7 +698,7 @@ func (h *hunt) assign(ctx context.Context) error {
 			if n == 0 {
 				continue
 			}
-			if value := c.rank() + 10*n/len(h.goal); best == nil || value > top || value == top && c.r.Seeders > best.r.Seeders {
+			if value := c.order() + 10*n/len(h.goal); best == nil || value > top || value == top && c.r.Seeders > best.r.Seeders {
 				best, top = c, value
 			}
 		}

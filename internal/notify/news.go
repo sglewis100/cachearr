@@ -37,6 +37,7 @@ var shared = []Kind{
 	{"withdrawn", "Someone takes back a request", "Requests", false, auth.ApproveRequests},
 	{"ready", "Something is ready to watch", "Library", true, auth.ViewLibrary},
 	{"added", "Someone adds a title", "Library", false, auth.ManageLibrary},
+	{"imported", "An import from Sonarr or Radarr finishes", "Library", true, auth.ManageIntegrations},
 	{"removed", "Someone removes a title", "Library", true, auth.ManageLibrary},
 	{"changed", "Someone changes a title", "Library", false, auth.ManageLibrary},
 	{"upgraded", "A file is replaced with a better one", "Library", false, auth.ManageLibrary},
@@ -101,6 +102,14 @@ func (s *Service) read(ctx context.Context, tx *sql.Tx, e event) ([]item, error)
 		if x.kind != "ready" {
 			return out, nil
 		}
+		// An import tells of its titles all at once, when it's done.
+		var imported bool
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM imports WHERE title_id=? AND started_at<=? AND (ended_at=0 OR ended_at>=?))", e.ref, e.at, e.at).Scan(&imported); err != nil {
+			return nil, err
+		}
+		if imported {
+			out = nil
+		}
 		people, err := s.arrived(ctx, tx, e.ref)
 		for _, p := range people {
 			out = append(out, item{kind: mine + "ready", title: e.subject + " is ready to watch", text: arrival(area), path: "/" + area + "s/" + e.ref, user: p})
@@ -138,6 +147,10 @@ func (s *Service) read(ctx context.Context, tx *sql.Tx, e event) ([]item, error)
 				text = ""
 			}
 			return []item{{kind: "paused", title: "Repairs started again", text: text, path: "/files", by: "Started again by " + e.who()}}, nil
+		}
+	case "import":
+		if what == "finished" {
+			return []item{{kind: "imported", title: "The import is finished", text: e.detail, path: "/settings/import"}}, nil
 		}
 	case "release":
 		if what == "blocked" {

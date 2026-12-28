@@ -109,7 +109,7 @@ function Shell({ me, status, setMe, setStatus, go, guard, allowed, page, path }:
         {page?.path === "/notifications" && <Notifications go={go} />}
         {(page?.path === "/settings" || page?.within === "/settings") && <SettingsTop path={path} go={go} />}
         {page?.path === "/requests" && <Requests me={me} go={go} />}
-        {page?.path === "/settings" && <Settings path={path} status={status} onStatus={setStatus} />}
+        {page?.path === "/settings" && <Settings path={path} status={status} onStatus={setStatus} go={go} />}
         {page?.path === "/settings/services" && <Services me={me} path={path} go={go} />}
         {page?.path === "/settings/users" && <Users me={me} path={path} go={go} />}
         {page?.path === "/activity" && <Activity me={me} go={go} />}

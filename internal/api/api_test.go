@@ -28,6 +28,7 @@ import (
 	"cachearr/internal/db"
 	"cachearr/internal/debrid"
 	"cachearr/internal/fake"
+	"cachearr/internal/imports"
 	"cachearr/internal/integrations"
 	"cachearr/internal/jobs"
 	"cachearr/internal/library"
@@ -78,7 +79,7 @@ func newApp(t *testing.T) *app {
 		list, err := conn.Ready(ctx, adapter.Subtitles)
 		return len(list) > 0, err
 	}), Log: log, Version: "test",
-		Integrations: conn, Library: lib,
+		Integrations: conn, Library: lib, Imports: imports.New(d, conn, lib, hub, log),
 		Web: fstest.MapFS{"index.html": {Data: []byte("<html>app")}, "assets/a-1.js": {Data: []byte("js")}}}
 	a := &app{t: t, db: d, s: s, log: buf, srv: httptest.NewServer(s.Handler())}
 	t.Cleanup(a.srv.Close)

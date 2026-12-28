@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { anyNews, asked, findNews, anyRelease, apply, extras, none, type Entry, has, inOrder, pick, providers, anyRequest, findRequests, waitingTitles } from "./filter";
+import { anyManaged, anyNews, asked, findManaged, findNews, type Managed, anyRelease, apply, extras, none, type Entry, has, inOrder, pick, providers, anyRequest, findRequests, waitingTitles } from "./filter";
 
 const entry = (title: string, x: Partial<Entry> = {}): Entry => ({ id: title, title, names: [], year: 2000, minutes: 100, genres: [], rating: "", votes: 0, status: "missing", added: 0, addedBy: "sam", ...x });
 const file = { service: "TorBox", resolution: 2160, hdr: true, size: 54e9, score: 95, manual: false };
@@ -98,4 +98,16 @@ test("finds notifications by words, kind and whether they're read", () => {
   const list = [n(1, "Elf is ready to watch", "ready", false), n(2, "Elf has a better file", "upgraded", true), n(3, "Up is ready to watch", "ready", true)];
   const ids = (f: Partial<typeof anyNews>) => findNews(list, { ...anyNews, ...f }).map((x) => x.id);
   expect([ids({}), ids({ text: "sam ELF" }), ids({ kind: "ready" }), ids({ state: "unread" }), ids({ kind: "ready", state: "read" }), ids({ text: "dune" })]).toEqual([[1, 2, 3], [1, 2], [1, 3], [1], [3], []]);
+});
+
+test("finds titles from Sonarr and Radarr", () => {
+  const t = (x: Partial<Managed>): Managed => ({ id: 1, title: "A", year: 2000, monitored: true, quality: "HD", genres: [], tags: [], files: 0, episodes: 0, size: 0, resolution: 0, added: 0, inLibrary: "", unknown: false, state: "new", ...x });
+  const list = [t({ id: 1, title: "The Zebra", files: 3, episodes: 9, genres: ["Drama"] }), t({ id: 2, title: "An Apple", year: 2010, files: 9, episodes: 9, resolution: 2160, tags: ["kids"] }), t({ id: 3, title: "Moon", year: 0, monitored: false }), t({ id: 4, title: "Here", state: "here" })];
+  const ids = (f: Partial<typeof anyManaged>) => findManaged(list, { ...anyManaged, ...f }).map((x) => x.id);
+  expect(ids({})).toEqual([2, 3, 1]);
+  expect(ids({ state: "" })).toEqual([2, 4, 3, 1]);
+  expect([ids({ files: "some" }), ids({ files: "all" }), ids({ files: "none" })]).toEqual([[1], [2], [3]]);
+  expect([ids({ monitored: "no" }), ids({ resolution: "4k" }), ids({ resolution: "lower" }), ids({ tag: "kids" }), ids({ genre: "Drama" })]).toEqual([[3], [2], [1], [2], [1]]);
+  expect([ids({ from: "2005" }), ids({ to: "2005" }), ids({ text: "zebra 2000" })]).toEqual([[2], [1], [1]]);
+  expect(ids({ sort: "newest" })).toEqual([2, 1, 3]);
 });

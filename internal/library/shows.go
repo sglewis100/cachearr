@@ -258,7 +258,7 @@ func (s *Service) Shows(ctx context.Context) ([]*ListedShow, error) {
 			err := r.Scan(&id, &who)
 			get(id).Added = who
 			return err
-		}, "SELECT ref,actor FROM events WHERE ref<>'' AND action='show.added'"))
+		}, "SELECT ref,actor FROM events WHERE ref<>'' AND action IN ('show.added','show.imported')"))
 }
 
 const copyColumns = "service,title,hash,size,score,points,manual,linked_at,target"
@@ -535,6 +535,11 @@ type NewShow struct {
 	Profile string `json:"profile"`
 	Get     string `json:"get"`  // all, new, first or latest
 	Keep    int    `json:"keep"` // or 0 for every episode
+
+	// For a show from another app: what to get in place of Get, and whether to follow it.
+	Want     func(season, number int, aired string) bool `json:"-"`
+	Follow   bool                                        `json:"-"`
+	Imported bool                                        `json:"-"`
 }
 
 // Gettable reports whether that's a way to say which episodes to get.
@@ -552,7 +557,7 @@ func (s *Service) AddShow(ctx context.Context, actor string, n NewShow) (*Show, 
 	} else if !ok {
 		bad["profile"] = "Choose a quality."
 	}
-	if !Gettable(n.Get) {
+	if n.Want == nil && !Gettable(n.Get) {
 		bad["get"] = "Choose which episodes to get."
 	}
 	if len(bad) > 0 {
@@ -577,6 +582,8 @@ func (s *Service) AddShow(ctx context.Context, actor string, n NewShow) (*Show, 
 	}
 	for _, e := range list {
 		switch n.Get {
+		case "":
+			e.Wanted = n.Want(e.Season, e.Number, e.Aired)
 		case "all":
 			e.Wanted = e.Season > 0
 		case "new":
@@ -587,6 +594,10 @@ func (s *Service) AddShow(ctx context.Context, actor string, n NewShow) (*Show, 
 			e.Wanted = e.Season >= latest
 		}
 	}
+	event, priority := "show.added", 5
+	if n.Imported {
+		event, priority = "show.imported", importPriority
+	}
 	id := rand.Text()
 	data, _ := json.Marshal(info)
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -595,7 +606,7 @@ func (s *Service) AddShow(ctx context.Context, actor string, n NewShow) (*Show, 
 	}
 	defer tx.Rollback()
 	r, err := tx.ExecContext(ctx, "INSERT INTO shows(id,tmdb_id,title,year,data,profile,kind,follow,keep,refreshed_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",
-		id, info.TMDB, info.Title, info.Year, string(data), n.Profile, release.KindOf(info), n.Get != "first", n.Keep, now, now)
+		id, info.TMDB, info.Title, info.Year, string(data), n.Profile, release.KindOf(info), n.Get != "first" && (n.Get != "" || n.Follow), n.Keep, now, now)
 	if err != nil {
 		return nil, err
 	}
@@ -607,7 +618,7 @@ func (s *Service) AddShow(ctx context.Context, actor string, n NewShow) (*Show, 
 			return nil, err
 		}
 	}
-	if err := events.AddFor(ctx, tx, id, actor, "show.added", info.Title, ""); err != nil {
+	if err := events.AddFor(ctx, tx, id, actor, event, info.Title, ""); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -617,7 +628,7 @@ func (s *Service) AddShow(ctx context.Context, actor string, n NewShow) (*Show, 
 		return nil, err
 	}
 	s.hub.Publish(ShowTopic)
-	if err := s.enqueueShow(ctx, showRequest{ID: id, Season: anySeason}, 5); err != nil {
+	if err := s.enqueueShow(ctx, showRequest{ID: id, Season: anySeason}, priority); err != nil {
 		return nil, err
 	}
 	return s.show(ctx, id)

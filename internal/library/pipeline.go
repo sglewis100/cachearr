@@ -42,6 +42,8 @@ type candidate struct {
 
 	from    adapter.IndexerService // for a Usenet release, who has its file
 	unasked bool                   // a Usenet release that wasn't looked up
+	looked  bool                   // whether a mount was asked if it has it
+	have    bool                   // it does
 }
 
 // tools are the services one search needs.
@@ -251,7 +253,10 @@ func (s *Service) run(ctx context.Context, m *Movie, q request) error {
 			usable = append(usable, c)
 		}
 	}
-	slices.SortStableFunc(usable, func(a, b *candidate) int { return b.rank() - a.rank() })
+	if q.Hash == "" {
+		s.there(ctx, t, usable)
+	}
+	slices.SortStableFunc(usable, func(a, b *candidate) int { return b.order() - a.order() })
 	if q.Hash != "" {
 		if len(usable) == 0 {
 			return &Stop{"That release is no longer cached."}

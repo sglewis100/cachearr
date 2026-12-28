@@ -106,3 +106,20 @@ export function findNews(list: News[], f: typeof anyNews) {
   const words = f.text.toLowerCase().split(/\s+/).filter(Boolean);
   return list.filter((n) => (!f.kind || n.kind === f.kind) && (!f.state || n.read === (f.state === "read")) && words.every((w) => `${n.title} ${n.text} ${n.by ?? ""}`.toLowerCase().includes(w)));
 }
+
+// A title in Sonarr or Radarr. Only a new one can be chosen.
+export type Managed = { id: number; title: string; year: number; monitored: boolean; quality: string; genres: string[]; tags: string[]; files: number; episodes: number; size: number; resolution: number; added: number; inLibrary: string; unknown: boolean; state: "new" | "here" | "queued" | "unknown" };
+export const anyManaged = { text: "", state: "new", monitored: "", files: "", resolution: "", quality: "", genre: "", tag: "", from: "", to: "", sort: "" };
+
+const managedOrders: Record<string, (a: Managed, b: Managed) => number> = {
+  added: (a, b) => b.added - a.added, newest: (a, b) => b.year - a.year, oldest: (a, b) => (a.year || 9999) - (b.year || 9999), size: (a, b) => b.size - a.size,
+};
+
+export function findManaged(list: Managed[], f: typeof anyManaged) {
+  const files = (t: Managed) => (!t.files ? "none" : t.files >= t.episodes ? "all" : "some");
+  const title = (a: Managed, b: Managed) => a.title.replace(/^(the|an?) /i, "").localeCompare(b.title.replace(/^(the|an?) /i, ""));
+  return list.filter((t) => (!f.state || t.state === f.state) && (!f.monitored || t.monitored === (f.monitored === "yes")) && (!f.files || files(t) === f.files)
+    && (!f.resolution || (t.files > 0 && quality(t.resolution) === f.resolution)) && (!f.quality || t.quality === f.quality) && (!f.genre || t.genres.includes(f.genre)) && (!f.tag || t.tags.includes(f.tag))
+    && (!f.from || t.year >= Number(f.from)) && (!f.to || (t.year > 0 && t.year <= Number(f.to))) && has(`${t.title} ${t.year}`, f.text))
+    .sort((a, b) => managedOrders[f.sort]?.(a, b) || title(a, b));
+}
