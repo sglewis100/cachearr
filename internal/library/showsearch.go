@@ -106,7 +106,7 @@ func (s *Service) SearchWholeShow(ctx context.Context, actor, id string) error {
 		if u, _, _, err := s.lacksBackups(ctx, lookRequest{ID: id, Season: anySeason}); err != nil {
 			return err
 		} else if len(u) > 0 {
-			return s.alsoBackups(ctx, lookRequest{ID: id, Season: anySeason})
+			return s.alsoBackups(ctx, lookRequest{ID: id, Season: anySeason}, true)
 		}
 		return &Stop{"No episodes are missing, so there's nothing to look for."}
 	}
@@ -159,11 +159,14 @@ type hunt struct {
 }
 
 func (s *Service) searchShow(ctx context.Context, q showRequest) error {
+	if q.Actor != "" {
+		s.quiet(q.ID) // what the last search for backups found
+	}
 	again, err := s.searchEpisodes(ctx, q)
-	if err != nil || again || q.Hash != "" || q.Fix != "" || q.Repair {
+	if err != nil || again {
 		return err
 	}
-	return s.alsoBackups(ctx, lookRequest{ID: q.ID, Season: q.Season, Episode: q.Episode, Fresh: q.Actor == ""})
+	return s.alsoBackups(ctx, lookRequest{ID: q.ID, Season: q.Season, Episode: q.Episode, Fresh: q.Actor == "" && !q.Repair}, q.Actor != "")
 }
 
 func (s *Service) searchEpisodes(ctx context.Context, q showRequest) (again bool, _ error) {

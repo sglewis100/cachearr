@@ -4,7 +4,7 @@ import { api, useApi, type Activity, type LibrarySettings, type Point, type Prof
 import { Choice, Confirm, Dialog, Input, moment, Problem, useAction } from "./ui";
 import { Browse } from "./browse";
 import { anyRelease, pick, providers, type Entry } from "./filter";
-import { type Backup, BackupList, FileState, Fix, type Look, Looking } from "./health";
+import { type Backup, BackupList, FileState, Fix, type Look, Looking, backupsFound } from "./health";
 import { Preview } from "./preview";
 import { useRefresh } from "./refresh";
 import { Log } from "./log";
@@ -248,7 +248,7 @@ export function MoviePage({ id, me, go }: { id: string; me: User; go: (p: string
   const i = m.info, more = related.data, lacking = more?.parts.filter((x) => !x.id) ?? [];
   const facts = [m.info.year, m.info.runtime && (m.info.runtime < 60 ? `${m.info.runtime} min` : `${Math.floor(m.info.runtime / 60)} hr ${m.info.runtime % 60} min`), m.info.genres?.join(", ")].filter(Boolean).join(" · ");
   const progress = starting || working ? <p><span className="spinner" aria-hidden="true" />{(working && m.note) || "Starting the search."}</p>
-    : finished ? (m.searchedAt !== asked.before?.searchedAt ? <p><strong className="status ok">Search finished.</strong> {found} {m.note || (m.copy ? "The chosen release is linked." : "")}</p> : <p className={asked.fix ? undefined : "problem"}>{m.note || (asked.fix ? "The file works." : "The search didn't finish.")}</p>)
+    : finished ? (m.searchedAt !== asked.before?.searchedAt ? <p><strong className="status ok">Search finished.</strong> {found} {m.note || (m.copy ? "The chosen release is linked." : "")}{backupsFound(m.look)}</p> : <p className={asked.fix ? undefined : "problem"}>{m.note || (asked.fix ? "The file works." : "The search didn't finish.")}{backupsFound(m.look)}</p>)
     : m.searchedAt > 0 && <p className="muted">Last searched {moment(m.searchedAt)}. {found}</p>;
   return (
     <>
@@ -266,7 +266,7 @@ export function MoviePage({ id, me, go }: { id: string; me: User; go: (p: string
           {manage && <div className="controls">
             <Quality value={m.profile} onChange={(profile) => act.run(async () => { await api("PATCH", `/api/movies/${id}`, { profile }); await reload(); })} />
             <div className="buttons"><button disabled={act.busy || meta.busy || starting || working} onClick={() => act.run(() => search())}>{starting || working ? "Searching…" : "Search now"}</button>{meta.button(act.busy || starting || working)}</div>
-            <div role="status" className="progress">{meta.note}{progress}{!starting && !working && <Looking look={m.look} />}</div>
+            <div role="status" className="progress">{meta.note}{progress}{!starting && !working && (!finished || m.look?.working) && <Looking look={m.look} />}</div>
             {(act.error || meta.error) && <Problem>{act.error || meta.error}</Problem>}
           </div>}
           <div className="buttons after">

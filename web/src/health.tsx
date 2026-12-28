@@ -164,6 +164,9 @@ export const Looking = ({ look }: { look?: Look }) => look && (look.working
   ? <p><span className="spinner" aria-hidden="true" />{look.note}</p>
   : <p><strong>Backups:</strong> {look.note}</p>);
 
+// What it found, to go at the end of the main search's outcome.
+export const backupsFound = (look?: Look) => look && !look.working ? ` ${look.note}` : "";
+
 // The copies that stand by for a file.
 export function BackupList({ backups }: { backups?: Backup[] }) {
   if (!backups?.length) return <p className="muted">No backup copy.</p>;

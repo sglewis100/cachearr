@@ -249,6 +249,33 @@ func (h *home) looking() (n int) {
 	return
 }
 
+// Replacing a file looks for backups right away too, without waiting for the next round.
+func TestReplacingLooksForBackups(t *testing.T) {
+	for _, q := range []request{{Actor: "sam", Manual: true, Fix: wrong}, {Repair: true}} {
+		h := newHome(t, film("2160p.WEB-DL.H265-MAIN", "a", true, false), film("1080p.WEB-DL.H264-SPARE", "b", false, true), film("720p.WEB-DL.H264-THIRD", "c", true, false))
+		h.realDebrid(false)
+		q.ID = h.add(bunny).ID
+		h.look(q.ID, "", false)
+		h.fill()
+		if q.Repair {
+			h.db.Exec("UPDATE copies SET health='broken', trouble='x', since=1, check_at=0")
+		}
+		h.db.Exec("DELETE FROM jobs WHERE type=?", jobLook)
+		if err := h.search(t.Context(), q); err != nil {
+			t.Fatal(err)
+		}
+		if d := h.details(q.ID); d.Copy.Hash != hash("b") || h.looking() != 1 || !d.Look.Working {
+			t.Fatalf("%+v: %+v %d", q, d.Copy, h.looking())
+		}
+		if err := h.lookFor(t.Context(), lookRequest{ID: q.ID, Season: anySeason}); err != nil {
+			t.Fatal(err)
+		}
+		if d := h.details(q.ID); len(d.Backups) != 1 || d.Look.Note != "Added 1 backup on TorBox. Every backup is in place." {
+			t.Errorf("%+v: %+v %+v", q, d.Backups, d.Look)
+		}
+	}
+}
+
 // Search now also looks for that title's backups, after the main search.
 func TestSearchNowLooksForBackups(t *testing.T) {
 	spare := pack("Open.Show.S01.720p.WEB-DL.H264-SPARE", "e", false, episodeFiles(1, 1, 2, 3, 4)...)
@@ -268,12 +295,12 @@ func TestSearchNowLooksForBackups(t *testing.T) {
 	if err := h.lookFor(t.Context(), lookRequest{ID: id, Season: anySeason}); err != nil {
 		t.Fatal(err)
 	}
-	if d = h.details(id); len(d.Backups) != 1 || d.Look.Working || d.Look.Note != "Added 1 backup. Every backup is in place." {
+	if d = h.details(id); len(d.Backups) != 1 || d.Look.Working || d.Look.Note != "Added 1 backup on Real-Debrid. Every backup is in place." {
 		t.Errorf("%+v %+v", d.Backups, d.Look)
 	}
 	h.db.Exec("DELETE FROM jobs WHERE type=?", jobLook)
-	if h.look(id, "", true); h.details(id).Look != nil {
-		t.Error("nothing was left to look for")
+	if h.look(id, "", true); h.looking() != 0 || h.details(id).Look == nil || h.details(id).Look.Note != "No backups were missing." {
+		t.Error("nothing was left to look for", h.details(id).Look)
 	}
 
 	x := h.addShow("first")
@@ -303,7 +330,7 @@ func TestSearchNowLooksForBackups(t *testing.T) {
 			t.Errorf("%d %+v", e.Number, e.Backups)
 		}
 	}
-	if x.Look.Season != -1 || !strings.HasPrefix(x.Look.Note, "Added 3 backups.") || x.Searching {
+	if x.Look.Season != -1 || !strings.HasPrefix(x.Look.Note, "Added 3 backups on Real-Debrid.") || x.Searching {
 		t.Errorf("%+v", x.Look)
 	}
 	var stop *Stop
@@ -337,7 +364,7 @@ func TestNewFilesGetBackupsAtOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.db.Exec("DELETE FROM jobs WHERE type=?", jobLook)
-	if err := h.alsoBackups(t.Context(), lookRequest{ID: id, Season: anySeason, Fresh: true}); err != nil || h.looking() != 0 {
+	if err := h.alsoBackups(t.Context(), lookRequest{ID: id, Season: anySeason, Fresh: true}, false); err != nil || h.looking() != 0 {
 		t.Error("looked again too soon", err)
 	}
 }

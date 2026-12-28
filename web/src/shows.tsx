@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { api, useApi, type Activity, type LibrarySettings, type User } from "./api";
 import { Browse } from "./browse";
 import { inOrder, type Entry } from "./filter";
-import { type Backup, BackupList, faults, FileState, Fix, type Look, Looking } from "./health";
+import { type Backup, BackupList, faults, FileState, Fix, type Look, Looking, backupsFound } from "./health";
 import { Preview } from "./preview";
 import { useRefresh } from "./refresh";
 import { Log, orders } from "./log";
@@ -123,6 +123,7 @@ function Search({ show, season, manage, look, reload, number, searchedAt, label,
   const act = useAction();
   const working = season.working === number, starting = !!asked && !asked.sent, finished = !!asked?.sent && !working;
   const busy = act.busy || starting || season.working >= 0;
+  const mine = look?.season === season.number && look.episode === number ? look : null;
   const search = async (hash = "") => {
     const mine = { before: searchedAt, hash, sent: false };
     setAsked(mine);
@@ -138,13 +139,13 @@ function Search({ show, season, manage, look, reload, number, searchedAt, label,
     setAsked({ ...mine, sent: true });
   };
   const progress = starting || working ? <p><span className="spinner" aria-hidden="true" />{(working && season.progress) || "Starting the search."}</p>
-    : finished ? (searchedAt !== asked.before ? <p><strong className="status ok">Search finished.</strong> {note || "The chosen release is linked."}</p> : <p className={asked.fix ? undefined : "problem"}>{note || (asked.fix ? "The file works." : "The search didn't finish.")}</p>)
+    : finished ? (searchedAt !== asked.before ? <p><strong className="status ok">Search finished.</strong> {note || "The chosen release is linked."}{backupsFound(mine)}</p> : <p className={asked.fix ? undefined : "problem"}>{note || (asked.fix ? "The file works." : "The search didn't finish.")}{backupsFound(mine)}</p>)
     : <p className="muted">{note}{searchedAt > 0 && ` Last searched ${moment(searchedAt)}.`}</p>;
   return (
     <div className="search">
       <div className="search-line">
         {manage && canSearch && <button disabled={busy} onClick={() => act.run(() => search())}>{starting || working ? "Searching…" : label}</button>}
-        <div role="status">{progress}{!starting && !working && look?.season === season.number && look.episode === number && <Looking look={look} />}</div>
+        <div role="status">{progress}{!starting && !working && (!finished || mine?.working) && <Looking look={mine} />}</div>
         <div className="buttons">
           {searchedAt > 0 && <button aria-haspopup="dialog" onClick={() => setOpen(true)}>Search results</button>}
           {manage && number > 0 && copy && <button aria-haspopup="dialog" onClick={() => setViewing(true)}>Preview</button>}
@@ -185,8 +186,8 @@ function SearchAll({ show, manage, reload }: { show: Details; manage: boolean; r
         <div role="status">
           {meta.note}
           {working ? <p><span className="spinner" aria-hidden="true" />{at ? `${seasonName(at.number)}: ${at.progress || "Starting the search."}` : "Starting the search."}</p>
-            : asked && <p><strong className="status ok">Search finished.</strong> {asked.missing.length ? outcome(asked.missing.length, left) : "No episodes are missing."}</p>}
-          {!working && show.look?.season === -1 && <Looking look={show.look} />}
+            : asked && <p><strong className="status ok">Search finished.</strong> {asked.missing.length ? outcome(asked.missing.length, left) : "No episodes are missing."}{show.look?.season === -1 && backupsFound(show.look)}</p>}
+          {!working && show.look?.season === -1 && (!asked || show.look.working) && <Looking look={show.look} />}
         </div>
       </div>
       {(act.error || meta.error) && <Problem>{act.error || meta.error}</Problem>}

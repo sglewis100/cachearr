@@ -65,7 +65,7 @@ export const listed = (names: string[]) => (names.length > 1 ? `${names.slice(0,
 export function pace(total: number, days: number) {
   if (!(days >= 1)) return "";
   const n = Math.ceil(total / days);
-  return `That's about ${n} ${n === 1 ? "file" : "files"} a day. Each check reads the start, middle and end, not the whole file. New files are checked sooner, and files on TorBox at least every 21 days, so TorBox keeps them.`;
+  return `That's about ${n} ${n === 1 ? "file" : "files"} a day. Each check reads the start, the end and two random places in between, not the whole file. New files are checked sooner, and files on TorBox at least every 21 days, so TorBox keeps them.`;
 }
 
 // How each kind of event reads after the name of whoever did it.

@@ -841,7 +841,7 @@ func (s *Service) examine(ctx context.Context, actor, id string, season, number 
 	case err != nil:
 		return err
 	case f.err == nil:
-		return &Stop{"The start, middle and end of the file can all be read, so nothing changed. If it's the wrong video or a bad copy, choose that under Fix."}
+		return &Stop{"Every part of the file that was tried can be read, so nothing changed. If it's the wrong video or a bad copy, choose that under Fix."}
 	case sure:
 		if err := p.confirm(ctx, f); err != nil {
 			return err

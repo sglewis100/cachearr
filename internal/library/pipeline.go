@@ -126,13 +126,13 @@ func (s *Service) settle(ctx context.Context, m *Movie, note string, next time.D
 }
 
 func (s *Service) search(ctx context.Context, q request) error {
+	if q.Actor != "" {
+		s.quiet(q.ID) // what the last search for backups found
+	}
 	if err := s.searchMovie(ctx, q); err != nil {
 		return err
 	}
-	if q.Hash != "" || q.Fix != "" || q.Repair {
-		return nil
-	}
-	return s.alsoBackups(ctx, lookRequest{ID: q.ID, Season: anySeason, Fresh: q.Actor == ""})
+	return s.alsoBackups(ctx, lookRequest{ID: q.ID, Season: anySeason, Fresh: q.Actor == "" && !q.Repair}, q.Actor != "")
 }
 
 func (s *Service) searchMovie(ctx context.Context, q request) error {
