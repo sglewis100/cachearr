@@ -22,7 +22,9 @@ import (
 	"cachearr/internal/integrations"
 	"cachearr/internal/library"
 	"cachearr/internal/live"
+	"cachearr/internal/notify"
 	"cachearr/internal/release"
+	"cachearr/internal/requests"
 )
 
 const cookie = "cachearr_session"
@@ -32,6 +34,8 @@ type Server struct {
 	Auth         *auth.Service
 	Integrations *integrations.Service
 	Library      *library.Service
+	Requests     *requests.Service
+	Notify       *notify.Service
 	Registry     *adapter.Registry
 	Hub          *live.Hub
 	Log          *slog.Logger
@@ -84,6 +88,18 @@ func (s *Server) routes() []route {
 		{"DELETE", "/api/me/two-factor", signedIn, s.stopTwoFactor},
 		{"GET", "/api/stream", signedIn, s.stream},
 
+		{"GET", "/api/me/notifications", signedIn, func(_ http.ResponseWriter, r *request) (any, error) { return s.Notify.Mine(r.Context(), r.user) }},
+		{"PUT", "/api/me/notifications", signedIn, func(_ http.ResponseWriter, r *request) (any, error) {
+			b, err := read[notify.Options](r)
+			if err != nil {
+				return nil, err
+			}
+			return done{true}, s.Notify.SaveMine(r.Context(), r.user, b)
+		}},
+		{"POST", "/api/me/notifications/test", signedIn, func(_ http.ResponseWriter, r *request) (any, error) {
+			return done{true}, s.Notify.TestMine(r.Context(), r.user)
+		}},
+
 		{"GET", "/api/users", auth.ManageUsers, func(_ http.ResponseWriter, r *request) (any, error) { return s.Auth.List(r.Context()) }},
 		{"POST", "/api/users", auth.ManageUsers, s.createUser},
 		{"PATCH", "/api/users/{id}", auth.ManageUsers, s.updateUser},
@@ -100,6 +116,36 @@ func (s *Server) routes() []route {
 		{"POST", "/api/integrations/{id}/test", auth.ManageIntegrations, s.testIntegration},
 		{"POST", "/api/integrations/{id}/check", auth.ManageIntegrations, func(_ http.ResponseWriter, r *request) (any, error) {
 			return s.Integrations.Check(r.Context(), r.PathValue("id"))
+		}},
+
+		{"GET", "/api/notifications", auth.ManageIntegrations, func(_ http.ResponseWriter, r *request) (any, error) { return s.Notify.Channels(r.Context()) }},
+		{"PUT", "/api/notifications/{id}", auth.ManageIntegrations, func(_ http.ResponseWriter, r *request) (any, error) {
+			b, err := read[notify.Options](r)
+			if err != nil {
+				return nil, err
+			}
+			defer s.Hub.Publish(integrations.Topic)
+			return done{true}, s.Notify.SaveChannel(r.Context(), r.user.Username, r.PathValue("id"), b)
+		}},
+		{"POST", "/api/notifications/{id}/test", auth.ManageIntegrations, func(_ http.ResponseWriter, r *request) (any, error) {
+			return done{true}, s.Notify.Test(r.Context(), r.PathValue("id"))
+		}},
+		{"GET", "/api/settings/address", auth.ManageSystem, func(_ http.ResponseWriter, r *request) (any, error) {
+			a, err := s.Notify.Address(r.Context())
+			return map[string]string{"address": a}, err
+		}},
+		{"PUT", "/api/settings/address", auth.ManageSystem, func(_ http.ResponseWriter, r *request) (any, error) {
+			b, err := read[struct {
+				Address string `json:"address"`
+			}](r)
+			if err != nil {
+				return nil, err
+			}
+			if err := s.Notify.SaveAddress(r.Context(), r.user.Username, b.Address); err != nil {
+				return nil, err
+			}
+			a, err := s.Notify.Address(r.Context())
+			return map[string]string{"address": a}, err
 		}},
 
 		{"GET", "/api/movies", auth.ViewLibrary, func(_ http.ResponseWriter, r *request) (any, error) { return s.Library.List(r.Context()) }},
@@ -150,7 +196,7 @@ func (s *Server) routes() []route {
 			defer s.Hub.Publish(library.HealthTopic)
 			return done{true}, s.Library.Allow(r.Context(), r.user.Username, b.Service, b.Hash)
 		}},
-		{"GET", "/api/lookup/movies", auth.ManageLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
+		{"GET", "/api/lookup/movies", auth.CreateRequests, func(_ http.ResponseWriter, r *request) (any, error) {
 			return s.Library.Lookup(r.Context(), r.URL.Query().Get("q"))
 		}},
 		{"GET", "/api/shows", auth.ViewLibrary, func(_ http.ResponseWriter, r *request) (any, error) { return s.Library.Shows(r.Context()) }},
@@ -159,7 +205,11 @@ func (s *Server) routes() []route {
 			if err != nil {
 				return nil, err
 			}
-			return s.Library.AddShow(r.Context(), r.user.Username, b)
+			x, err := s.Library.AddShow(r.Context(), r.user.Username, b)
+			if err != nil {
+				return nil, err
+			}
+			return x, s.Requests.Fulfil(r.Context(), r.user.Username, x.ID)
 		}},
 		{"GET", "/api/shows/{id}", auth.ViewLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
 			return s.Library.ShowDetails(r.Context(), r.PathValue("id"))
@@ -202,8 +252,43 @@ func (s *Server) routes() []route {
 		}},
 		{"POST", "/api/shows/{id}/search", auth.ManageLibrary, s.searchShow},
 		{"PUT", "/api/shows/{id}/wanted", auth.ManageLibrary, s.wantEpisodes},
-		{"GET", "/api/lookup/shows", auth.ManageLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
+		{"GET", "/api/lookup/shows", auth.CreateRequests, func(_ http.ResponseWriter, r *request) (any, error) {
 			return s.Library.LookupShows(r.Context(), r.URL.Query().Get("q"))
+		}},
+		{"GET", "/api/requests", auth.CreateRequests, func(_ http.ResponseWriter, r *request) (any, error) { return s.Requests.List(r.Context(), r.user) }},
+		{"POST", "/api/requests", auth.CreateRequests, func(_ http.ResponseWriter, r *request) (any, error) {
+			b, err := read[requests.Input](r)
+			if err != nil {
+				return nil, err
+			}
+			return s.Requests.Create(r.Context(), r.user, b)
+		}},
+		{"DELETE", "/api/requests/{id}", auth.CreateRequests, func(_ http.ResponseWriter, r *request) (any, error) {
+			return done{true}, s.Requests.Withdraw(r.Context(), r.user, r.PathValue("id"))
+		}},
+		{"POST", "/api/requests/{id}/approve", auth.ApproveRequests, func(_ http.ResponseWriter, r *request) (any, error) {
+			b, err := read[requests.Choices](r)
+			if err != nil {
+				return nil, err
+			}
+			return done{true}, s.Requests.Approve(r.Context(), r.user.Username, r.PathValue("id"), b)
+		}},
+		{"POST", "/api/requests/{id}/decline", auth.ApproveRequests, func(_ http.ResponseWriter, r *request) (any, error) {
+			b, err := read[struct {
+				Reason string `json:"reason"`
+			}](r)
+			if err != nil {
+				return nil, err
+			}
+			return done{true}, s.Requests.Decline(r.Context(), r.user.Username, r.PathValue("id"), b.Reason)
+		}},
+		{"GET", "/api/settings/requests", auth.ManageSystem, func(_ http.ResponseWriter, r *request) (any, error) { return s.Requests.Settings(r.Context()) }},
+		{"PUT", "/api/settings/requests", auth.ManageSystem, func(_ http.ResponseWriter, r *request) (any, error) {
+			b, err := read[requests.Settings](r)
+			if err != nil {
+				return nil, err
+			}
+			return s.Requests.SaveSettings(r.Context(), r.user.Username, b)
 		}},
 		{"GET", "/api/profiles", auth.ViewLibrary, func(_ http.ResponseWriter, r *request) (any, error) { return s.Library.Profiles(r.Context()) }},
 		{"GET", "/api/profiles/kinds", auth.ManageSystem, func(http.ResponseWriter, *request) (any, error) { return release.Kinds, nil }},
@@ -302,7 +387,10 @@ func (s *Server) fail(w http.ResponseWriter, r *request, err error) {
 	var ie integrations.FieldErrors
 	var we *auth.WaitError
 	var st *library.Stop
+	var nf *notify.Failure
 	switch {
+	case errors.As(err, &nf):
+		reply(w, http.StatusConflict, problem{Error: nf.Message})
 	case errors.As(err, &fe):
 		reply(w, http.StatusUnprocessableEntity, problem{fe.Message, map[string]string{fe.Field: fe.Message}})
 	case errors.As(err, &ie):
@@ -593,13 +681,22 @@ func (s *Server) createUser(_ http.ResponseWriter, r *request) (any, error) {
 	b, err := read[struct {
 		credentials
 		auth.Details
-		Role string `json:"role"`
+		Role         string `json:"role"`
+		RequestLimit *int   `json:"requestLimit"`
+		AutoApprove  *bool  `json:"autoApprove"`
 	}](r)
 	if err != nil {
 		return nil, err
 	}
 	defer s.Hub.Publish("users")
-	return s.Auth.Create(r.Context(), r.user.Username, b.Username, b.Password, b.Role, b.Details)
+	if n := b.RequestLimit; n != nil && (*n < -1 || *n > 1000) {
+		return nil, auth.Invalid("requestLimit", "Enter a number from 1 to 1000.")
+	}
+	u, err := s.Auth.Create(r.Context(), r.user.Username, b.Username, b.Password, b.Role, b.Details)
+	if err != nil {
+		return nil, err
+	}
+	return s.Auth.Update(r.Context(), r.user.Username, u.ID, auth.Change{RequestLimit: b.RequestLimit, AutoApprove: b.AutoApprove})
 }
 
 func (s *Server) updateUser(_ http.ResponseWriter, r *request) (any, error) {
@@ -655,7 +752,11 @@ func (s *Server) addMovie(_ http.ResponseWriter, r *request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return s.Library.Add(r.Context(), r.user.Username, b.TMDB, b.Profile)
+	m, err := s.Library.Add(r.Context(), r.user.Username, b.TMDB, b.Profile)
+	if err != nil {
+		return nil, err
+	}
+	return m, s.Requests.Fulfil(r.Context(), r.user.Username, m.ID)
 }
 
 func (s *Server) changeMovie(_ http.ResponseWriter, r *request) (any, error) {

@@ -30,7 +30,9 @@ import (
 	"cachearr/internal/jobs"
 	"cachearr/internal/library"
 	"cachearr/internal/live"
+	"cachearr/internal/notify"
 	"cachearr/internal/preview"
+	"cachearr/internal/requests"
 	"cachearr/internal/secret"
 	"cachearr/internal/tmdb"
 )
@@ -67,8 +69,10 @@ func newApp(t *testing.T) *app {
 	hub := live.New()
 	tmdb.Register(reg, svc.URL)
 	conn := integrations.New(d, box, reg, q, hub)
-	s := &Server{DB: d, Auth: auth.New(d, box), Registry: reg, Hub: hub, Log: log, Version: "test",
-		Integrations: conn, Library: library.New(d, conn, q, hub, log, t.TempDir()),
+	lib := library.New(d, conn, q, hub, log, t.TempDir())
+	users := auth.New(d, box)
+	s := &Server{Notify: notify.New(d, conn, users, hub, log), Requests: requests.New(d, lib, hub), DB: d, Auth: users, Registry: reg, Hub: hub, Log: log, Version: "test",
+		Integrations: conn, Library: lib,
 		Web: fstest.MapFS{"index.html": {Data: []byte("<html>app")}, "assets/a-1.js": {Data: []byte("js")}}}
 	a := &app{t: t, db: d, s: s, log: buf, srv: httptest.NewServer(s.Handler())}
 	t.Cleanup(a.srv.Close)

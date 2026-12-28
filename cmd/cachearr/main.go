@@ -19,6 +19,7 @@ import (
 	"cachearr/internal/adapter"
 	"cachearr/internal/api"
 	"cachearr/internal/auth"
+	"cachearr/internal/channels"
 	"cachearr/internal/db"
 	"cachearr/internal/debrid"
 	"cachearr/internal/decypharr"
@@ -27,8 +28,10 @@ import (
 	"cachearr/internal/library"
 	"cachearr/internal/live"
 	"cachearr/internal/mediaserver"
+	"cachearr/internal/notify"
 	"cachearr/internal/prowlarr"
 	"cachearr/internal/rdtclient"
+	"cachearr/internal/requests"
 	"cachearr/internal/secret"
 	"cachearr/internal/silo"
 	"cachearr/internal/tmdb"
@@ -147,12 +150,14 @@ func run(ctx context.Context, log *slog.Logger, addr, data string) error {
 	silo.Register(reg)
 	rdtclient.Register(reg)
 	mediaserver.Register(reg)
+	channels.Register(reg, fakes)
 	hub := live.New()
 	queue := jobs.New(d, log)
 	queue.Timeout = 8 * time.Minute // a search waits for indexers, the debrid service and the mount
 	users := auth.New(d, box)
 	services := integrations.New(d, box, reg, queue, hub)
 	movies := library.New(d, services, queue, hub, log, filepath.Join(data, "art"))
+	news := notify.New(d, services, users, hub, log)
 	movies.Times = tvmaze.New(fakes["tvmaze"]).Times
 	queue.Handle("maintenance", func(ctx context.Context, _ json.RawMessage) error {
 		return errors.Join(users.PruneSessions(ctx), queue.Prune(ctx, 7*24*time.Hour))
@@ -166,7 +171,9 @@ func run(ctx context.Context, log *slog.Logger, addr, data string) error {
 		return err
 	}
 	server := &http.Server{ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, BaseContext: func(net.Listener) context.Context { return ctx },
-		Handler: (&api.Server{DB: d, Auth: users, Integrations: services, Library: movies, Registry: reg, Hub: hub, Log: log, Web: web.Files(), Version: version}).Handler()}
+		Handler: (&api.Server{DB: d, Auth: users, Integrations: services, Library: movies, Requests: requests.New(d, movies, hub), Notify: news, Registry: reg, Hub: hub, Log: log, Web: web.Files(), Version: version}).Handler()}
+	told := make(chan struct{})
+	go func() { defer close(told); news.Run(ctx) }()
 	worked := make(chan error, 1)
 	go func() { err := queue.Run(ctx, 5); cancel(); worked <- err }()
 	served := make(chan error, 1)
@@ -178,6 +185,7 @@ func run(ctx context.Context, log *slog.Logger, addr, data string) error {
 	defer done()
 	shut := server.Shutdown(grace)
 	err = <-served
+	<-told
 	if errors.Is(err, http.ErrServerClosed) {
 		err = nil
 	}

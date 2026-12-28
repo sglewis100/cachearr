@@ -17,9 +17,16 @@ const (
 // strike counts a confirmed failure against a release: a day off, then three, then half a year.
 // Failures while it's already being avoided belong to the same incident.
 func strike(ctx context.Context, db execer, service, hash, title, reason string, forever bool, now time.Time) error {
+	var known bool // blocked already, so it's no news
+	if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM avoid WHERE service=? AND hash=? AND (until=0 OR strikes>=3))", service, hash).Scan(&known); err != nil {
+		return err
+	}
 	if forever {
 		_, err := db.ExecContext(ctx, `INSERT INTO avoid(service,hash,until,reason,title,strikes,struck_at) VALUES(?1,?2,0,?3,?4,1,?5)
 			ON CONFLICT DO UPDATE SET wanted='', until=0, reason=excluded.reason, title=excluded.title, strikes=strikes+1, struck_at=excluded.struck_at`, service, hash, reason, title, now.Unix())
+		if err == nil && !known {
+			err = events.Add(ctx, db, events.System, "release.blocked", title, reason)
+		}
 		return err
 	}
 	_, err := db.ExecContext(ctx, `INSERT INTO avoid(service,hash,until,reason,title,strikes,struck_at) VALUES(?1,?2,?6,?3,?4,1,?5)
@@ -27,7 +34,14 @@ func strike(ctx context.Context, db execer, service, hash, title, reason string,
 			until=CASE strikes WHEN 0 THEN ?6 WHEN 1 THEN ?7 ELSE ?8 END
 		WHERE until<>0 AND (strikes=0 OR until<=?5)`,
 		service, hash, reason, title, now.Unix(), now.AddDate(0, 0, 1).Unix(), now.AddDate(0, 0, 3).Unix(), now.AddDate(0, 0, 180).Unix())
-	return err
+	if err != nil || known {
+		return err
+	}
+	var last bool
+	if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM avoid WHERE service=? AND hash=? AND strikes>=3)", service, hash).Scan(&last); err != nil || !last {
+		return err
+	}
+	return events.Add(ctx, db, events.System, "release.blocked", title, reason)
 }
 
 // forgive takes back the latest strike, when a file turns out to work after all.

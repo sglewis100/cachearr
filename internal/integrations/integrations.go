@@ -176,7 +176,7 @@ func merge(d adapter.Definition, saved *Integration, in adapter.Values) adapter.
 	}
 	moved := false
 	for _, f := range d.Fields {
-		if v, given := in[f.Key]; f.Type == adapter.URL && given && strings.TrimSpace(v) != saved.Settings[f.Key] {
+		if v, given := in[f.Key]; (f.Type == adapter.URL || f.Address) && given && strings.TrimSpace(v) != saved.Settings[f.Key] {
 			moved = true
 		}
 	}
@@ -401,6 +401,12 @@ func (s *Service) Check(ctx context.Context, id string) (*Integration, error) {
 	}
 	if n, _ := r.RowsAffected(); n == 1 && h.State != i.Health.State {
 		if err := events.Add(ctx, tx, events.System, "integration.health_"+string(h.State), i.Name, h.Message); err != nil {
+			return nil, err
+		}
+	}
+	soon := func(end, at int64) bool { return end > at && end-at < 7*24*3600 }
+	if now := time.Now().Unix(); soon(h.ExpiresAt, now) && !(h.ExpiresAt == i.Health.ExpiresAt && soon(h.ExpiresAt, i.CheckedAt)) {
+		if err := events.Add(ctx, tx, events.System, "integration.expiring", i.Name, "It ends on "+time.Unix(h.ExpiresAt, 0).Format("January 2, 2006")+". Renew it to avoid losing files."); err != nil {
 			return nil, err
 		}
 	}

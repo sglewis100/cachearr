@@ -58,18 +58,21 @@ func (e *WaitError) Error() string {
 }
 
 type User struct {
-	ID          string       `json:"id"`
-	Username    string       `json:"username"`
-	Name        string       `json:"name"`
-	Email       string       `json:"email"`
-	Role        string       `json:"role"`
-	Disabled    bool         `json:"disabled"`
-	Mode        string       `json:"mode"`
-	Skin        string       `json:"skin"`
-	CreatedAt   int64        `json:"createdAt"`
-	TwoFactor   bool         `json:"twoFactor"`
-	KeysLeft    int          `json:"recoveryKeysLeft"`
-	Permissions []Permission `json:"permissions,omitempty"`
+	ID        string `json:"id"`
+	Username  string `json:"username"`
+	Name      string `json:"name"`
+	Email     string `json:"email"`
+	Role      string `json:"role"`
+	Disabled  bool   `json:"disabled"`
+	Mode      string `json:"mode"`
+	Skin      string `json:"skin"`
+	CreatedAt int64  `json:"createdAt"`
+	TwoFactor bool   `json:"twoFactor"`
+	KeysLeft  int    `json:"recoveryKeysLeft"`
+	// How many titles they may request in a week: -1 for the usual number, 0 for any number.
+	RequestLimit int          `json:"requestLimit"`
+	AutoApprove  bool         `json:"autoApprove"` // their requests need no approval
+	Permissions  []Permission `json:"permissions,omitempty"`
 }
 
 func (u *User) Can(p Permission) bool {
@@ -323,7 +326,7 @@ func (s *Service) FromToken(ctx context.Context, token string) (*User, error) {
 	return u, err
 }
 
-const userColumns = "id,username,name,email,role_id,disabled,mode,skin,created_at,totp_secret IS NOT NULL,(SELECT COUNT(*) FROM recovery_keys k WHERE k.user_id=users.id AND k.used_at=0)"
+const userColumns = "id,username,name,email,role_id,disabled,mode,skin,created_at,totp_secret IS NOT NULL,(SELECT COUNT(*) FROM recovery_keys k WHERE k.user_id=users.id AND k.used_at=0),request_limit,auto_approve"
 
 func permissions(ctx context.Context, q queryer, role string) ([]Permission, error) {
 	rows, err := q.QueryContext(ctx, "SELECT permission FROM role_permissions WHERE role_id=? ORDER BY permission", role)
@@ -345,7 +348,7 @@ func permissions(ctx context.Context, q queryer, role string) ([]Permission, err
 func (s *Service) get(ctx context.Context, q queryer, id string) (*User, error) {
 	u := &User{}
 	err := q.QueryRowContext(ctx, "SELECT "+userColumns+" FROM users WHERE id=?", id).
-		Scan(&u.ID, &u.Username, &u.Name, &u.Email, &u.Role, &u.Disabled, &u.Mode, &u.Skin, &u.CreatedAt, &u.TwoFactor, &u.KeysLeft)
+		Scan(&u.ID, &u.Username, &u.Name, &u.Email, &u.Role, &u.Disabled, &u.Mode, &u.Skin, &u.CreatedAt, &u.TwoFactor, &u.KeysLeft, &u.RequestLimit, &u.AutoApprove)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -365,7 +368,7 @@ func (s *Service) List(ctx context.Context) ([]User, error) {
 	out := []User{}
 	for rows.Next() {
 		var u User
-		if err := rows.Scan(&u.ID, &u.Username, &u.Name, &u.Email, &u.Role, &u.Disabled, &u.Mode, &u.Skin, &u.CreatedAt, &u.TwoFactor, &u.KeysLeft); err != nil {
+		if err := rows.Scan(&u.ID, &u.Username, &u.Name, &u.Email, &u.Role, &u.Disabled, &u.Mode, &u.Skin, &u.CreatedAt, &u.TwoFactor, &u.KeysLeft, &u.RequestLimit, &u.AutoApprove); err != nil {
 			return nil, err
 		}
 		out = append(out, u)
@@ -401,7 +404,9 @@ type Change struct {
 	Name     *string `json:"name"`
 	Email    *string `json:"email"`
 	// ResetTwoFactor turns two-step sign-in off for someone who lost their device and keys.
-	ResetTwoFactor bool `json:"resetTwoFactor"`
+	ResetTwoFactor bool  `json:"resetTwoFactor"`
+	RequestLimit   *int  `json:"requestLimit"`
+	AutoApprove    *bool `json:"autoApprove"`
 }
 
 // Update changes another user's account. Disabling or a new password ends their sessions.
@@ -445,6 +450,24 @@ func (s *Service) Update(ctx context.Context, actor, id string, c Change) (*User
 				return err
 			}
 			if err := log("user.role_changed", u.Role+" to "+*c.Role); err != nil {
+				return err
+			}
+		}
+		limit, auto := u.RequestLimit, u.AutoApprove
+		if c.RequestLimit != nil {
+			limit = *c.RequestLimit
+		}
+		if c.AutoApprove != nil {
+			auto = *c.AutoApprove
+		}
+		if limit < -1 || limit > 1000 {
+			return Invalid("requestLimit", "Enter a number from 1 to 1000.")
+		}
+		if limit != u.RequestLimit || auto != u.AutoApprove {
+			if _, err := tx.ExecContext(ctx, "UPDATE users SET request_limit=?,auto_approve=? WHERE id=?", limit, auto, id); err != nil {
+				return err
+			}
+			if err := log("user.requests_changed", ""); err != nil {
 				return err
 			}
 		}

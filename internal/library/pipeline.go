@@ -333,7 +333,12 @@ func (s *Service) run(ctx context.Context, m *Movie, q request) error {
 		note = "No suitable release found yet."
 	}
 	if current != nil && current.bad() {
-		return s.settle(ctx, m, note+" The current file stays until there's a replacement. Cachearr will keep looking.", 0, false)
+		if m.Misses == 0 {
+			if err := events.AddFor(ctx, s.db, m.ID, events.System, "movie.repair_failed", m.Info.Title, note); err != nil {
+				return err
+			}
+		}
+		return s.settle(ctx, m, note+" The current file stays until there's a replacement. Cachearr will keep looking.", 0, true)
 	}
 	if m.link != "" {
 		return s.settle(ctx, m, note+" The current file stays as it is.", 0, false)
@@ -342,8 +347,16 @@ func (s *Service) run(ctx context.Context, m *Movie, q request) error {
 	if left { // the rest get their turn soon
 		pause = min(pause, time.Hour)
 	}
+	if m.Misses == severalMisses-1 {
+		if err := events.AddFor(ctx, s.db, m.ID, events.System, "movie.not_found", m.Info.Title, note); err != nil {
+			return err
+		}
+	}
 	return s.settle(ctx, m, note+" Cachearr will keep looking.", pause, true)
 }
+
+// severalMisses is when a search that finds nothing becomes worth telling someone about.
+const severalMisses = 3
 
 // failed keeps a release that didn't work from being tried again soon. Any other trouble is passed on.
 func (s *Service) failed(ctx context.Context, c *candidate, err error, id, title string) error {
@@ -365,6 +378,11 @@ func (s *Service) failed(ctx context.Context, c *candidate, err error, id, title
 	if _, err := s.db.ExecContext(ctx, "INSERT INTO avoid(service,hash,until,reason,title,wanted) VALUES(?,?,?,?,?,?) ON CONFLICT DO UPDATE SET wanted=CASE WHEN until=0 OR strikes>0 THEN '' ELSE excluded.wanted END, until=CASE WHEN until=0 THEN 0 ELSE excluded.until END, reason=excluded.reason, title=excluded.title",
 		c.service.Type, c.r.Hash, until, no.Message, c.r.Title, c.lacks); err != nil {
 		return err
+	}
+	if no.Forever {
+		if err := events.Add(ctx, s.db, events.System, "release.blocked", c.r.Title, no.Message); err != nil {
+			return err
+		}
 	}
 	return events.AddFor(ctx, s.db, id, events.System, "movie.release_failed", title, c.r.Title+": "+no.Message)
 }

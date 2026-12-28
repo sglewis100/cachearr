@@ -36,6 +36,7 @@ func keepText(n int) string {
 
 type execer interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
+	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
 // setAside marks aired episodes that are older than a show keeps, wanted or not. Specials,

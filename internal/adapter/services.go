@@ -248,3 +248,25 @@ type Refused struct {
 }
 
 func (r *Refused) Error() string { return r.Message }
+
+// Message is one notification, in plain text.
+type Message struct {
+	Title  string
+	Text   string
+	Link   string   // a page of Cachearr, or empty
+	Events []string // what it's about, for programs that read it
+	At     time.Time
+}
+
+// NotifierService sends messages to a place the admin chose.
+type NotifierService interface {
+	Service
+	Send(context.Context, Message) error
+}
+
+// Mailer can also write to one person.
+type Mailer interface {
+	NotifierService
+	Shared() bool // has addresses of its own to send to
+	SendTo(ctx context.Context, address string, m Message) error
+}

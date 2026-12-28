@@ -518,6 +518,11 @@ type NewShow struct {
 	Keep    int    `json:"keep"` // or 0 for every episode
 }
 
+// Gettable reports whether that's a way to say which episodes to get.
+func Gettable(get string) bool {
+	return slices.Contains([]string{"all", "new", "first", "latest"}, get)
+}
+
 func (s *Service) AddShow(ctx context.Context, actor string, n NewShow) (*Show, error) {
 	if err := checkKeep(n.Keep); err != nil {
 		return nil, err
@@ -528,7 +533,7 @@ func (s *Service) AddShow(ctx context.Context, actor string, n NewShow) (*Show, 
 	} else if !ok {
 		bad["profile"] = "Choose a quality."
 	}
-	if !slices.Contains([]string{"all", "new", "first", "latest"}, n.Get) {
+	if !Gettable(n.Get) {
 		bad["get"] = "Choose which episodes to get."
 	}
 	if len(bad) > 0 {

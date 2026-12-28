@@ -328,6 +328,7 @@ func (h *hunt) settle(ctx context.Context, err error) (again bool, _ error) {
 	defer tx.Rollback()
 	now := h.Now()
 	got := len(h.goal) - len(h.left)
+	var unfound, unrepaired []release.Ref
 	for _, e := range h.goal {
 		if h.left[e.ref()] == nil || h.q.Hash != "" && h.q.Episode == 0 {
 			continue
@@ -344,6 +345,11 @@ func (h *hunt) settle(ctx context.Context, err error) (again bool, _ error) {
 		note, next, miss := trouble, wait, 0
 		if trouble == "" {
 			note, next, miss = h.why(e), h.pauseFor(e), 1
+			if bad := e.Copy != nil && e.Copy.bad(); bad && e.misses == 0 {
+				unrepaired = append(unrepaired, e.ref())
+			} else if !bad && e.link == "" && e.misses == severalMisses-1 {
+				unfound = append(unfound, e.ref())
+			}
 			if h.untried(e) { // the rest get their turn soon
 				next = min(next, time.Hour)
 			}
@@ -355,6 +361,13 @@ func (h *hunt) settle(ctx context.Context, err error) (again bool, _ error) {
 		}
 		if _, err := tx.ExecContext(ctx, "UPDATE episodes SET note=?, misses=misses+?, next_at=? WHERE show_id=? AND season=? AND number=?", note, miss, now.Add(next).Unix(), h.x.ID, e.Season, e.Number); err != nil {
 			return false, err
+		}
+	}
+	for action, refs := range map[string][]release.Ref{"show.not_found": unfound, "show.repair_failed": unrepaired} {
+		if len(refs) > 0 {
+			if err := events.AddAbout(ctx, tx, h.x.ID, part(refs...), events.System, action, h.x.Info.Title, release.Label(refs)); err != nil {
+				return false, err
+			}
 		}
 	}
 	if trouble != "" && !h.q.Upgrade { // every season would meet the same trouble

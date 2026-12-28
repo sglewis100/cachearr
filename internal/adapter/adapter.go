@@ -56,6 +56,8 @@ type Field struct {
 	Link     string    `json:"link,omitempty"`
 	Default  string    `json:"default,omitempty"`
 	Options  []Option  `json:"options,omitempty"`
+	// Address marks a setting that decides where secrets are sent. URLs always do.
+	Address bool `json:"address,omitempty"`
 }
 
 // Values holds one integration's settings, all as text.

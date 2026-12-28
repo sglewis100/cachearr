@@ -632,6 +632,50 @@ func (s *Service) have(ctx context.Context, list []adapter.Movie) ([]Found, erro
 	return out, nil
 }
 
+// Title is the little that has to be known about something before it's in the library.
+type Title struct {
+	ID     string // set if it's already there
+	Title  string
+	Year   int
+	Poster string
+}
+
+// Describe looks a movie or show up by its TMDB number.
+func (s *Service) Describe(ctx context.Context, kind string, tmdb int) (*Title, error) {
+	meta, err := s.metadata(ctx)
+	if err != nil {
+		return nil, err
+	}
+	t := &Title{}
+	table := "movies"
+	if kind == "show" {
+		table = "shows"
+		x, _, err := meta.Show(ctx, tmdb)
+		if err != nil {
+			return nil, explain(err)
+		}
+		if x != nil {
+			t.Title, t.Year, t.Poster = x.Title, x.Year, x.Poster
+		}
+	} else {
+		x, err := meta.Movie(ctx, tmdb)
+		if err != nil {
+			return nil, explain(err)
+		}
+		if x != nil {
+			t.Title, t.Year, t.Poster = x.Title, x.Year, x.Poster
+		}
+	}
+	if t.Title == "" {
+		return nil, &Stop{"TMDB doesn't have that title any more."}
+	}
+	err = s.db.QueryRowContext(ctx, "SELECT id FROM "+table+" WHERE tmdb_id=?", tmdb).Scan(&t.ID)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return t, err
+}
+
 type Related struct {
 	Collection  string  `json:"collection"` // its name, or empty
 	Parts       []Found `json:"parts"`
