@@ -297,8 +297,8 @@ func (t *tools) slow(c *candidate) bool {
 	if d == nil {
 		return false
 	}
-	_, ok := t.reach(d.Type, c.r.Hash).(adapter.Patient)
-	return ok
+	p, ok := t.reach(d.Type, c.r.Hash).(adapter.Patient)
+	return ok && p.Patience() > 0
 }
 
 // late reports whether a release was added but takes a while to show up. Only what shows up at

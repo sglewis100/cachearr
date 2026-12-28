@@ -179,6 +179,11 @@ func (s *Service) searchMovie(ctx context.Context, q request) error {
 			return err
 		}
 	}
+	if q.Hash == "" && !q.Repair {
+		if wait, err := s.stillComing(ctx, m); wait || err != nil {
+			return s.ended(ctx, m, err)
+		}
+	}
 	return s.ended(ctx, m, s.run(ctx, m, q))
 }
 
@@ -196,6 +201,9 @@ func (s *Service) ended(ctx context.Context, m *Movie, err error) error {
 	case errors.As(err, &out): // nobody's fault, so it isn't counted as a miss
 		if m.link != "" { // it already has a file, so nothing is retried by itself
 			return s.settle(ctx, m, out.Message+" The current file stays as it is. Try again in 15 minutes.", 0, false)
+		}
+		if out.Late {
+			return s.settle(ctx, m, out.Message+checksOften, lookAgain, false)
 		}
 		return s.settle(ctx, m, out.Message+" Cachearr will try again in 15 minutes.", 15*time.Minute, false)
 	}
@@ -281,11 +289,15 @@ func (s *Service) run(ctx context.Context, m *Movie, q request) error {
 	if q.Hash == "" && current != nil && !current.bad() && len(usable) > 0 && s.holdMovie(ctx, m, q) {
 		return errPlaying
 	}
-	fails, misses, failed, coming := 0, 0, 0, false
-	var trouble *remote.Outage
+	if err := forget(ctx, s.db, m.ID, aMovie); err != nil {
+		return err
+	}
+	fails, misses, failed := 0, 0, 0
+	var coming *candidate
+	var trouble, wait *remote.Outage
 	for n := 0; n < len(usable) && fails < tries; {
 		c := usable[n]
-		if !c.ready() || c.service == nil && misses >= t.budget() || coming && t.slow(c) {
+		if !c.ready() || c.service == nil && misses >= t.budget() || coming != nil && t.slow(c) {
 			n++
 			continue
 		}
@@ -308,14 +320,25 @@ func (s *Service) run(ctx context.Context, m *Movie, q request) error {
 				continue // the same release may be left to try elsewhere
 			}
 		}
-		if late(err, &trouble) {
-			n, coming = n+1, true
+		if late(err, &wait) {
+			n++
+			if coming == nil {
+				coming = c
+			}
 			continue
 		}
 		n, fails, failed = n+1, fails+1, failed+1
 		if err := s.failed(ctx, c, err, m.ID, m.Info.Title); err != nil {
 			return err
 		}
+	}
+	if coming != nil {
+		if m.link == "" {
+			if err := s.await(ctx, s.db, t, m.ID, aMovie, coming); err != nil {
+				return err
+			}
+		}
+		return wait
 	}
 	if trouble == nil {
 		errors.As(t.failure, &trouble)
@@ -944,7 +967,7 @@ func prove(ctx context.Context, target string) error {
 // debrid service already has the release by then, so asking again adds no second copy.
 func (s *Service) appear(ctx context.Context, mount adapter.Mounter, c *candidate, hash, dir string) (string, []adapter.File, error) {
 	wait, patience := s.Wait, time.Duration(0)
-	if p, ok := mount.(adapter.Patient); ok { // it's looked for again later rather than waited for
+	if p, ok := mount.(adapter.Patient); ok && p.Patience() > 0 { // it's looked for again later rather than waited for
 		wait, patience = min(wait, 10*time.Second), p.Patience()
 	}
 	deadline := time.Now().Add(wait)
@@ -981,7 +1004,7 @@ func (s *Service) appear(ctx context.Context, mount adapter.Mounter, c *candidat
 					return "", nil, err
 				}
 				if s.Now().Sub(time.Unix(since, 0)) < patience {
-					return "", nil, &remote.Outage{Message: c.service.Name + " has the release, but its mount takes up to 15 minutes to show new ones.", Late: true}
+					return "", nil, &remote.Outage{Message: slowNote(c.service.Name), Late: true}
 				}
 			} else if first > 0 {
 				return "", nil, &remote.Outage{Message: "The release was added, but it isn't in the mount yet."}

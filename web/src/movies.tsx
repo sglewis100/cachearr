@@ -4,7 +4,7 @@ import { api, useApi, type Activity, type LibrarySettings, type Point, type Prof
 import { Choice, Confirm, Dialog, Input, moment, Problem, useAction } from "./ui";
 import { Browse } from "./browse";
 import { anyRelease, pick, providers, type Entry } from "./filter";
-import { type Backup, BackupList, FileState, Fix, type Look, Looking, backupsFound } from "./health";
+import { type Backup, BackupList, FileState, Fix, type Coming, type Look, Looking, OnItsWay, backupsFound } from "./health";
 import { Preview } from "./preview";
 import { useRefresh } from "./refresh";
 import { Log } from "./log";
@@ -18,7 +18,7 @@ type Related = { collection: string; parts: Found[]; recommended: Found[] };
 type Movie = { id: string; createdAt: number; file?: Entry["file"] | null; addedBy?: string; status: "waiting" | "wanted" | "working" | "available"; note: string; profile: string; misses: number; searchedAt: number; nextAt: number; info: Info };
 export type Result = { hash: string; title: string; indexer: string; size: number; score: number; points: Point[]; service: string; reason: string; untried?: string };
 export type Copied = { service: string; title: string; hash: string; size: number; score: number; points: Point[]; manual: boolean; linkedAt: number; health: "" | "suspect" | "broken" | "wrong"; trouble: string; readAt: number };
-type Details = Movie & { copy: null | Copied; target: number; better: boolean; backups: Backup[]; look: Look; results: Result[]; history: Activity[] };
+type Details = Movie & { coming: Coming; copy: null | Copied; target: number; better: boolean; backups: Backup[]; look: Look; results: Result[]; history: Activity[] };
 
 const states: Record<Movie["status"], [string, string]> = { available: ["Ready to watch", "ok"], working: ["Working on it", "accent"], wanted: ["Looking", "warning"], waiting: ["Not released yet", "unknown"] };
 const State = ({ s, broken }: { s: Movie["status"]; broken?: boolean }) => { const [label, tone] = broken && s === "available" ? ["Broken file", "error"] : states[s]; return <span className={`status ${tone}`}>{label}</span>; };
@@ -266,12 +266,12 @@ export function MoviePage({ id, me, go }: { id: string; me: User; go: (p: string
           {i.tagline && <p className="tagline">{i.tagline}</p>}
           <p className="muted">{i.rating && <span className="rating" aria-label={`Rated ${i.rating}`}>{i.rating}</span>}{facts}</p>
           {!!i.votes && <p><strong>{Math.round((i.score ?? 0) * 10)}%</strong> <span className="muted">user score from {i.votes.toLocaleString()} {i.votes === 1 ? "vote" : "votes"}</span></p>}
-          <div aria-live="polite"><State s={m.status} broken={m.copy?.health === "broken" || m.copy?.health === "wrong"} />{m.note && !(manage && (starting || working || finished)) && <p>{m.note}</p>}{m.status === "wanted" && m.nextAt * 1000 > Date.now() && <p className="muted">Next search: {moment(m.nextAt)}</p>}</div>
+          <div aria-live="polite"><State s={m.status} broken={m.copy?.health === "broken" || m.copy?.health === "wrong"} />{m.coming && !working && !starting ? <p><OnItsWay coming={m.coming} manage={manage} /></p> : m.note && !(manage && (starting || working || finished)) && <p>{m.note}</p>}{m.status === "wanted" && m.nextAt * 1000 > Date.now() && <p className="muted">Next {m.coming ? "check" : "search"}: {moment(m.nextAt)}</p>}</div>
           <p className="overview">{m.info.overview}</p>
           <Facts i={i} />
           {manage && <div className="controls">
             <Quality value={m.profile} onChange={(profile) => act.run(async () => { await api("PATCH", `/api/movies/${id}`, { profile }); await reload(); })} />
-            <div className="buttons"><button disabled={act.busy || meta.busy || starting || working} onClick={() => act.run(() => search())}>{starting || working ? "Searching…" : "Search now"}</button>{meta.button(act.busy || starting || working)}</div>
+            <div className="buttons"><button disabled={act.busy || meta.busy || starting || working || !!m.coming} onClick={() => act.run(() => search())}>{starting || working ? "Searching…" : "Search now"}</button>{meta.button(act.busy || starting || working)}</div>
             <div role="status" className="progress">{meta.note}{progress}{!starting && !working && (!finished || m.look?.working) && <Looking look={m.look} />}</div>
             {(act.error || meta.error) && <Problem>{act.error || meta.error}</Problem>}
           </div>}

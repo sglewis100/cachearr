@@ -431,6 +431,7 @@ type Result struct {
 
 type Details struct {
 	*Movie
+	Coming  *Coming        `json:"coming"`
 	Copy    *Copy          `json:"copy"`
 	Backups []*Backup      `json:"backups"`
 	Look    *Look          `json:"look"`   // for backups
@@ -573,6 +574,13 @@ func (s *Service) Details(ctx context.Context, id string) (*Details, error) {
 		return nil, err
 	}
 	d := &Details{Movie: m, Results: []Result{}, Backups: []*Backup{}, Look: s.looked(id)}
+	if m.link == "" {
+		all, err := s.awaited(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		d.Coming = all[aMovie]
+	}
 	if d.Copy, err = s.current(ctx, id); err != nil {
 		return nil, err
 	}
@@ -990,6 +998,9 @@ func (s *Service) Remove(ctx context.Context, actor, id string) error {
 		return err
 	}
 	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, "DELETE FROM coming WHERE title_id=?", id); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM movies WHERE id=?", id); err != nil {
 		return err
 	}

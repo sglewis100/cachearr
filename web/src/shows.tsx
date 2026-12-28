@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { api, useApi, type Activity, type LibrarySettings, type User } from "./api";
 import { Browse } from "./browse";
 import { inOrder, type Entry } from "./filter";
-import { type Backup, BackupList, faults, FileState, Fix, type Look, Looking, backupsFound } from "./health";
+import { type Backup, BackupList, faults, FileState, Fix, type Coming, type Look, Looking, OnItsWay, backupsFound } from "./health";
 import { Preview } from "./preview";
 import { useRefresh } from "./refresh";
 import { Log, orders } from "./log";
@@ -17,7 +17,7 @@ type Found = Info & { id?: string };
 type Show = { id: string; profile: string; kind: "standard" | "daily" | "anime"; follow: boolean; keep: number; createdAt: number; info: Info };
 export type Next = { season: number; number: number; title: string; airAt: number; aired: string };
 export type Listed = Show & { addedBy: string; ready: number; missing: number; specialsReady: number; specialsMissing: number; broken: number; better: number; unaired: number; working: boolean; next: Next | null; files: { service: string; resolution: number; score: number; count: number }[] };
-type Episode = { season: number; number: number; title: string; overview: string; aired: string; airAt: number; runtime: number; wanted: boolean; note: string; searchedAt: number; nextAt: number; status: "ready" | "missing" | "unaired" | "skipped" | "old"; better?: boolean; older: boolean; kept: boolean; copy: Copied | null; backups?: Backup[] };
+type Episode = { season: number; number: number; title: string; overview: string; aired: string; airAt: number; runtime: number; wanted: boolean; note: string; searchedAt: number; nextAt: number; status: "ready" | "missing" | "unaired" | "skipped" | "old"; better?: boolean; older: boolean; kept: boolean; copy: Copied | null; coming?: Coming; backups?: Backup[] };
 type Season = { number: number; note: string; progress: string; working: number; searchedAt: number; episodes: Episode[] };
 type Details = Show & { target: number; searching: boolean; seasons: Season[]; look: Look };
 type Found1 = Result & { covers: string };
@@ -115,7 +115,7 @@ type Shared = { show: string; keep: number; target: number; season: Season; mana
 
 // The search button for a season (number 0) or an episode, with its progress and outcome beside it,
 // and what it found.
-function Search({ show, season, manage, look, reload, number, searchedAt, label, note, copy, canSearch }: Shared & { number: number; searchedAt: number; label: string; note: string; copy?: Copied | null; canSearch: boolean }) {
+function Search({ show, season, manage, look, reload, number, searchedAt, label, note, copy, coming, canSearch }: Shared & { number: number; searchedAt: number; label: string; note: string; copy?: Copied | null; coming?: Coming; canSearch: boolean }) {
   const [asked, setAsked] = useState<{ before: number; hash: string; sent: boolean; fix?: boolean }>();
   const [open, setOpen] = useState(false);
   const [use, setUse] = useState<Found1>();
@@ -145,8 +145,8 @@ function Search({ show, season, manage, look, reload, number, searchedAt, label,
   return (
     <div className="search">
       <div className="search-line">
-        {manage && canSearch && <button disabled={busy} onClick={() => act.run(() => search())}>{starting || working ? "Searching…" : label}</button>}
-        <div role="status">{progress}{!starting && !working && (!finished || mine?.working) && <Looking look={mine} />}</div>
+        {manage && canSearch && <button disabled={busy || !!coming} onClick={() => act.run(() => search())}>{starting || working ? "Searching…" : label}</button>}
+        <div role="status">{coming && !starting && !working ? <p><OnItsWay coming={coming} manage={manage} /></p> : progress}{!starting && !working && (!finished || mine?.working) && <Looking look={mine} />}</div>
         <div className="buttons">
           {searchedAt > 0 && <button aria-haspopup="dialog" onClick={() => setOpen(true)}>Search results</button>}
           {manage && number > 0 && copy && <button aria-haspopup="dialog" onClick={() => setViewing(true)}>Preview</button>}
@@ -269,7 +269,7 @@ function EpisodeRow({ e, ...shared }: Shared & { e: Episode }) {
         {e.status === "missing" && e.nextAt * 1000 > Date.now() && <p className="muted">Next search: {moment(e.nextAt)}</p>}
         {manage && <Check label="Get this episode" checked={on} onChange={(wanted) => { if (wanted ? e.older : kept && e.copy) setAsking(true); else void act.run(() => want(wanted)); }} />}
         {act.error && <Problem>{act.error}</Problem>}
-        <Search {...shared} number={e.number} searchedAt={e.searchedAt} label="Search now" note={e.note} copy={e.copy} canSearch={!e.older && e.airAt !== 0 && e.airAt * 1000 <= Date.now()} />
+        <Search {...shared} number={e.number} searchedAt={e.searchedAt} label="Search now" note={e.note} copy={e.copy} coming={e.coming} canSearch={!e.older && e.airAt !== 0 && e.airAt * 1000 <= Date.now()} />
         {e.copy && <details><summary>Current File</summary><p className="release">{e.copy.title}</p><p className="muted">{gb(e.copy.size)} on {e.copy.service}, linked {moment(e.copy.linkedAt)}{e.copy.manual ? ", chosen by hand" : ", the best match when it was linked"}</p><FileState copy={e.copy} /><BackupList backups={e.backups} /><Points points={e.copy.points} score={e.copy.score} />{e.better && <p className="muted">Good enough is {target} points, so a better release may replace this one.</p>}</details>}
         <section><h3>History</h3><History show={show} me={shared.me} go={shared.go} season={e.season} number={e.number} /></section>
         {asking && (on

@@ -158,6 +158,22 @@ export function Fix({ what, onFix, onClose }: { what: string; onFix: (wrong: boo
   );
 }
 
+// A release that was added, but that a slow mount doesn't show yet. While there's one, searching again wouldn't help.
+export type Coming = { release: string; service: string; since: number; until: number } | null;
+export function OnItsWay({ coming, manage }: { coming: NonNullable<Coming>; manage: boolean }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" className="linklike" aria-haspopup="dialog" onClick={() => setOpen(true)}>Cached copy found, waiting for WebDAV link…</button>
+      {open && <Dialog read title="Waiting for WebDAV" onClose={() => setOpen(false)}>
+        <p><strong className="release">{coming.release}</strong></p>
+        <p>{coming.service} has had this release since {moment(coming.since)}, but its WebDAV only lists new ones after a while, often 5 to 15 minutes. Cachearr keeps checking and links it by itself, so there's no need to search again. If it hasn't shown up by {moment(coming.until)}, Cachearr looks for another.</p>
+        {manage && <><h3>Decypharr Is Far Faster</h3><p>With Decypharr, a new title is usually ready within a minute, and files read several times faster. You can add it in Settings, under Services, then Mounts, and turn off "Also use this mount for torrents" for TorBox WebDAV.</p></>}
+      </Dialog>}
+    </>
+  );
+}
+
 // The search for backups that follows Search now.
 export type Look = { season: number; episode: number; working: boolean; note: string } | null;
 export const Looking = ({ look }: { look?: Look }) => look && (look.working

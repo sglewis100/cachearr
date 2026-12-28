@@ -163,7 +163,7 @@ type hunt struct {
 	asked   map[release.Ref]bool            // those looked for as fully as possible
 	wrongs  map[release.Ref]map[string]bool // releases a person reported
 	broken  map[release.Ref]bool            // whether the current file can no longer be read
-	coming  map[release.Ref]bool            // those in a release that was added but takes a while to show up
+	coming  map[release.Ref]*candidate      // those in a release that was added but takes a while to show up
 	trouble *remote.Outage                  // with a service that has to be tried, while others still work
 	started time.Time
 }
@@ -344,6 +344,18 @@ func (h *hunt) settle(ctx context.Context, err error) (again bool, _ error) {
 	got := len(h.goal) - len(h.left)
 	var unfound, unrepaired []release.Ref
 	for _, e := range h.goal {
+		if h.q.Upgrade {
+			break
+		}
+		if c := h.coming[e.ref()]; c != nil && h.left[e.ref()] != nil && e.link == "" {
+			if err := h.await(ctx, tx, h.t, h.x.ID, e.ref(), c); err != nil {
+				return false, err
+			}
+		} else if err := forget(ctx, tx, h.x.ID, e.ref()); err != nil {
+			return false, err
+		}
+	}
+	for _, e := range h.goal {
 		if h.left[e.ref()] == nil || h.q.Hash != "" && h.q.Episode == 0 {
 			continue
 		}
@@ -357,7 +369,9 @@ func (h *hunt) settle(ctx context.Context, err error) (again bool, _ error) {
 			continue
 		}
 		note, next, miss := trouble, wait, 0
-		if trouble == "" {
+		if c := h.coming[e.ref()]; trouble == "" && c != nil {
+			note, next = slowNote(c.service.Name), 15*time.Minute
+		} else if trouble == "" {
 			note, next, miss = h.why(e), h.pauseFor(e), 1
 			if bad := e.Copy != nil && e.Copy.bad(); bad && e.misses == 0 {
 				unrepaired = append(unrepaired, e.ref())
@@ -692,7 +706,7 @@ func (h *hunt) assign(ctx context.Context) error {
 			}
 			n, slow := 0, len(h.coming) > 0 && h.t.slow(c)
 			for _, r := range c.refs {
-				if e := h.left[r]; e != nil && !(slow && h.coming[r]) && h.improves(ctx, c, e) {
+				if e := h.left[r]; e != nil && !(slow && h.coming[r] != nil) && h.improves(ctx, c, e) {
 					n++
 				}
 			}
@@ -726,10 +740,12 @@ func (h *hunt) assign(ctx context.Context) error {
 			}
 			if late(err, &h.trouble) {
 				if h.coming == nil {
-					h.coming = map[release.Ref]bool{}
+					h.coming = map[release.Ref]*candidate{}
 				}
 				for _, r := range best.refs {
-					h.coming[r] = true
+					if h.coming[r] == nil {
+						h.coming[r] = best
+					}
 				}
 				continue
 			}

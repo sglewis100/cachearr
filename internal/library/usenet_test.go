@@ -1,6 +1,7 @@
 package library
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -180,10 +181,41 @@ func TestSlowMountGetsOneRelease(t *testing.T) {
 			t.Fatalf("%s, added %q", d.Note, h.w.Added)
 		}
 	}
+	// Until then only the mount is looked at, and the page can say what's on its way.
+	d := h.look(m.ID, "", true)
+	if c := d.Coming; c == nil || c.Service != "TorBox" || c.Release != h.w.Added[0] || c.Until-c.Since != 50*60 || d.Next > time.Now().Add(6*time.Minute).Unix() {
+		t.Errorf("%+v, next %d", d.Coming, d.Next)
+	}
+	h.db.Exec("UPDATE movies SET searched_at=5 WHERE id=?", m.ID)
+	if d = h.look(m.ID, "", true); d.Searched != 5 || d.Status != "wanted" {
+		t.Error("searched again while waiting")
+	}
+	// A person can still pick another.
+	other := hash("6")
+	if h.w.Added[0] == list[5].Title {
+		other = hash("5")
+	}
+	if h.look(m.ID, other, true); len(h.w.Added) != 2 {
+		t.Errorf("added %q", h.w.Added)
+	}
+	h.w.Set(func(w *fake.World) { w.Added = w.Added[:1] })
 	// One that never shows up makes room for the next.
 	h.Now = func() time.Time { return time.Now().Add(time.Hour) }
 	if h.look(m.ID, "", false); len(h.w.Added) != 2 {
 		t.Errorf("added %q", h.w.Added)
+	}
+	// Once the mount shows it, it's linked and nothing is on its way any more.
+	for _, x := range list {
+		if x.Title == h.w.Added[1] {
+			dir := filepath.Join(h.w.Dav, x.Title)
+			os.MkdirAll(dir, 0o755)
+			b := make([]byte, 200<<10)
+			copy(b, []byte{0x1a, 0x45, 0xdf, 0xa3})
+			os.WriteFile(filepath.Join(dir, "x.mkv"), b, 0o644)
+		}
+	}
+	if d = h.look(m.ID, "", false); d.Copy == nil || d.Coming != nil || len(h.w.Added) != 2 {
+		t.Errorf("%s %+v, added %q", d.Note, d.Coming, h.w.Added)
 	}
 }
 
@@ -205,5 +237,22 @@ func TestSlowMountGetsOneReleaseAnEpisode(t *testing.T) {
 		if len(h.w.Added) != 2 || h.w.Added[0][:16] == h.w.Added[1][:16] {
 			t.Fatalf("added %q", h.w.Added)
 		}
+	}
+	d, err := h.ShowDetails(t.Context(), x.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, season := range d.Seasons {
+		for _, e := range season.Episodes {
+			if e.Coming != nil && strings.Contains(e.Coming.Release, fmt.Sprintf("S%02dE%02d", e.Season, e.Number)) {
+				n++
+			}
+		}
+	}
+	if n != 2 {
+		var rows int
+		h.db.QueryRow("SELECT COUNT(*) FROM coming").Scan(&rows)
+		t.Errorf("%d episodes wait for something, %d stored", n, rows)
 	}
 }

@@ -89,6 +89,7 @@ a.quiet:hover { color: var(--accent); text-decoration-color: currentColor; }
 
 button.bare, button.bare:hover:not(:disabled) { min-height: 0; padding: 0; border: 0; border-radius: 4px; background: none; font: inherit; text-align: left; }
 button.bare:hover strong { text-decoration: underline; }
+button.linklike, button.linklike:hover:not(:disabled) { min-height: 0; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--accent); font: inherit; font-weight: 600; text-align: left; text-decoration: underline; text-underline-offset: 0.2em; }
 .about { display: grid; grid-template-columns: 11rem minmax(0, 1fr); gap: 1.25rem; align-items: start; margin-bottom: 1rem; }
 .about > div { display: grid; gap: 0.625rem; }
 

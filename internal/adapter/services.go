@@ -180,7 +180,7 @@ type UsenetMount interface {
 	Daily() int // how many files may be downloaded from indexers in a day
 }
 
-// Patient is a mount where new items can take this long to show up.
+// Patient is a mount where new items can take this long to show up, or 0 if they show up at once.
 type Patient interface{ Patience() time.Duration }
 
 type File struct {

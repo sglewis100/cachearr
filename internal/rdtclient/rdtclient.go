@@ -47,6 +47,15 @@ type client struct {
 func (r *client) Root() string               { return r.root }
 func (r *client) Serves(service string) bool { return service == r.service }
 
+// Patience is for TorBox, whose own WebDAV is what gets mounted and only shows new items after a while.
+// It matches that of Cachearr's own support for that mount.
+func (r *client) Patience() time.Duration {
+	if r.service == "torbox" {
+		return 50 * time.Minute
+	}
+	return 0
+}
+
 func (r *client) signIn(ctx context.Context) (int, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

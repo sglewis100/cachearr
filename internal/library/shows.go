@@ -76,6 +76,7 @@ type Episode struct {
 	Copy     *Copy     `json:"copy"`
 	Backups  []*Backup `json:"backups,omitempty"`
 	Better   bool      `json:"better,omitempty"` // something better is being looked for
+	Coming   *Coming   `json:"coming,omitempty"`
 
 	misses int
 	link   string
@@ -333,6 +334,17 @@ func (s *Service) ShowDetails(ctx context.Context, id string) (*ShowDetails, err
 	s.mu.Unlock()
 	if d.Seasons, err = s.episodes(ctx, id); err != nil {
 		return nil, err
+	}
+	coming, err := s.awaited(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	for _, season := range d.Seasons {
+		for _, e := range season.Episodes {
+			if e.Status == "missing" {
+				e.Coming = coming[e.ref()]
+			}
+		}
 	}
 	list, err := s.backups(ctx, "b.title_id=?", id)
 	if err != nil {
@@ -830,6 +842,9 @@ func (s *Service) RemoveShow(ctx context.Context, actor, id string) error {
 		return err
 	}
 	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, "DELETE FROM coming WHERE title_id=?", id); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM shows WHERE id=?", id); err != nil {
 		return err
 	}

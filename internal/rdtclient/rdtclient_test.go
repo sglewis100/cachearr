@@ -144,3 +144,15 @@ func TestSignIn(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// TorBox's own mount shows new items late, so a release that isn't there yet must not count as failed.
+func TestPatience(t *testing.T) {
+	c := start(t, &world{})
+	if c.Patience() != 0 {
+		t.Error("Real-Debrid's mounts show new items at once")
+	}
+	c.service = "torbox"
+	if c.Patience() < 30*time.Minute {
+		t.Error(c.Patience())
+	}
+}
