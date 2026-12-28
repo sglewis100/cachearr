@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"strings"
@@ -87,7 +88,13 @@ func Walk(ctx context.Context, dir string) ([]adapter.File, error) {
 	})
 }
 
-// Prove reads the start, middle and end of a video to show that it can really be streamed.
+// spots are where Prove reads: the start, somewhere in between and the end. The one in between is different
+// each time, because mounts keep what was read before and would go on serving that from a file that's gone.
+func spots(size, length int64) []int64 {
+	return []int64{0, rand.Int64N(size - length + 1), size - length}
+}
+
+// Prove reads a few parts of a video to show that it can really be streamed.
 func Prove(ctx context.Context, path string) error {
 	_, err := try(ctx, 60*time.Second, func() (struct{}, error) {
 		var none struct{}
@@ -104,7 +111,7 @@ func Prove(ctx context.Context, path string) error {
 		if st.Size() < int64(len(buf)) {
 			return none, ErrFile
 		}
-		for n, at := range []int64{0, st.Size() / 2, st.Size() - int64(len(buf))} {
+		for n, at := range spots(st.Size(), int64(len(buf))) {
 			if _, err := io.ReadFull(io.NewSectionReader(f, at, int64(len(buf))), buf); err != nil {
 				return none, err
 			}
