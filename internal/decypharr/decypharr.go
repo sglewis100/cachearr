@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -112,24 +113,29 @@ func (d *client) Locate(ctx context.Context, hash, title string) (string, string
 
 // leftover reports whether an item belongs to a debrid service that was taken out of Decypharr. It goes on
 // listing those, but they can't be read. Beside __all__ there's a folder for each service that's in use.
+// Only a folder's listing counts: asked for one item, Decypharr finds it under every folder.
 func (d *client) leftover(ctx context.Context, item, on string) (bool, error) {
 	known, folders := on == "", 0
+	beside, err := files.List(ctx, d.mount)
+	if err != nil {
+		return false, &remote.Outage{Message: "The mount can't be read."}
+	}
 	for _, name := range d.names {
 		if name == "" {
 			continue
 		}
 		known = known || strings.EqualFold(name, on)
-		if there, err := files.Exists(ctx, filepath.Join(d.mount, name)); err != nil {
-			return false, &remote.Outage{Message: "The mount can't be read."}
-		} else if !there {
+		if !slices.Contains(beside, name) {
 			continue
 		}
-		folders++
-		if there, err := files.Exists(ctx, filepath.Join(d.mount, name, item)); err != nil {
+		items, err := files.List(ctx, filepath.Join(d.mount, name))
+		if err != nil {
 			return false, &remote.Outage{Message: "The mount can't be read."}
-		} else if there {
+		}
+		if slices.Contains(items, item) {
 			return false, nil
 		}
+		folders++
 	}
 	return !known || folders > 0, nil
 }
