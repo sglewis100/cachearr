@@ -1,0 +1,929 @@
+// Package library looks after the user's movies: what they want, what's linked, and why.
+package library
+
+import (
+	"cmp"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"crypto/rand"
+
+	"cachearr/internal/adapter"
+	"cachearr/internal/events"
+	"cachearr/internal/files"
+	"cachearr/internal/integrations"
+	"cachearr/internal/jobs"
+	"cachearr/internal/live"
+	"cachearr/internal/preview"
+	"cachearr/internal/release"
+	"cachearr/internal/remote"
+	"cachearr/internal/tvmaze"
+)
+
+const (
+	jobSearch  = "movie.search"
+	jobDue     = "movie.due"
+	jobRefresh = "movie.refresh"
+	Topic      = "movies"
+	ShowTopic  = "shows"
+)
+
+var ErrNotFound = errors.New("title not found")
+
+// Stop is a problem the person can fix, worded for them.
+type Stop struct{ Message string }
+
+func (s *Stop) Error() string { return s.Message }
+
+// DefaultFolder is used until another is chosen, if it's there. The example Docker setup maps it.
+const (
+	DefaultFolder = "/library/movies"
+	DefaultShows  = "/library/shows"
+)
+
+type Settings struct {
+	Folder    string `json:"folder"`
+	Shows     string `json:"shows"` // the folder for TV shows
+	Profile   string `json:"profile"`
+	Available string `json:"available"` // when to start looking: cinema, digital or physical
+}
+
+type Service struct {
+	db         *sql.DB
+	conn       *integrations.Service
+	queue      *jobs.Queue
+	hub        *live.Hub
+	log        *slog.Logger
+	art        string // folder for downloaded pictures
+	Now        func() time.Time
+	Usual      string // the default movies folder
+	UsualShows string
+	Times      func(ctx context.Context, tvdb int, imdb string) (map[[2]int]tvmaze.Airing, error) // exact air times, or nil
+	Wait       time.Duration                                                                      // how long a new item may take to appear in the mount
+
+	mu    sync.Mutex
+	busy  map[string]*work
+	whole map[string]bool // shows being searched from top to bottom
+	looks map[string]Look // by title, the latest search for backups that a person started
+
+	related   map[int]lists // by TMDB number, guarded by mu
+	beat      pulse         // the latest round of file checks, guarded by mu
+	round     sync.Mutex    // held during one
+	seek      string        // the title backups are being looked for, guarded by mu
+	bettering string        // the title something better is being looked for, guarded by mu
+	improving sync.Mutex    // held while looking for upgrades
+	watch     watching      // what was being played a moment ago, guarded by mu
+	Fresh     time.Duration // how long that counts
+	filling   sync.Mutex    // held while looking for backups
+	Clips     *preview.Maker
+	Pause     time.Duration // before reading a file again that failed
+}
+
+// work is the one thing being done to a movie. Removing the movie cancels it.
+type work struct {
+	cancel context.CancelFunc
+	done   chan struct{}
+	idle   bool // it gives way to anything else, guarded by mu
+}
+
+func New(db *sql.DB, conn *integrations.Service, q *jobs.Queue, hub *live.Hub, log *slog.Logger, art string) *Service {
+	s := &Service{db: db, conn: conn, queue: q, hub: hub, log: log, art: art, Now: time.Now, Usual: DefaultFolder, UsualShows: DefaultShows, Wait: 2 * time.Minute, Pause: 5 * time.Second, Fresh: 15 * time.Second, Clips: preview.New(filepath.Join(filepath.Dir(art), "preview")), busy: map[string]*work{}, whole: map[string]bool{}, looks: map[string]Look{}, related: map[int]lists{}}
+	q.Handle(jobSearch, func(ctx context.Context, p json.RawMessage) error {
+		var a request
+		if err := json.Unmarshal(p, &a); err != nil {
+			return err
+		}
+		err := s.search(ctx, a)
+		if errors.Is(err, ErrNotFound) {
+			return nil // removed since it was queued
+		}
+		return err
+	})
+	s.handleShows()
+	q.Handle(jobDue, func(ctx context.Context, _ json.RawMessage) error { return s.due(ctx) })
+	q.Handle(jobRefresh, func(ctx context.Context, _ json.RawMessage) error { return s.refresh(ctx) })
+	q.Handle(jobHealth, func(ctx context.Context, _ json.RawMessage) error { return s.inspect(ctx) })
+	q.Every(round, jobs.Job{Type: jobHealth, Key: jobHealth})
+	q.Handle(jobUpgrades, func(ctx context.Context, _ json.RawMessage) error { return s.upgradeRound(ctx) })
+	q.Every(round, upgradeJob(0))
+	q.Handle(jobLook, func(ctx context.Context, p json.RawMessage) error {
+		var a lookRequest
+		if err := json.Unmarshal(p, &a); err != nil {
+			return err
+		}
+		return s.lookFor(ctx, a)
+	})
+	q.Handle(jobBackups, func(ctx context.Context, _ json.RawMessage) error { return s.fillBackups(ctx) })
+	q.Every(round, jobs.Job{Type: jobBackups, Key: jobBackups})
+	q.Every(5*time.Minute, jobs.Job{Type: jobDue, Key: jobDue})
+	q.Every(6*time.Hour, jobs.Job{Type: jobRefresh, Key: jobRefresh})
+	return s
+}
+
+// claim waits for its turn on one movie.
+func (s *Service) claim(ctx context.Context, id string, interrupt bool) (context.Context, func(), error) {
+	for {
+		s.mu.Lock()
+		w := s.busy[id]
+		if w == nil {
+			inner, cancel := context.WithCancel(ctx)
+			w = &work{cancel: cancel, done: make(chan struct{})}
+			s.busy[id] = w
+			s.mu.Unlock()
+			return inner, func() {
+				cancel()
+				s.mu.Lock()
+				delete(s.busy, id)
+				s.mu.Unlock()
+				close(w.done)
+			}, nil
+		}
+		give := interrupt || w.idle
+		s.mu.Unlock()
+		if give {
+			w.cancel()
+		}
+		select {
+		case <-w.done:
+		case <-ctx.Done():
+			return nil, nil, ctx.Err()
+		}
+	}
+}
+
+func (s *Service) Settings(ctx context.Context) (Settings, error) {
+	c, err := s.savedSettings(ctx)
+	if err != nil {
+		return c, err
+	}
+	p, _, err := s.findProfile(ctx, c.Profile) // the first one, if the usual one was deleted
+	c.Profile = p.ID
+	return c, err
+}
+
+func (s *Service) savedSettings(ctx context.Context) (Settings, error) {
+	c := Settings{Profile: "best4k", Available: "digital"}
+	var v string
+	err := s.db.QueryRowContext(ctx, "SELECT value FROM settings WHERE key='library'").Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		c.Folder = usual(s.Usual)
+	} else if err != nil {
+		return c, err
+	} else if err := json.Unmarshal([]byte(v), &c); err != nil {
+		return c, err
+	}
+	if c.Shows == "" {
+		c.Shows = usual(s.UsualShows)
+	}
+	return c, nil
+}
+
+// usual makes a default folder, but only when the library itself is mapped, so nothing lands
+// inside the container.
+func usual(dir string) string {
+	if st, err := os.Stat(filepath.Dir(dir)); err == nil && st.IsDir() {
+		os.Mkdir(dir, 0o775)
+		if st, err := os.Stat(dir); err == nil && st.IsDir() {
+			return dir
+		}
+	}
+	return ""
+}
+
+func (s *Service) SaveSettings(ctx context.Context, actor string, c Settings) (Settings, error) {
+	bad := integrations.FieldErrors{}
+	c.Folder, c.Shows = strings.TrimSpace(c.Folder), strings.TrimSpace(c.Shows)
+	folder := func(key string, dir *string) {
+		if !filepath.IsAbs(*dir) || strings.ContainsFunc(*dir, func(r rune) bool { return r < 32 }) {
+			bad[key] = "Enter a full path, starting with /."
+			return
+		}
+		*dir = filepath.Clean(*dir)
+		if key == "shows" && filepath.Dir(*dir) == filepath.Dir(c.Folder) { // right beside the movies
+			usual(*dir)
+		}
+		if msg := s.usable(ctx, *dir); msg != "" {
+			bad[key] = msg
+		}
+	}
+	if c.Folder == "" {
+		bad["folder"] = "Enter a folder."
+	} else {
+		folder("folder", &c.Folder)
+	}
+	if c.Shows != "" { // only needed once there are shows
+		folder("shows", &c.Shows)
+		if a, b := c.Folder+"/", c.Shows+"/"; bad["shows"] == "" && (strings.HasPrefix(a, b) || strings.HasPrefix(b, a)) {
+			bad["shows"] = "Movies and shows need separate folders, neither inside the other."
+		}
+	}
+	if _, ok, err := s.findProfile(ctx, c.Profile); err != nil {
+		return c, err
+	} else if !ok {
+		bad["profile"] = "Choose a quality."
+	}
+	if c.Available != "cinema" && c.Available != "digital" && c.Available != "physical" {
+		bad["available"] = "Choose when to start looking."
+	}
+	if len(bad) > 0 {
+		return c, bad
+	}
+	b, _ := json.Marshal(c)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return c, err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, "INSERT INTO settings VALUES('library',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", string(b)); err != nil {
+		return c, err
+	}
+	if err := events.Add(ctx, tx, actor, "settings.library_changed", "", c.Folder); err != nil {
+		return c, err
+	}
+	// A new "when to look" choice applies to movies still waiting.
+	if _, err := tx.ExecContext(ctx, "UPDATE movies SET next_at=0 WHERE status IN ('waiting','wanted')"); err != nil {
+		return c, err
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE episodes SET next_at=0 WHERE link=''"); err != nil {
+		return c, err
+	}
+	if err := tx.Commit(); err != nil {
+		return c, err
+	}
+	s.hub.Publish(Topic)
+	s.hub.Publish(ShowTopic)
+	return c, errors.Join(s.queue.Add(ctx, jobs.Job{Type: jobDue, Key: jobDue}), s.queue.Add(ctx, jobs.Job{Type: jobShowDue, Key: jobShowDue}))
+}
+
+// usable checks that links can really be made in the folder.
+func (s *Service) usable(ctx context.Context, dir string) string {
+	mounts, err := s.conn.Ready(ctx, adapter.Mount)
+	if err != nil {
+		return "Cachearr couldn't check this folder. Try again."
+	}
+	for _, m := range mounts {
+		if x, ok := m.Service.(adapter.Mounter); ok && strings.HasPrefix(dir+"/", filepath.Dir(x.Root())+"/") {
+			return "Choose a folder outside the debrid mount."
+		}
+	}
+	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
+		return "Cachearr can't see this folder. Create it, and make sure the Cachearr container can reach it."
+	}
+	probe := filepath.Join(dir, ".cachearr-test-"+rand.Text())
+	if err := os.Symlink("/nowhere", probe); err != nil {
+		return "Cachearr can't create links here. Check the folder's owner and permissions."
+	}
+	os.Remove(probe)
+	return ""
+}
+
+// missing returns what's still missing before movies can be found.
+func missing(c Settings, got map[adapter.Kind]int, served bool) string {
+	switch {
+	case c.Folder == "":
+		return "Choose a movies folder in Settings."
+	case got[adapter.Metadata] == 0:
+		return "Add TMDB under Services."
+	case got[adapter.Indexer] == 0:
+		return "Add Prowlarr under Services."
+	case got[adapter.Debrid] == 0:
+		return "Add a debrid service under Services."
+	case got[adapter.Mount] == 0:
+		return "Add Decypharr under Services."
+	case !served:
+		return "Open Decypharr under Services and enter the name of your debrid service."
+	}
+	return ""
+}
+
+// Missing says what an admin still has to set up, or "" when everything is ready.
+func (s *Service) Missing(ctx context.Context) (string, error) {
+	return s.lacking(ctx, false)
+}
+
+// MissingShows is the same for TV shows.
+func (s *Service) MissingShows(ctx context.Context) (string, error) {
+	return s.lacking(ctx, true)
+}
+
+func (s *Service) lacking(ctx context.Context, shows bool) (string, error) {
+	c, err := s.Settings(ctx)
+	if err != nil {
+		return "", err
+	}
+	if shows {
+		if c.Shows == "" {
+			return "Choose a shows folder in Settings.", nil
+		}
+		c.Folder = c.Shows
+	}
+	got, served := map[adapter.Kind]int{}, false
+	var mounts tools
+	for _, k := range []adapter.Kind{adapter.Metadata, adapter.Indexer, adapter.Mount, adapter.Debrid} {
+		list, err := s.conn.Ready(ctx, k)
+		if err != nil {
+			return "", err
+		}
+		got[k] = len(list)
+		for _, r := range list {
+			if m, ok := r.Service.(adapter.Mounter); ok {
+				mounts.mounts = append(mounts.mounts, m)
+			}
+			served = served || k == adapter.Debrid && mounts.mountFor(r.Type) != nil
+		}
+	}
+	return missing(c, got, served), nil
+}
+
+func (s *Service) metadata(ctx context.Context) (adapter.MetadataSource, error) {
+	list, err := s.conn.Ready(ctx, adapter.Metadata)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range list {
+		if m, ok := r.Service.(adapter.MetadataSource); ok {
+			return m, nil
+		}
+	}
+	return nil, &Stop{"Add TMDB under Services first."}
+}
+
+type Movie struct {
+	ID       string        `json:"id"`
+	Status   string        `json:"status"`
+	Note     string        `json:"note"`
+	Profile  string        `json:"profile"`
+	Misses   int           `json:"misses"`
+	Searched int64         `json:"searchedAt"`
+	Next     int64         `json:"nextAt"`
+	Created  int64         `json:"createdAt"`
+	Info     adapter.Movie `json:"info"`
+
+	folder, link string
+}
+
+type Copy struct {
+	Service  string          `json:"service"`
+	Title    string          `json:"title"`
+	Hash     string          `json:"hash"`
+	Size     int64           `json:"size"`
+	Score    int             `json:"score"`
+	Points   []release.Point `json:"points"`
+	Manual   bool            `json:"manual"`
+	LinkedAt int64           `json:"linkedAt"`
+	Health   string          `json:"health"` // empty if fine, or suspect, broken or wrong
+	Trouble  string          `json:"trouble"`
+	ReadAt   int64           `json:"readAt"` // when it was last read successfully
+
+	target string
+}
+
+type Result struct {
+	Hash    string          `json:"hash"`
+	Title   string          `json:"title"`
+	Indexer string          `json:"indexer"`
+	Size    int64           `json:"size"`
+	Score   int             `json:"score"`
+	Points  []release.Point `json:"points"`
+	Service string          `json:"service"`
+	Reason  string          `json:"reason"`
+	Untried string          `json:"untried,omitempty"` // where it might be cached
+}
+
+type Details struct {
+	*Movie
+	Copy    *Copy          `json:"copy"`
+	Backups []*Backup      `json:"backups"`
+	Look    *Look          `json:"look"`   // for backups
+	Target  int            `json:"target"` // its profile's
+	Better  bool           `json:"better"` // so something better is being looked for
+	Results []Result       `json:"results"`
+	History []events.Event `json:"history"`
+}
+
+const columns = "id,status,note,profile,misses,searched_at,next_at,created_at,data,folder,link"
+
+func scan(row interface{ Scan(...any) error }) (*Movie, error) {
+	m := &Movie{}
+	var data string
+	err := row.Scan(&m.ID, &m.Status, &m.Note, &m.Profile, &m.Misses, &m.Searched, &m.Next, &m.Created, &data, &m.folder, &m.link)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return m, json.Unmarshal([]byte(data), &m.Info)
+}
+
+func (s *Service) list(ctx context.Context, where string, args ...any) ([]*Movie, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT "+columns+" FROM movies "+where, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []*Movie{}
+	for rows.Next() {
+		m, err := scan(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// Listed is a movie with what the overview needs for searching, filtering and sorting.
+type Listed struct {
+	*Movie
+	File  *File  `json:"file"`
+	Added string `json:"addedBy"`
+}
+
+// File sums up the linked release.
+type File struct {
+	Service    string `json:"service"`
+	Resolution int    `json:"resolution"`
+	HDR        bool   `json:"hdr"`
+	Size       int64  `json:"size"`
+	Score      int    `json:"score"`
+	Manual     bool   `json:"manual"`
+	Broken     bool   `json:"broken"`
+	Better     bool   `json:"better"` // it could be better, by its profile
+}
+
+func (s *Service) List(ctx context.Context) ([]Listed, error) {
+	movies, err := s.list(ctx, "ORDER BY title COLLATE NOCASE, year")
+	if err != nil {
+		return nil, err
+	}
+	all, err := profiles(ctx, s.db)
+	if err != nil {
+		return nil, err
+	}
+	wants := map[string]release.Profile{}
+	for _, m := range movies {
+		wants[m.ID] = all[max(find(all, m.Profile), 0)]
+	}
+	files := map[string]*File{}
+	rows, err := s.db.QueryContext(ctx, "SELECT movie_id,service,title,size,score,manual,health IN ('broken','wrong'),health FROM copies WHERE current=1")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, title, health string
+		f := &File{}
+		if err := rows.Scan(&id, &f.Service, &title, &f.Size, &f.Score, &f.Manual, &f.Broken, &health); err != nil {
+			return nil, err
+		}
+		f.Better = health == "" && !f.Manual && improvable(f.Score, wants[id])
+		i := release.Parse(title)
+		f.Resolution, f.HDR = i.Resolution, i.HDR != ""
+		files[id] = f
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	who := map[string]string{}
+	added, err := s.db.QueryContext(ctx, "SELECT ref,actor FROM events WHERE ref<>'' AND action='movie.added'")
+	if err != nil {
+		return nil, err
+	}
+	defer added.Close()
+	for added.Next() {
+		var id, name string
+		if err := added.Scan(&id, &name); err != nil {
+			return nil, err
+		}
+		who[id] = name
+	}
+	out := make([]Listed, len(movies))
+	for n, m := range movies {
+		// The overview doesn't show these, and they'd make a big library slow to load.
+		m.Info.Overview, m.Info.Tagline, m.Info.Keywords, m.Info.Producers = "", "", nil, nil
+		for i := range m.Info.Cast {
+			m.Info.Cast[i] = adapter.Person{Name: m.Info.Cast[i].Name}
+		}
+		out[n] = Listed{m, files[m.ID], who[m.ID]}
+	}
+	return out, added.Err()
+}
+
+func (s *Service) get(ctx context.Context, id string) (*Movie, error) {
+	return scan(s.db.QueryRowContext(ctx, "SELECT "+columns+" FROM movies WHERE id=?", id))
+}
+
+func (s *Service) current(ctx context.Context, id string) (*Copy, error) {
+	c := &Copy{}
+	var points string
+	err := s.db.QueryRowContext(ctx, "SELECT service,title,hash,size,score,points,manual,linked_at,target,health,trouble,ok_at FROM copies WHERE movie_id=? AND current=1", id).
+		Scan(&c.Service, &c.Title, &c.Hash, &c.Size, &c.Score, &points, &c.Manual, &c.LinkedAt, &c.target, &c.Health, &c.Trouble, &c.ReadAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return c, json.Unmarshal([]byte(points), &c.Points)
+}
+
+func (s *Service) Details(ctx context.Context, id string) (*Details, error) {
+	m, err := s.get(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	d := &Details{Movie: m, Results: []Result{}, Backups: []*Backup{}, Look: s.looked(id)}
+	if d.Copy, err = s.current(ctx, id); err != nil {
+		return nil, err
+	}
+	p, _, err := s.findProfile(ctx, m.Profile)
+	if err != nil {
+		return nil, err
+	}
+	d.Target, d.Better = p.Target, short(d.Copy, p)
+	if d.Copy != nil {
+		list, err := s.backups(ctx, "b.title_id=?", id)
+		if err != nil {
+			return nil, err
+		}
+		for _, b := range list {
+			b.Same = b.hash == d.Copy.Hash
+			d.Backups = append(d.Backups, b)
+		}
+	}
+	rows, err := s.db.QueryContext(ctx, "SELECT hash,title,indexer,size,score,points,service,reason,untried FROM results WHERE movie_id=? ORDER BY place", id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var r Result
+		var points string
+		if err := rows.Scan(&r.Hash, &r.Title, &r.Indexer, &r.Size, &r.Score, &points, &r.Service, &r.Reason, &r.Untried); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(points), &r.Points); err != nil {
+			return nil, err
+		}
+		d.Results = append(d.Results, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	d.History, err = events.For(ctx, s.db, id, 50)
+	return d, err
+}
+
+type Found struct {
+	adapter.Movie
+	ID string `json:"id,omitempty"` // set if it's already in the library
+}
+
+func (s *Service) Lookup(ctx context.Context, query string) ([]Found, error) {
+	query = strings.TrimSpace(query)
+	if query == "" || len(query) > 200 {
+		return []Found{}, nil
+	}
+	meta, err := s.metadata(ctx)
+	if err != nil {
+		return nil, err
+	}
+	list, err := meta.SearchMovies(ctx, query)
+	if err != nil {
+		return nil, explain(err)
+	}
+	return s.have(ctx, list)
+}
+
+// have notes which movies are already in the library.
+func (s *Service) have(ctx context.Context, list []adapter.Movie) ([]Found, error) {
+	out := []Found{}
+	for _, m := range list {
+		f := Found{Movie: m}
+		err := s.db.QueryRowContext(ctx, "SELECT id FROM movies WHERE tmdb_id=?", m.TMDB).Scan(&f.ID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+		out = append(out, f)
+	}
+	return out, nil
+}
+
+type Related struct {
+	Collection  string  `json:"collection"` // its name, or empty
+	Parts       []Found `json:"parts"`
+	Recommended []Found `json:"recommended"`
+}
+
+type lists struct {
+	parts, recommended []adapter.Movie
+	shows              []adapter.Show
+	at                 time.Time
+}
+
+// Related returns the rest of a movie's collection and what TMDB recommends with it. TMDB's
+// answers are kept for half a day, while what's in the library is always current.
+func (s *Service) Related(ctx context.Context, id string) (*Related, error) {
+	m, err := s.get(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	l, ok := s.related[m.Info.TMDB]
+	s.mu.Unlock()
+	if !ok || s.Now().Sub(l.at) > 12*time.Hour {
+		meta, err := s.metadata(ctx)
+		if err != nil {
+			return nil, err
+		}
+		l = lists{at: s.Now()}
+		if l.recommended, err = meta.Recommended(ctx, m.Info.TMDB); err != nil {
+			return nil, explain(err)
+		}
+		if c := m.Info.Collection; c != nil {
+			if l.parts, err = meta.Collection(ctx, c.ID); err != nil {
+				return nil, explain(err)
+			}
+			slices.SortStableFunc(l.parts, func(a, b adapter.Movie) int { // release order, undated last
+				return strings.Compare(cmp.Or(a.Cinema, "9999"), cmp.Or(b.Cinema, "9999"))
+			})
+		}
+		s.mu.Lock()
+		if len(s.related) >= 500 {
+			clear(s.related)
+		}
+		// Details saved by an older version don't name the collection yet, so don't keep those.
+		if m.Info.Stage != "" {
+			s.related[m.Info.TMDB] = l
+		}
+		s.mu.Unlock()
+	}
+	r := &Related{}
+	if r.Parts, err = s.have(ctx, l.parts); err != nil {
+		return nil, err
+	}
+	if len(r.Parts) > 1 && m.Info.Collection != nil {
+		r.Collection = m.Info.Collection.Name
+	} else {
+		r.Parts = []Found{}
+	}
+	r.Recommended, err = s.have(ctx, l.recommended)
+	return r, err
+}
+
+// explain passes on a service's trouble as something to show the person.
+func explain(err error) error {
+	var o *remote.Outage
+	if errors.As(err, &o) {
+		return &Stop{o.Message}
+	}
+	return err
+}
+
+func (s *Service) Add(ctx context.Context, actor string, tmdb int, profile string) (*Movie, error) {
+	if _, ok, err := s.findProfile(ctx, profile); err != nil {
+		return nil, err
+	} else if !ok {
+		return nil, integrations.FieldErrors{"profile": "Choose a quality."}
+	}
+	meta, err := s.metadata(ctx)
+	if err != nil {
+		return nil, err
+	}
+	info, err := meta.Movie(ctx, tmdb)
+	if err != nil {
+		return nil, explain(err)
+	}
+	if info == nil || info.Title == "" {
+		return nil, &Stop{"TMDB doesn't have that movie any more."}
+	}
+	set, err := s.Settings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	id := rand.Text()
+	data, _ := json.Marshal(info)
+	status, note, next := s.plan(info, set)
+	now := s.Now().Unix()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	r, err := tx.ExecContext(ctx, "INSERT INTO movies(id,tmdb_id,title,year,data,profile,status,note,next_at,refreshed_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",
+		id, info.TMDB, info.Title, info.Year, string(data), profile, status, note, next, now, now)
+	if err != nil {
+		return nil, err
+	}
+	if n, _ := r.RowsAffected(); n == 0 {
+		return nil, &Stop{info.Title + " is already in your library."}
+	}
+	if err := events.AddFor(ctx, tx, id, actor, "movie.added", info.Title, ""); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	s.hub.Publish(Topic)
+	if status == "wanted" {
+		if err := s.enqueue(ctx, request{ID: id}, 5); err != nil {
+			return nil, err
+		}
+	}
+	return s.get(ctx, id)
+}
+
+const day = "2006-01-02"
+
+// ready returns the first day worth searching, or "" if no date is known.
+func ready(m *adapter.Movie, available string) string {
+	home := m.Digital
+	if home == "" || m.Physical != "" && m.Physical < home {
+		home = m.Physical
+	}
+	switch {
+	case available == "cinema" && m.Cinema != "" && (home == "" || m.Cinema < home):
+		return m.Cinema
+	case available == "physical" && m.Physical != "":
+		return m.Physical
+	case home != "":
+		return home
+	}
+	// No home release listed. After a few months one has almost certainly happened.
+	if t, err := time.Parse(day, m.Cinema); err == nil {
+		return t.AddDate(0, 4, 0).Format(day)
+	}
+	return ""
+}
+
+func (s *Service) plan(m *adapter.Movie, set Settings) (status, note string, next int64) {
+	on := ready(m, set.Available)
+	t, err := time.Parse(day, on)
+	switch {
+	case err != nil:
+		return "waiting", "No release date is known yet. Cachearr will keep checking.", s.Now().Add(24 * time.Hour).Unix()
+	case t.After(s.Now()):
+		return "waiting", "Not released yet. Cachearr will start looking on " + t.Format("January 2, 2006") + ".", t.Unix()
+	}
+	return "wanted", "Waiting to search.", s.Now().Unix()
+}
+
+func (s *Service) SetProfile(ctx context.Context, actor, id, profile string) (*Movie, error) {
+	p, ok, err := s.findProfile(ctx, profile)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, integrations.FieldErrors{"profile": "Choose a quality."}
+	}
+	m, err := s.get(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if m.Profile != profile {
+		if _, err := s.db.ExecContext(ctx, "UPDATE movies SET profile=? WHERE id=?", profile, id); err != nil {
+			return nil, err
+		}
+		if err := events.AddFor(ctx, s.db, id, actor, "movie.profile_changed", m.Info.Title, p.Name); err != nil {
+			return nil, err
+		}
+		s.hub.Publish(Topic)
+		if m.Status != "waiting" { // see whether the new choice changes the pick
+			if err := s.enqueue(ctx, request{ID: id, Manual: true}, 10); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return s.get(ctx, id)
+}
+
+type request struct {
+	ID      string
+	Hash    string // a release the person picked, or empty to choose the best
+	Actor   string
+	Manual  bool   // asked for by a person, so release dates don't hold it back
+	Repair  bool   // to replace a broken file
+	Upgrade bool   // nobody asked, so a file that works stays unless something clearly better is found
+	Fix     string // what a person said is wrong: check (it won't play) or wrong
+}
+
+func (s *Service) enqueue(ctx context.Context, r request, priority int) error {
+	key := jobSearch + ":" + r.ID + ":" + r.Hash
+	if r.Manual { // never merged into a waiting automatic search, which may decide not to run
+		key += ":manual"
+	}
+	if r.Repair || r.Fix != "" {
+		key += ":repair" + r.Fix
+	}
+	return s.queue.Add(ctx, jobs.Job{Type: jobSearch, Payload: r, Key: key, Priority: priority, MaxAttempts: 2})
+}
+
+// Search looks again now, and then for missing backups. With a hash, it switches to that release from the latest results.
+func (s *Service) Search(ctx context.Context, actor, id, hash string) error {
+	m, err := s.get(ctx, id)
+	if err != nil {
+		return err
+	}
+	if hash != "" {
+		var reason string
+		err := s.db.QueryRowContext(ctx, "SELECT reason FROM results WHERE movie_id=? AND hash=? AND (service<>'' OR untried<>'')", id, hash).Scan(&reason)
+		if errors.Is(err, sql.ErrNoRows) {
+			return &Stop{"That release isn't in the latest results. Search again first."}
+		}
+		if err != nil {
+			return err
+		}
+	}
+	// Shown at once, so the page reacts even if other searches are ahead in line.
+	s.note(ctx, id, "Starting the search.")
+	if err := s.enqueue(ctx, request{ID: id, Hash: hash, Actor: actor, Manual: true}, 20); err != nil {
+		s.db.ExecContext(context.WithoutCancel(ctx), "UPDATE movies SET status=?, note=? WHERE id=?", m.Status, m.Note, id)
+		s.hub.Publish(Topic)
+		return err
+	}
+	return nil
+}
+
+// Remove takes a movie out of the library, deleting only the link and files Cachearr made.
+// Nothing is removed from any debrid account.
+func (s *Service) Remove(ctx context.Context, actor, id string) error {
+	ctx, release, err := s.claim(ctx, id, true)
+	if err != nil {
+		return err
+	}
+	defer release()
+	m, err := s.get(ctx, id)
+	if err != nil {
+		return err
+	}
+	if m.link != "" {
+		if err := files.Unlink(m.link); err != nil {
+			s.log.Error("could not remove a link", "path", m.link, "error", err)
+			return &Stop{"Cachearr couldn't remove this movie's link. Check that its folder can still be reached."}
+		}
+	}
+	if m.folder != "" {
+		for _, n := range extras {
+			os.Remove(filepath.Join(m.folder, n))
+		}
+		os.Remove(m.folder) // only succeeds if it's empty
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, "DELETE FROM movies WHERE id=?", id); err != nil {
+		return err
+	}
+	if err := events.AddFor(ctx, tx, id, actor, "movie.removed", m.Info.Title, ""); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.hub.Publish(Topic)
+	if m.link != "" {
+		s.tell(ctx, id, m.folder)
+	}
+	return nil
+}
+
+// due queues movies whose next search has come.
+func (s *Service) due(ctx context.Context) error {
+	now := s.Now().Unix()
+	list, err := s.list(ctx, "WHERE status IN ('waiting','wanted') AND next_at<=? ORDER BY next_at LIMIT 20", now)
+	if err != nil {
+		return err
+	}
+	for _, m := range list {
+		if err := s.enqueue(ctx, request{ID: m.ID}, 0); err != nil {
+			return err
+		}
+	}
+	// Put right anything a crash left marked as being worked on.
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	stuck, err := s.list(ctx, "WHERE status='working'")
+	if err != nil {
+		return err
+	}
+	for _, m := range stuck {
+		if s.busy[m.ID] == nil {
+			if _, err := s.db.ExecContext(ctx, "UPDATE movies SET status=CASE WHEN link<>'' THEN 'available' ELSE 'wanted' END, note='', next_at=? WHERE id=? AND status='working'", now, m.ID); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}

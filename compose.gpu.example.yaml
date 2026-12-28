@@ -1,0 +1,6 @@
+# Adds an Intel or AMD graphics card, for previews. Use it together with your other file:
+# docker compose -f compose.example.yaml -f compose.gpu.example.yaml up -d
+services:
+  cachearr:
+    devices: [/dev/dri:/dev/dri]
+    group_add: ["${RENDER_GID:?Set RENDER_GID in .env}"] # the number from: stat -c %g /dev/dri/renderD128

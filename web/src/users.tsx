@@ -1,0 +1,69 @@
+import { useState } from "react";
+import { api, useApi, type Role, type User } from "./api";
+import { person } from "./words";
+import { Check, Choice, Confirm, Dialog, Input, Problem, useAction } from "./ui";
+
+const about: Record<string, string> = {
+  admin: "Everything, including services, settings and users.",
+  full: "Everything except services, settings and users.",
+  limited: "Can view the library and request titles. Requests need approval.",
+  readonly: "Can view the library only.",
+};
+
+export function Users({ me }: { me: User }) {
+  const users = useApi<User[]>("/api/users", "users");
+  const roles = useApi<Role[]>("/api/roles");
+  const [open, setOpen] = useState<User | "new">();
+  const [removing, setRemoving] = useState<User>();
+  const roleName = (id: string) => roles.data?.find((r) => r.id === id)?.name ?? id;
+  return (
+    <>
+      <header className="head"><div><h1>Users</h1><p>Each role decides what someone can see and do.</p></div><button className="primary" disabled={!roles.data} onClick={() => setOpen("new")}>Add user</button></header>
+      {(users.error || roles.error) && <Problem>{users.error || roles.error}</Problem>}
+      <ul className="rows">
+        {users.data?.map((u) => (
+          <li key={u.id}>
+            <div><strong>{person(u.username, u.name)}</strong>{u.id === me.id && <span className="muted"> (you)</span>}<br /><span className="muted">{roleName(u.role)}{u.twoFactor && ", two-step sign-in"}{u.disabled && ", turned off"}</span>{u.email && <><br /><span className="muted">{u.email}</span></>}</div>
+            <div className="buttons"><button disabled={!roles.data} onClick={() => setOpen(u)} aria-label={`Edit ${u.username}`}>Edit</button>{u.id !== me.id && <button onClick={() => setRemoving(u)} aria-label={`Remove ${u.username}`}>Remove</button>}</div>
+          </li>
+        ))}
+      </ul>
+      {open && roles.data && <UserForm user={open === "new" ? undefined : open} self={open !== "new" && open.id === me.id} roles={roles.data} onClose={() => setOpen(undefined)} onSaved={() => { setOpen(undefined); void users.reload(); }} />}
+      {removing && <Confirm title={`Remove ${removing.username}?`} text="They'll be signed out and won't be able to sign in again. Their past activity stays in the history." action="Remove user"
+        onConfirm={async () => { await api("DELETE", `/api/users/${removing.id}`); await users.reload(); }} onClose={() => setRemoving(undefined)} />}
+    </>
+  );
+}
+
+function UserForm({ user, self, roles, onClose, onSaved }: { user?: User; self: boolean; roles: Role[]; onClose: () => void; onSaved: () => void }) {
+  const [username, setUsername] = useState("");
+  const [name, setName] = useState(user?.name ?? "");
+  const [email, setEmail] = useState(user?.email ?? "");
+  const [password, setPassword] = useState("");
+  const [role, setRole] = useState(user?.role ?? "limited");
+  const [active, setActive] = useState(!user?.disabled);
+  const [reset, setReset] = useState(false);
+  const act = useAction();
+  const save = async () => {
+    if (user) await api("PATCH", `/api/users/${user.id}`, { name, email, role, disabled: !active, ...(password ? { password } : {}), ...(reset ? { resetTwoFactor: true } : {}) });
+    else await api("POST", "/api/users", { username, name, email, password, role });
+    onSaved();
+  };
+  return (
+    <Dialog title={user ? `Edit ${user.username}` : "Add a user"} onClose={onClose}>
+      <form noValidate onSubmit={act.submit(save)}>
+        {!user && <Input label="Username" value={username} onChange={setUsername} error={act.fields.username} autoFocus />}
+        <Input label="Name" value={name} onChange={setName} error={act.fields.name} help="Optional. Shown with the username in the activity log." />
+        <Input label="Email address" type="email" value={email} onChange={setEmail} error={act.fields.email} help="Optional. For notifications, once Cachearr can send them." />
+        {!self && <Input label={user ? "New password" : "Password"} type="password" autoComplete="new-password" value={password} onChange={setPassword} error={act.fields.password}
+          help={user ? "Leave blank to keep the current one. A new password signs them out everywhere." : "At least 10 characters."} />}
+        <Choice label="Role" value={role} onChange={setRole} error={act.fields.role} options={roles.map((r) => ({ value: r.id, label: r.name }))} />
+        <p className="help">{about[role]}</p>
+        {user && !self && <Check label="Can sign in" checked={active} onChange={setActive} />}
+        {user?.twoFactor && !self && <><Check label="Turn off two-step sign-in" checked={reset} onChange={setReset} /><p className="help">For someone who has lost their app and recovery keys. They'll be signed out, and can turn it on again.</p></>}
+        {act.error && <Problem>{act.error}</Problem>}
+        <div className="buttons"><button type="submit" className="primary" disabled={act.busy}>{user ? "Save" : "Add user"}</button><button type="button" onClick={onClose}>Cancel</button></div>
+      </form>
+    </Dialog>
+  );
+}

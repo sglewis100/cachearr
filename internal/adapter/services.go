@@ -1,0 +1,226 @@
+package adapter
+
+import (
+	"context"
+	"encoding/json"
+	"math"
+)
+
+// Movie is what a metadata service knows about a movie. Dates are YYYY-MM-DD, or empty if unknown.
+type Movie struct {
+	TMDB     int      `json:"tmdbId"`
+	IMDB     string   `json:"imdbId,omitempty"`
+	Title    string   `json:"title"`
+	Original string   `json:"originalTitle,omitempty"`
+	Language string   `json:"language,omitempty"` // original language, as in "en"
+	Aliases  []string `json:"aliases,omitempty"`
+	Year     int      `json:"year"`
+	Overview string   `json:"overview,omitempty"`
+	Runtime  int      `json:"runtime,omitempty"` // minutes
+	Genres   []string `json:"genres,omitempty"`
+	Poster   string   `json:"poster,omitempty"`
+	Backdrop string   `json:"backdrop,omitempty"`
+	Logo     string   `json:"logo,omitempty"` // the title as artwork
+	Cinema   string   `json:"cinema,omitempty"`
+	Digital  string   `json:"digital,omitempty"`
+	Physical string   `json:"physical,omitempty"`
+
+	Tagline    string      `json:"tagline,omitempty"`
+	Rating     string      `json:"rating,omitempty"` // age rating, as in "PG-13"
+	Score      float64     `json:"score,omitempty"`  // from users, out of 10
+	Votes      int         `json:"votes,omitempty"`
+	Stage      string      `json:"stage,omitempty"`  // as in "Released" or "Post Production"
+	Budget     int64       `json:"budget,omitempty"` // US dollars
+	Directors  []string    `json:"directors,omitempty"`
+	Writers    []string    `json:"writers,omitempty"`
+	Producers  []string    `json:"producers,omitempty"`
+	Cast       []Person    `json:"cast,omitempty"`
+	Keywords   []string    `json:"keywords,omitempty"`
+	Collection *Collection `json:"collection,omitempty"`
+}
+
+type Person struct {
+	Name  string `json:"name"`
+	Role  string `json:"role,omitempty"`
+	Photo string `json:"photo,omitempty"`
+}
+
+type Collection struct {
+	ID   int    `json:"id"`
+	Name string `json:"name"`
+}
+
+// Show is what a metadata service knows about a TV show.
+type Show struct {
+	TMDB      int      `json:"tmdbId"`
+	TVDB      int      `json:"tvdbId,omitempty"`
+	IMDB      string   `json:"imdbId,omitempty"`
+	Title     string   `json:"title"`
+	Original  string   `json:"originalTitle,omitempty"`
+	Romaji    string   `json:"romaji,omitempty"` // a Japanese title in Latin letters, which anime releases use
+	Language  string   `json:"language,omitempty"`
+	Countries []string `json:"countries,omitempty"`
+	Aliases   []string `json:"aliases,omitempty"`
+	Year      int      `json:"year"`
+	First     string   `json:"first,omitempty"` // when it first aired
+	Overview  string   `json:"overview,omitempty"`
+	Tagline   string   `json:"tagline,omitempty"`
+	Runtime   int      `json:"runtime,omitempty"` // of a usual episode
+	Genres    []string `json:"genres,omitempty"`
+	Poster    string   `json:"poster,omitempty"`
+	Backdrop  string   `json:"backdrop,omitempty"`
+	Logo      string   `json:"logo,omitempty"` // the title as artwork
+	Rating    string   `json:"rating,omitempty"`
+	Score     float64  `json:"score,omitempty"`
+	Votes     int      `json:"votes,omitempty"`
+	Stage     string   `json:"stage,omitempty"` // as in "Returning Series" or "Ended"
+	Type      string   `json:"type,omitempty"`  // as in "Scripted" or "Talk Show"
+	Networks  []string `json:"networks,omitempty"`
+	Creators  []string `json:"creators,omitempty"`
+	Cast      []Person `json:"cast,omitempty"`
+	Keywords  []string `json:"keywords,omitempty"`
+
+	Namesakes []Namesake `json:"namesakes,omitempty"`
+	Leading   bool       `json:"leading,omitempty"` // better known than all of those
+}
+
+// Namesake is another show with the same title.
+type Namesake struct {
+	Year    int    `json:"year,omitempty"`
+	Votes   int    `json:"votes,omitempty"`
+	First   string `json:"first,omitempty"` // when it first and last aired
+	Last    string `json:"last,omitempty"`
+	Seasons int    `json:"seasons,omitempty"`
+	Ended   bool   `json:"ended,omitempty"`
+}
+
+// UnmarshalJSON also reads what was once saved: only the year.
+func (n *Namesake) UnmarshalJSON(b []byte) error {
+	var year int
+	if json.Unmarshal(b, &year) == nil {
+		*n = Namesake{Year: year, Votes: math.MaxInt32} // so it's not taken for the lesser one
+		return nil
+	}
+	type plain Namesake
+	return json.Unmarshal(b, (*plain)(n))
+}
+
+// Over reports whether a show's stage means there will be no more of it.
+func Over(stage string) bool { return stage == "Ended" || stage == "Canceled" }
+
+type Episode struct {
+	Season   int
+	Number   int
+	Title    string
+	Overview string
+	Aired    string
+	Runtime  int
+}
+
+type MetadataSource interface {
+	Service
+	SearchMovies(ctx context.Context, query string) ([]Movie, error)
+	Movie(ctx context.Context, id int) (*Movie, error)
+	// Collection and Recommended give only the basics of each movie.
+	Collection(ctx context.Context, id int) ([]Movie, error)
+	Recommended(ctx context.Context, id int) ([]Movie, error)
+	SearchShows(ctx context.Context, query string) ([]Show, error)
+	// Show returns nil if the service no longer has the show.
+	Show(ctx context.Context, id int) (*Show, []Episode, error)
+	// Namesake gives what tells a show apart from others of its name, or nil if it's gone.
+	Namesake(ctx context.Context, id int) (*Namesake, error)
+	RecommendedShows(ctx context.Context, id int) ([]Show, error)
+	Image(ctx context.Context, size, file string) ([]byte, error)
+}
+
+// Release is one search result. Link can contain a key, so it is never stored or shown.
+type Release struct {
+	Title   string
+	Hash    string // lower-case info hash, empty until known
+	Link    string
+	Indexer string
+	Size    int64
+	Seeders int
+	TMDB    int
+	IMDB    int
+	TVDB    int
+}
+
+type IndexerService interface {
+	Service
+	SearchMovie(ctx context.Context, m *Movie) ([]Release, error)
+	// SearchTV looks for the words among TV releases.
+	SearchTV(ctx context.Context, words string) ([]Release, error)
+	// Resolve fills in the hash of a release that came without one.
+	Resolve(ctx context.Context, r *Release) error
+}
+
+type File struct {
+	Name string
+	Size int64
+}
+
+type Cached struct{ Files []File }
+
+// CacheChecker is a debrid service that can look in its cache without adding anything.
+type CacheChecker interface {
+	Service
+	Cached(ctx context.Context, hashes []string) (map[string]Cached, error)
+}
+
+// Holder is a debrid service that can say for certain whether a release is still in the account.
+type Holder interface {
+	Service
+	Holds(ctx context.Context, hash string) (bool, error)
+}
+
+// Mounter adds cached releases to a debrid account and shows them as files.
+type Mounter interface {
+	Service
+	// Find returns the folder of a release that's already there, or "" if it isn't.
+	// A thorough look is slower but can be relied on to say that something isn't there.
+	Find(ctx context.Context, hash, title string, thorough bool) (string, error)
+	// Add fails with Refused, marked Uncached, if the debrid service doesn't have the release.
+	Add(ctx context.Context, service, hash, title string) error
+	// Serves reports whether it adds to this type of debrid service.
+	Serves(service string) bool
+	Root() string
+}
+
+// Locator is a mount shared by several debrid services that can say which one a release comes from.
+type Locator interface {
+	Mounter
+	// Locate returns a release's folder and the type of its service. The type is "" if that isn't known.
+	Locate(ctx context.Context, hash, title string) (dir, service string, err error)
+}
+
+type LibraryRefresher interface {
+	Service
+	// Refresh tells the media server that one folder changed.
+	Refresh(ctx context.Context, folder string) error
+}
+
+// Playing is something being watched right now, paused or not.
+type Playing struct {
+	Episode        bool
+	TMDB           int    // a movie's, if known
+	Title          string // the movie's, or the show's
+	Season, Number int
+}
+
+// Watcher is a media server that can tell what's being played.
+type Watcher interface {
+	Service
+	Playing(ctx context.Context) ([]Playing, error)
+}
+
+// Refused means a service won't take a release. Forever is set when that's for policy reasons:
+// such a release must never be offered to that service again.
+type Refused struct {
+	Message  string
+	Forever  bool
+	Uncached bool // it only isn't there yet
+	Broken   bool // it was added, but its file can't be read
+}
+
+func (r *Refused) Error() string { return r.Message }

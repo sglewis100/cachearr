@@ -1,0 +1,944 @@
+package library
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"cachearr/internal/adapter"
+	"cachearr/internal/events"
+	"cachearr/internal/files"
+	"cachearr/internal/integrations"
+	"cachearr/internal/jobs"
+	"cachearr/internal/release"
+	"cachearr/internal/tvmaze"
+)
+
+const (
+	jobShowSearch  = "show.search"
+	jobShowDue     = "show.due"
+	jobShowRefresh = "show.refresh"
+	anySeason      = -1
+)
+
+func (s *Service) handleShows() {
+	s.queue.Handle(jobShowSearch, func(ctx context.Context, p json.RawMessage) error {
+		var a showRequest
+		if err := json.Unmarshal(p, &a); err != nil {
+			return err
+		}
+		if err := s.searchShow(ctx, a); !errors.Is(err, ErrNotFound) {
+			return err
+		}
+		return nil // removed since it was queued
+	})
+	s.queue.Handle(jobShowDue, func(ctx context.Context, _ json.RawMessage) error { return s.showsDue(ctx) })
+	s.queue.Handle(jobShowRefresh, func(ctx context.Context, _ json.RawMessage) error { return s.refreshShows(ctx) })
+	s.queue.Every(5*time.Minute, jobs.Job{Type: jobShowDue, Key: jobShowDue})
+	s.queue.Every(3*time.Hour, jobs.Job{Type: jobShowRefresh, Key: jobShowRefresh})
+}
+
+type Show struct {
+	ID      string       `json:"id"`
+	Profile string       `json:"profile"`
+	Kind    string       `json:"kind"`
+	Follow  bool         `json:"follow"`
+	Keep    int          `json:"keep"` // how many of the latest episodes to keep, 0 for all
+	Created int64        `json:"createdAt"`
+	Info    adapter.Show `json:"info"`
+
+	folder string
+}
+
+type Episode struct {
+	Season   int       `json:"season"`
+	Number   int       `json:"number"`
+	Title    string    `json:"title"`
+	Overview string    `json:"overview"`
+	Aired    string    `json:"aired"`
+	AirAt    int64     `json:"airAt"` // when it has finished airing, 0 if unknown
+	Runtime  int       `json:"runtime"`
+	Wanted   bool      `json:"wanted"`
+	Note     string    `json:"note"`
+	Searched int64     `json:"searchedAt"`
+	Next     int64     `json:"nextAt"`
+	Status   string    `json:"status"` // ready, missing, unaired, skipped or old
+	Aside    bool      `json:"older"`  // older than the episodes the show keeps
+	Pinned   bool      `json:"kept"`   // kept on purpose, however old
+	Copy     *Copy     `json:"copy"`
+	Backups  []*Backup `json:"backups,omitempty"`
+	Better   bool      `json:"better,omitempty"` // something better is being looked for
+
+	misses int
+	link   string
+}
+
+func (e *Episode) ref() release.Ref { return release.Ref{Season: e.Season, Number: e.Number} }
+
+type Season struct {
+	Number   int        `json:"number"`
+	Note     string     `json:"note"`
+	Progress string     `json:"progress"`
+	Working  int        `json:"working"` // the episode being searched for, 0 for the whole season, or -1
+	Searched int64      `json:"searchedAt"`
+	Episodes []*Episode `json:"episodes"`
+}
+
+type ShowDetails struct {
+	*Show
+	Searching bool      `json:"searching"` // for everything that's missing
+	Seasons   []*Season `json:"seasons"`
+	Look      *Look     `json:"look"`   // for backups
+	Target    int       `json:"target"` // its profile's
+}
+
+const showColumns = "id,profile,kind,follow,keep,created_at,data,folder"
+
+func scanShow(row interface{ Scan(...any) error }) (*Show, error) {
+	x := &Show{}
+	var data string
+	err := row.Scan(&x.ID, &x.Profile, &x.Kind, &x.Follow, &x.Keep, &x.Created, &data, &x.folder)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return x, json.Unmarshal([]byte(data), &x.Info)
+}
+
+func (s *Service) show(ctx context.Context, id string) (*Show, error) {
+	return scanShow(s.db.QueryRowContext(ctx, "SELECT "+showColumns+" FROM shows WHERE id=?", id))
+}
+
+func (s *Service) showList(ctx context.Context, where string, args ...any) ([]*Show, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT "+showColumns+" FROM shows "+where, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []*Show{}
+	for rows.Next() {
+		x, err := scanShow(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, x)
+	}
+	return out, rows.Err()
+}
+
+// ListedShow is a show with what the overview needs.
+type ListedShow struct {
+	*Show
+	Added           string `json:"addedBy"`
+	Ready           int    `json:"ready"`
+	Missing         int    `json:"missing"`         // aired and wanted, but without a file
+	Broken          int    `json:"broken"`          // ready, but the file no longer works
+	SpecialsReady   int    `json:"specialsReady"`   // part of Ready
+	SpecialsMissing int    `json:"specialsMissing"` // part of Missing
+	Better          int    `json:"better"`          // ready, but could be better
+	Working         bool   `json:"working"`
+	Next            *Next  `json:"next"`
+}
+
+// Next is a wanted episode that hasn't aired yet.
+type Next struct {
+	Season int    `json:"season"`
+	Number int    `json:"number"`
+	Title  string `json:"title"`
+	AirAt  int64  `json:"airAt"`
+	Aired  string `json:"aired"`
+}
+
+func (s *Service) Shows(ctx context.Context) ([]*ListedShow, error) {
+	list, err := s.showList(ctx, "ORDER BY title COLLATE NOCASE, year")
+	if err != nil {
+		return nil, err
+	}
+	out, byID := make([]*ListedShow, len(list)), map[string]*ListedShow{}
+	for n, x := range list {
+		x.Info.Overview, x.Info.Tagline, x.Info.Keywords = "", "", nil
+		for i := range x.Info.Cast {
+			x.Info.Cast[i] = adapter.Person{Name: x.Info.Cast[i].Name}
+		}
+		out[n] = &ListedShow{Show: x}
+		byID[x.ID] = out[n]
+	}
+	better, err := s.improvables(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, b := range better {
+		if x := byID[b.id]; x != nil && !b.spare {
+			x.Better += b.files
+		}
+	}
+	now := s.Now().Unix()
+	read := func(f func(*sql.Rows) error, q string, args ...any) error {
+		rows, err := s.db.QueryContext(ctx, q, args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			if err := f(rows); err != nil {
+				return err
+			}
+		}
+		return rows.Err()
+	}
+	none := &ListedShow{} // for one added between two queries
+	get := func(id string) *ListedShow {
+		if x := byID[id]; x != nil {
+			return x
+		}
+		return none
+	}
+	return out, errors.Join(
+		read(func(r *sql.Rows) error {
+			var id string
+			var ready, missing, specials, lacking int
+			err := r.Scan(&id, &ready, &missing, &specials, &lacking)
+			x := get(id)
+			x.Ready, x.Missing, x.SpecialsReady, x.SpecialsMissing = ready, missing, specials, lacking
+			return err
+		}, "SELECT show_id, SUM(link<>''), SUM(link='' AND wanted=1 AND aside=0 AND air_at<>0 AND air_at<=?1), SUM(link<>'' AND season=0), SUM(link='' AND wanted=1 AND aside=0 AND air_at<>0 AND air_at<=?1 AND season=0) FROM episodes GROUP BY show_id", now),
+		read(func(r *sql.Rows) error {
+			var id string
+			x := &Next{}
+			err := r.Scan(&id, &x.Season, &x.Number, &x.Title, &x.AirAt, &x.Aired)
+			if get(id).Next == nil {
+				get(id).Next = x
+			}
+			return err
+		}, "SELECT show_id,season,number,title,air_at,aired FROM episodes WHERE wanted=1 AND link='' AND air_at>? ORDER BY air_at,season,number", now),
+		read(func(r *sql.Rows) error {
+			var id string
+			var n int
+			err := r.Scan(&id, &n)
+			get(id).Broken = n
+			return err
+		}, "SELECT show_id,COUNT(*) FROM episode_copies WHERE current=1 AND health IN ('broken','wrong') GROUP BY show_id"),
+		read(func(r *sql.Rows) error {
+			var id string
+			err := r.Scan(&id)
+			get(id).Working = true
+			return err
+		}, "SELECT DISTINCT show_id FROM seasons WHERE working>=0"),
+		read(func(r *sql.Rows) error {
+			var id, who string
+			err := r.Scan(&id, &who)
+			get(id).Added = who
+			return err
+		}, "SELECT ref,actor FROM events WHERE ref<>'' AND action='show.added'"))
+}
+
+const copyColumns = "service,title,hash,size,score,points,manual,linked_at,target"
+
+func (s *Service) episodes(ctx context.Context, id string) ([]*Season, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT number,note,progress,working,searched_at FROM seasons WHERE show_id=? ORDER BY number=0, number", id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []*Season{}
+	byNumber := map[int]*Season{}
+	for rows.Next() {
+		x := &Season{Episodes: []*Episode{}}
+		if err := rows.Scan(&x.Number, &x.Note, &x.Progress, &x.Working, &x.Searched); err != nil {
+			return nil, err
+		}
+		out, byNumber[x.Number] = append(out, x), x
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows, err = s.db.QueryContext(ctx, `SELECT e.season,e.number,e.title,e.overview,e.aired,e.air_at,e.runtime,e.wanted,e.note,e.misses,e.aside,e.pinned,e.searched_at,e.next_at,e.link,
+		COALESCE(c.service,''),COALESCE(c.title,''),COALESCE(c.hash,''),COALESCE(c.size,0),COALESCE(c.score,0),COALESCE(c.points,'[]'),COALESCE(c.manual,0),COALESCE(c.linked_at,0),COALESCE(c.target,''),COALESCE(c.health,''),COALESCE(c.trouble,''),COALESCE(c.ok_at,0)
+		FROM episodes e LEFT JOIN episode_copies c ON c.show_id=e.show_id AND c.season=e.season AND c.number=e.number AND c.current=1
+		WHERE e.show_id=? ORDER BY e.season,e.number`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	now := s.Now().Unix()
+	for rows.Next() {
+		e, c := &Episode{}, &Copy{}
+		var points string
+		if err := rows.Scan(&e.Season, &e.Number, &e.Title, &e.Overview, &e.Aired, &e.AirAt, &e.Runtime, &e.Wanted, &e.Note, &e.misses, &e.Aside, &e.Pinned, &e.Searched, &e.Next, &e.link,
+			&c.Service, &c.Title, &c.Hash, &c.Size, &c.Score, &points, &c.Manual, &c.LinkedAt, &c.target, &c.Health, &c.Trouble, &c.ReadAt); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(points), &c.Points); err != nil {
+			return nil, err
+		}
+		switch {
+		case e.link != "":
+			e.Status, e.Copy = "ready", c
+		case !e.Wanted:
+			e.Status = "skipped"
+		case e.Aside:
+			e.Status = "old"
+		case e.AirAt == 0 || e.AirAt > now:
+			e.Status = "unaired"
+		default:
+			e.Status = "missing"
+		}
+		if x := byNumber[e.Season]; x != nil {
+			x.Episodes = append(x.Episodes, e)
+		}
+	}
+	return out, rows.Err()
+}
+
+func (s *Service) ShowDetails(ctx context.Context, id string) (*ShowDetails, error) {
+	x, err := s.show(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	d := &ShowDetails{Show: x}
+	s.mu.Lock()
+	d.Searching = s.whole[id]
+	if l, ok := s.looks[id]; ok {
+		d.Look = &l
+	}
+	s.mu.Unlock()
+	if d.Seasons, err = s.episodes(ctx, id); err != nil {
+		return nil, err
+	}
+	list, err := s.backups(ctx, "b.title_id=?", id)
+	if err != nil {
+		return nil, err
+	}
+	p, _, err := s.findProfile(ctx, d.Profile)
+	if err != nil {
+		return nil, err
+	}
+	d.Target = p.Target
+	byRef := map[release.Ref][]*Backup{}
+	for _, b := range list {
+		byRef[b.ref] = append(byRef[b.ref], b)
+	}
+	for _, x := range d.Seasons {
+		for _, e := range x.Episodes {
+			if e.Copy == nil {
+				continue
+			}
+			e.Better = short(e.Copy, p) && e.Status != "old"
+			e.Backups = byRef[e.ref()]
+			for _, b := range e.Backups {
+				b.Same = b.hash == e.Copy.Hash
+			}
+		}
+	}
+	return d, nil
+}
+
+// ShowResult is a release from the latest search of a season or episode.
+type ShowResult struct {
+	Result
+	Covers string `json:"covers"`
+}
+
+// ShowResults returns the latest search of one episode, or of a whole season when number is 0.
+func (s *Service) ShowResults(ctx context.Context, id string, season, number int) ([]ShowResult, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT hash,title,indexer,size,score,points,service,reason,covers,untried FROM episode_results WHERE show_id=? AND season=? AND number=? ORDER BY place", id, season, number)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []ShowResult{}
+	for rows.Next() {
+		var r ShowResult
+		var points string
+		if err := rows.Scan(&r.Hash, &r.Title, &r.Indexer, &r.Size, &r.Score, &points, &r.Service, &r.Reason, &r.Covers, &r.Untried); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(points), &r.Points); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// SeasonResultsFor lists what the latest search of a season found that includes one episode.
+func (s *Service) SeasonResultsFor(ctx context.Context, id string, season, number int) ([]ShowResult, error) {
+	x, err := s.show(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	all, err := s.episodes(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	list, err := s.ShowResults(ctx, id, season, 0)
+	if err != nil {
+		return nil, err
+	}
+	series := s.series(x, all)
+	return slices.DeleteFunc(list, func(r ShowResult) bool {
+		return !slices.Contains(series.Holds(r.Title), release.Ref{Season: season, Number: number})
+	}), nil
+}
+
+type FoundShow struct {
+	adapter.Show
+	ID string `json:"id,omitempty"`
+}
+
+func (s *Service) haveShows(ctx context.Context, list []adapter.Show) ([]FoundShow, error) {
+	out := []FoundShow{}
+	for _, x := range list {
+		f := FoundShow{Show: x}
+		if err := s.db.QueryRowContext(ctx, "SELECT id FROM shows WHERE tmdb_id=?", x.TMDB).Scan(&f.ID); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+		out = append(out, f)
+	}
+	return out, nil
+}
+
+func (s *Service) LookupShows(ctx context.Context, query string) ([]FoundShow, error) {
+	query = strings.TrimSpace(query)
+	if query == "" || len(query) > 200 {
+		return []FoundShow{}, nil
+	}
+	meta, err := s.metadata(ctx)
+	if err != nil {
+		return nil, err
+	}
+	list, err := meta.SearchShows(ctx, query)
+	if err != nil {
+		return nil, explain(err)
+	}
+	return s.haveShows(ctx, list)
+}
+
+func (s *Service) RelatedShows(ctx context.Context, id string) ([]FoundShow, error) {
+	x, err := s.show(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	key := -x.Info.TMDB // movies use the positive numbers
+	s.mu.Lock()
+	l, ok := s.related[key]
+	s.mu.Unlock()
+	if !ok || s.Now().Sub(l.at) > 12*time.Hour {
+		meta, err := s.metadata(ctx)
+		if err != nil {
+			return nil, err
+		}
+		l = lists{at: s.Now()}
+		if l.shows, err = meta.RecommendedShows(ctx, x.Info.TMDB); err != nil {
+			return nil, explain(err)
+		}
+		s.mu.Lock()
+		if len(s.related) >= 500 {
+			clear(s.related)
+		}
+		s.related[key] = l
+		s.mu.Unlock()
+	}
+	return s.haveShows(ctx, l.shows)
+}
+
+// fetchShow gets a show with its episodes, and notes other shows of the same name.
+func (s *Service) fetchShow(ctx context.Context, meta adapter.MetadataSource, tmdb int) (*adapter.Show, []*Episode, error) {
+	info, list, err := meta.Show(ctx, tmdb)
+	if err != nil || info == nil || info.Title == "" {
+		return nil, nil, err
+	}
+	same, err := meta.SearchShows(ctx, info.Title)
+	if err != nil {
+		return nil, nil, err
+	}
+	info.Leading = true
+	for _, x := range same {
+		if x.TMDB != info.TMDB && release.Key(x.Title) == release.Key(info.Title) {
+			n := &adapter.Namesake{Year: x.Year, Votes: x.Votes, First: x.First}
+			if len(info.Namesakes) < 10 { // a very common name isn't worth more questions
+				if n, err = meta.Namesake(ctx, x.TMDB); err != nil {
+					return nil, nil, err
+				} else if n == nil {
+					continue
+				}
+			}
+			info.Namesakes = append(info.Namesakes, *n)
+			info.Leading = info.Leading && info.Votes >= x.Votes
+		}
+	}
+	var times map[[2]int]tvmaze.Airing
+	if s.Times != nil {
+		if times, err = s.Times(ctx, info.TVDB, info.IMDB); err != nil {
+			s.log.Warn("could not get air times, so dates are used", "error", err)
+		}
+	}
+	out := []*Episode{}
+	for _, e := range list {
+		x := &Episode{Season: e.Season, Number: e.Number, Title: e.Title, Overview: e.Overview, Aired: e.Aired, Runtime: e.Runtime}
+		x.AirAt = airs(e, times[[2]int{e.Season, e.Number}], info.Runtime)
+		out = append(out, x)
+	}
+	return info, out, nil
+}
+
+// airs works out when an episode has finished airing. With only a date, it waits until that day
+// is over in the Americas, because the evening's broadcasts come last.
+func airs(e adapter.Episode, a tvmaze.Airing, runtime int) int64 {
+	d, err := time.Parse(day, e.Aired)
+	if err != nil {
+		return 0
+	}
+	// The two sites sometimes number episodes differently, so the dates have to agree.
+	if gap := a.Starts.Sub(d); !a.Starts.IsZero() && gap > -36*time.Hour && gap < 60*time.Hour {
+		for _, n := range []int{a.Runtime, e.Runtime, runtime, 60} {
+			if n > 0 {
+				return a.Starts.Add(time.Duration(n) * time.Minute).Unix()
+			}
+		}
+	}
+	return d.Add(30 * time.Hour).Unix()
+}
+
+// NewShow is what a person chooses when adding a show.
+type NewShow struct {
+	TMDB    int    `json:"tmdbId"`
+	Profile string `json:"profile"`
+	Get     string `json:"get"`  // all, new, first or latest
+	Keep    int    `json:"keep"` // or 0 for every episode
+}
+
+func (s *Service) AddShow(ctx context.Context, actor string, n NewShow) (*Show, error) {
+	if err := checkKeep(n.Keep); err != nil {
+		return nil, err
+	}
+	bad := integrations.FieldErrors{}
+	if _, ok, err := s.findProfile(ctx, n.Profile); err != nil {
+		return nil, err
+	} else if !ok {
+		bad["profile"] = "Choose a quality."
+	}
+	if !slices.Contains([]string{"all", "new", "first", "latest"}, n.Get) {
+		bad["get"] = "Choose which episodes to get."
+	}
+	if len(bad) > 0 {
+		return nil, bad
+	}
+	meta, err := s.metadata(ctx)
+	if err != nil {
+		return nil, err
+	}
+	info, list, err := s.fetchShow(ctx, meta, n.TMDB)
+	if err != nil {
+		return nil, explain(err)
+	}
+	if info == nil {
+		return nil, &Stop{"TMDB doesn't have that show any more."}
+	}
+	now, latest := s.Now().Unix(), 1
+	for _, e := range list {
+		if e.AirAt != 0 && e.AirAt <= now {
+			latest = max(latest, e.Season)
+		}
+	}
+	for _, e := range list {
+		switch n.Get {
+		case "all":
+			e.Wanted = e.Season > 0
+		case "new":
+			e.Wanted = e.Season > 0 && (e.AirAt == 0 || e.AirAt > now)
+		case "first":
+			e.Wanted = e.Season == 1
+		case "latest":
+			e.Wanted = e.Season >= latest
+		}
+	}
+	id := rand.Text()
+	data, _ := json.Marshal(info)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	r, err := tx.ExecContext(ctx, "INSERT INTO shows(id,tmdb_id,title,year,data,profile,kind,follow,keep,refreshed_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",
+		id, info.TMDB, info.Title, info.Year, string(data), n.Profile, release.KindOf(info), n.Get != "first", n.Keep, now, now)
+	if err != nil {
+		return nil, err
+	}
+	if n, _ := r.RowsAffected(); n == 0 {
+		return nil, &Stop{info.Title + " is already in your library."}
+	}
+	for _, e := range list {
+		if err := saveEpisode(ctx, tx, id, e); err != nil {
+			return nil, err
+		}
+	}
+	if err := events.AddFor(ctx, tx, id, actor, "show.added", info.Title, ""); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	if err := s.setAside(ctx, s.db, id); err != nil {
+		return nil, err
+	}
+	s.hub.Publish(ShowTopic)
+	if err := s.enqueueShow(ctx, showRequest{ID: id, Season: anySeason}, 5); err != nil {
+		return nil, err
+	}
+	return s.show(ctx, id)
+}
+
+// saveEpisode adds an episode or renews its details, leaving what the person chose alone.
+func saveEpisode(ctx context.Context, tx *sql.Tx, id string, e *Episode) error {
+	if _, err := tx.ExecContext(ctx, "INSERT INTO seasons(show_id,number) VALUES(?,?) ON CONFLICT DO NOTHING", id, e.Season); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO episodes(show_id,season,number,title,overview,aired,air_at,runtime,wanted) VALUES(?,?,?,?,?,?,?,?,?)
+		ON CONFLICT DO UPDATE SET title=excluded.title, overview=excluded.overview, aired=excluded.aired, runtime=excluded.runtime,
+		next_at=CASE WHEN air_at<>excluded.air_at AND link='' THEN 0 ELSE next_at END, air_at=excluded.air_at`,
+		id, e.Season, e.Number, e.Title, e.Overview, e.Aired, e.AirAt, e.Runtime, e.Wanted)
+	return err
+}
+
+// ShowChange holds only the choices being changed.
+type ShowChange struct {
+	Profile *string `json:"profile"`
+	Kind    *string `json:"kind"`
+	Follow  *bool   `json:"follow"`
+	Keep    *int    `json:"keep"`
+}
+
+func (s *Service) ChangeShow(ctx context.Context, actor, id string, c ShowChange) (*Show, error) {
+	x, err := s.show(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	set := func(action, detail, column string, v any) error {
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		if _, err := tx.ExecContext(ctx, "UPDATE shows SET "+column+"=? WHERE id=?", v, id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE episodes SET next_at=0 WHERE show_id=? AND link=''", id); err != nil {
+			return err
+		}
+		if err := events.AddFor(ctx, tx, id, actor, action, x.Info.Title, detail); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
+	if c.Profile != nil && *c.Profile != x.Profile {
+		p, ok, err := s.findProfile(ctx, *c.Profile)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return nil, integrations.FieldErrors{"profile": "Choose a quality."}
+		}
+		if err := set("movie.profile_changed", p.Name, "profile", p.ID); err != nil {
+			return nil, err
+		}
+	}
+	if c.Kind != nil && *c.Kind != x.Kind {
+		names := map[string]string{"standard": "season and episode", "daily": "date", "anime": "running number"}
+		if names[*c.Kind] == "" {
+			return nil, integrations.FieldErrors{"kind": "Choose how episodes are numbered."}
+		}
+		if err := set("show.kind_changed", names[*c.Kind], "kind", *c.Kind); err != nil {
+			return nil, err
+		}
+	}
+	if c.Keep != nil && *c.Keep != x.Keep {
+		if err := checkKeep(*c.Keep); err != nil {
+			return nil, err
+		}
+		if err := set("show.keep_changed", keepText(*c.Keep), "keep", *c.Keep); err != nil {
+			return nil, err
+		}
+	}
+	if c.Follow != nil && *c.Follow != x.Follow {
+		action := "show.unfollowed"
+		if *c.Follow {
+			action = "show.followed"
+		}
+		if err := set(action, "", "follow", *c.Follow); err != nil {
+			return nil, err
+		}
+	}
+	if err := s.setAside(ctx, s.db, id); err != nil {
+		return nil, err
+	}
+	s.hub.Publish(ShowTopic)
+	if err := s.enqueueShow(ctx, showRequest{ID: id, Season: anySeason}, 5); err != nil {
+		return nil, err
+	}
+	return s.show(ctx, id)
+}
+
+// Want chooses whether Cachearr should get an episode, or a whole season when number is 0.
+// Files that are already linked stay either way.
+func (s *Service) Want(ctx context.Context, actor, id string, season, number int, on bool) error {
+	x, err := s.show(ctx, id)
+	if err != nil {
+		return err
+	}
+	if number > 0 && x.Keep > 0 {
+		if err := s.setAside(ctx, s.db, id); err != nil {
+			return err
+		}
+		list, err := s.episodes(ctx, id)
+		if err != nil {
+			return err
+		}
+		for _, y := range list {
+			for _, e := range y.Episodes {
+				switch {
+				case e.Season != season || e.Number != number:
+				case on && e.Aside:
+					return s.pin(ctx, actor, x, e)
+				case !on && e.Pinned:
+					return s.unpin(ctx, actor, x, e)
+				}
+			}
+		}
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	// A season's own choice leaves episodes kept on purpose alone.
+	r, err := tx.ExecContext(ctx, `UPDATE episodes SET wanted=?1, pinned=pinned AND ?1, next_at=0, note=CASE WHEN link='' THEN '' ELSE note END
+		WHERE show_id=?2 AND season=?3 AND (?4=0 OR number=?4) AND wanted<>?1 AND (?1 OR pinned=0 OR ?5=0)`, on, id, season, number, x.Keep)
+	if err != nil {
+		return err
+	}
+	if n, _ := r.RowsAffected(); n == 0 {
+		return nil
+	}
+	action := "show.unwanted"
+	if on {
+		action = "show.wanted"
+	}
+	if err := events.AddAbout(ctx, tx, id, part(release.Ref{Season: season, Number: number}), actor, action, x.Info.Title, wantLabel(season, number)); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if err := s.setAside(ctx, s.db, id); err != nil {
+		return err
+	}
+	s.hub.Publish(ShowTopic)
+	if on {
+		return s.enqueueShow(ctx, showRequest{ID: id, Season: anySeason}, 5)
+	}
+	return nil
+}
+
+// RemoveShow takes a show out of the library, deleting only links and files Cachearr made.
+func (s *Service) RemoveShow(ctx context.Context, actor, id string) error {
+	ctx, release, err := s.claim(ctx, id, true)
+	if err != nil {
+		return err
+	}
+	defer release()
+	x, err := s.show(ctx, id)
+	if err != nil {
+		return err
+	}
+	list, err := s.episodes(ctx, id)
+	if err != nil {
+		return err
+	}
+	folders := map[string]bool{}
+	for _, season := range list {
+		for _, e := range season.Episodes {
+			if e.link == "" {
+				continue
+			}
+			if err := unlinkEpisode(e.link); err != nil {
+				s.log.Error("could not remove a link", "path", e.link, "error", err)
+				return &Stop{"Cachearr couldn't remove this show's links. Check that its folder can still be reached."}
+			}
+			folders[filepath.Dir(e.link)] = true
+		}
+	}
+	for f := range folders {
+		os.Remove(f) // only succeeds if it's empty
+	}
+	if x.folder != "" {
+		for _, n := range []string{"tvshow.nfo", "poster.jpg", "fanart.jpg"} {
+			os.Remove(filepath.Join(x.folder, n))
+		}
+		os.Remove(x.folder)
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, "DELETE FROM shows WHERE id=?", id); err != nil {
+		return err
+	}
+	if err := events.AddFor(ctx, tx, id, actor, "show.removed", x.Info.Title, ""); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.hub.Publish(ShowTopic)
+	if len(folders) > 0 {
+		s.tell(ctx, id, x.folder)
+	}
+	return nil
+}
+
+// unlinkEpisode removes a link and the details file beside it.
+func unlinkEpisode(link string) error {
+	if err := files.Unlink(link); err != nil {
+		return err
+	}
+	os.Remove(details(link))
+	return nil
+}
+
+func details(link string) string { return strings.TrimSuffix(link, filepath.Ext(link)) + ".nfo" }
+
+// showsDue queues shows with an episode whose search has come.
+func (s *Service) showsDue(ctx context.Context) error {
+	if err := s.setAside(ctx, s.db, ""); err != nil {
+		return err
+	}
+	now := s.Now().Unix()
+	rows, err := s.db.QueryContext(ctx, "SELECT show_id FROM episodes WHERE wanted=1 AND aside=0 AND link='' AND air_at<>0 AND air_at<=? AND next_at<=? GROUP BY show_id ORDER BY MIN(next_at) LIMIT 20", now, now)
+	if err != nil {
+		return err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		ids = append(ids, id)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if err := s.enqueueShow(ctx, showRequest{ID: id, Season: anySeason}, 0); err != nil {
+			return err
+		}
+	}
+	// Put right anything a crash left marked as being worked on.
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	stuck, err := s.showList(ctx, "WHERE id IN (SELECT show_id FROM seasons WHERE working>=0)")
+	if err != nil {
+		return err
+	}
+	for _, x := range stuck {
+		if s.busy[x.ID] == nil {
+			if _, err := s.db.ExecContext(ctx, "UPDATE seasons SET working=-1, progress='' WHERE show_id=? AND working>=0", x.ID); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// refreshShows looks for new episodes and dates: twice a day for running shows, monthly for the rest.
+func (s *Service) refreshShows(ctx context.Context) error {
+	now := s.Now()
+	list, err := s.showList(ctx, "WHERE refreshed_at<? OR refreshed_at<? AND json_extract(data,'$.stage') NOT IN ('Ended','Canceled') ORDER BY refreshed_at LIMIT 40", now.AddDate(0, 0, -30).Unix(), now.Add(-12*time.Hour).Unix())
+	if err != nil || len(list) == 0 {
+		return err
+	}
+	meta, err := s.metadata(ctx)
+	if err != nil {
+		return nil // no TMDB key, so nothing to do
+	}
+	for _, x := range list {
+		if err := s.renewShow(ctx, meta, x.ID); err != nil && !errors.Is(err, ErrNotFound) {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Service) renewShow(ctx context.Context, meta adapter.MetadataSource, id string) error {
+	ctx, done, err := s.claim(ctx, id, false)
+	if err != nil {
+		return err
+	}
+	defer done()
+	x, err := s.show(ctx, id)
+	if err != nil {
+		return err
+	}
+	info, list, err := s.fetchShow(ctx, meta, x.Info.TMDB)
+	if err != nil {
+		return err
+	}
+	now := s.Now().Unix()
+	if info == nil { // gone from TMDB: keep what's there
+		_, err := s.db.ExecContext(ctx, "UPDATE shows SET refreshed_at=? WHERE id=?", now, id)
+		return err
+	}
+	data, _ := json.Marshal(info)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	r, err := tx.ExecContext(ctx, "UPDATE shows SET data=?, title=?, year=?, refreshed_at=? WHERE id=?", string(data), info.Title, info.Year, now, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := r.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	// Episodes TMDB dropped go, unless they have a file. An empty answer is taken for a mistake.
+	if len(list) > 0 {
+		keep := make([]string, len(list))
+		for n, e := range list {
+			keep[n] = fmt.Sprintf("%d.%d", e.Season, e.Number)
+			e.Wanted = x.Follow && e.Season > 0
+			if err := saveEpisode(ctx, tx, id, e); err != nil {
+				return err
+			}
+		}
+		b, _ := json.Marshal(keep)
+		if _, err := tx.ExecContext(ctx, "DELETE FROM episodes WHERE show_id=? AND link='' AND season||'.'||number NOT IN (SELECT value FROM json_each(?))", id, string(b)); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM seasons WHERE show_id=?1 AND number NOT IN (SELECT season FROM episodes WHERE show_id=?1)", id); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.hub.Publish(ShowTopic)
+	if changed := fmt.Sprint(*info) != fmt.Sprint(x.Info); changed && x.folder != "" {
+		x.Info = *info
+		s.dressShow(ctx, x)
+	}
+	return nil
+}

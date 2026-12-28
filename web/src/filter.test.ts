@@ -1,0 +1,70 @@
+import { expect, test } from "vitest";
+import { anyRelease, apply, extras, none, type Entry, has, inOrder, pick, providers } from "./filter";
+
+const entry = (title: string, x: Partial<Entry> = {}): Entry => ({ id: title, title, names: [], year: 2000, minutes: 100, genres: [], rating: "", votes: 0, status: "missing", added: 0, addedBy: "sam", ...x });
+const file = { service: "TorBox", resolution: 2160, hdr: true, size: 54e9, score: 95, manual: false };
+const list = [
+  entry("X-Men", { genres: ["Action", "Science Fiction"], minutes: 104, status: "ready", file, added: 3 }),
+  entry("The Matrix", { year: 1999, genres: ["Action"], minutes: 136, status: "ready", file: { ...file, resolution: 1080, hdr: false, size: 9e9, score: 70, manual: true }, added: 1 }),
+  entry("Amélie", { year: 2001, names: ["Le Fabuleux Destin d'Amélie Poulain"], genres: ["Comedy"], minutes: 122, added: 2, addedBy: "alex" }),
+  entry("Someday", { year: 0, minutes: 0, status: "unreleased" }),
+];
+const find = (f: Partial<typeof none>) => apply(list, { ...none, ...f }).map((e) => e.title);
+
+test.each([
+  ["amelie", ["Amélie"]], ["xmen", ["X-Men"]], ["x men", ["X-Men"]], ["fabuleux", ["Amélie"]], ["action 1999", ["The Matrix"]], ["comedy", ["Amélie"]], ["zzz", []],
+])("search %s", (text, want) => expect(find({ text })).toEqual(want));
+
+test.each<[Partial<typeof none>, string[]]>([
+  [{ status: "ready" }, ["The Matrix", "X-Men"]], [{ status: "missing" }, ["Amélie"]], [{ status: "unreleased" }, ["Someday"]],
+  [{ genres: ["Comedy", "Science Fiction"] }, ["Amélie", "X-Men"]], [{ from: "2000" }, ["Amélie", "X-Men"]], [{ to: "1999" }, ["The Matrix"]],
+  [{ length: "medium" }, ["X-Men"]], [{ length: "short" }, []], [{ quality: "4k" }, ["X-Men"]], [{ hdr: "no" }, ["The Matrix"]], [{ size: "huge" }, ["X-Men"]],
+  [{ rating: "R" }, []], [{ service: "TorBox" }, ["The Matrix", "X-Men"]], [{ chosen: "hand" }, ["The Matrix"]], [{ by: "alex" }, ["Amélie"]],
+])("filter %j", (f, want) => expect(find(f)).toEqual(want));
+
+test("sorting", () => {
+  expect(find({})).toEqual(["Amélie", "The Matrix", "Someday", "X-Men"]);
+  expect(find({ sort: "added" })[0]).toBe("X-Men");
+  expect(find({ sort: "oldest" })).toEqual(["The Matrix", "X-Men", "Amélie", "Someday"]);
+  expect(find({ sort: "size" })[0]).toBe("X-Men");
+  expect(find({ sort: "score" }).slice(0, 2)).toEqual(["The Matrix", "X-Men"]);
+});
+test("counts filters in use", () => expect(extras({ ...none, text: "a", status: "ready", genres: ["A", "B"], from: "1990", to: "2000" })).toBe(3));
+
+test("sorts seasons with the specials last", () => {
+  const list = [0, 1, 2, 10].map((number) => ({ number }));
+  expect(inOrder(list, "down").map((x) => x.number)).toEqual([10, 2, 1, 0]);
+  expect(inOrder(list, "up").map((x) => x.number)).toEqual([1, 2, 10, 0]);
+});
+
+test("searches history by any of its words", () => {
+  const line = "Cachearr linked Amélie Show. Season 2, episode 1: Amelie.S02E01.1080p on TorBox Dec 27";
+  expect(["", "torbox linked", "s02e01 1080P", "AMELIE", "season 2 episode 1"].every((q) => has(line, q))).toBe(true);
+  expect(has(line, "linked realdebrid")).toBe(false);
+});
+
+test("filters what a search found", () => {
+  const r = (title: string, service = "", untried = "", reason = "") => ({ title, indexer: "Site", service, untried, reason });
+  const list = [r("Film 2160p A", "TorBox"), r("Film 1080p B", "", "AllDebrid or Real-Debrid"), r("Film 720p C", "Real-Debrid"), r("Film 1080p D"), r("Film CAM", "TorBox", "", "This is a camera recording.")];
+  const names = (f: Partial<typeof anyRelease>) => pick(list, { ...anyRelease, ...f }).map((x) => x.title.at(-1)).join("");
+  expect(providers(list)).toEqual(["AllDebrid", "Real-Debrid", "TorBox"]);
+  expect(names({})).toBe("ABCD");
+  expect(names({ provider: "Real-Debrid" })).toBe("BC");
+  expect(names({ provider: "TorBox" })).toBe("A");
+  expect(names({ provider: "TorBox", state: "all" })).toBe("AM");
+  expect([names({ state: "cached" }), names({ state: "untried" }), names({ state: "uncached" }), names({ state: "rejected" })]).toEqual(["AC", "B", "D", "M"]);
+  expect([names({ quality: "4k" }), names({ quality: "1080p" }), names({ quality: "other", state: "all" })]).toEqual(["A", "BD", "M"]);
+  expect(names({ text: "film b" })).toBe("B");
+});
+
+test("finds titles with a broken file, which also count as ready", () => {
+  const list = [entry("A", { status: "ready", broken: true }), entry("B", { status: "ready" }), entry("C")];
+  expect(apply(list, { ...none, status: "broken" }).map((e) => e.title)).toEqual(["A"]);
+  expect(apply(list, { ...none, status: "ready" }).map((e) => e.title)).toEqual(["A", "B"]);
+});
+
+test("finds titles whose file could be better", () => {
+  const list = [entry("A", { status: "ready", better: true }), entry("B", { status: "ready" })];
+  expect(apply(list, { ...none, status: "better" }).map((e) => e.title)).toEqual(["A"]);
+  expect(apply(list, { ...none, status: "ready" })).toHaveLength(2);
+});

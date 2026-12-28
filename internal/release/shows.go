@@ -1,0 +1,522 @@
+package release
+
+import (
+	"fmt"
+	"path"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+
+	"cachearr/internal/adapter"
+)
+
+// Ref points at one episode. Season 0 holds the specials.
+type Ref struct{ Season, Number int }
+
+func (r Ref) Compare(o Ref) int {
+	if r.Season != o.Season {
+		return r.Season - o.Season
+	}
+	return r.Number - o.Number
+}
+
+// Slot is an episode as far as matching names is concerned.
+type Slot struct {
+	Ref
+	Date    string // when it aired, YYYY-MM-DD
+	Runtime int
+	Aired   bool
+	running int // its place counted over all seasons, as anime releases do
+}
+
+// Series is a show together with its episodes.
+type Series struct {
+	*adapter.Show
+	Kind  string // standard, daily or anime
+	Slots []Slot
+}
+
+func NewSeries(show *adapter.Show, kind string, slots []Slot) *Series {
+	slots = slices.Clone(slots)
+	slices.SortFunc(slots, func(a, b Slot) int { return a.Compare(b.Ref) })
+	n := 0
+	for i := range slots {
+		if slots[i].Season > 0 {
+			n++
+			slots[i].running = n
+		}
+	}
+	return &Series{show, kind, slots}
+}
+
+func (s *Series) slot(r Ref) *Slot {
+	for i := range s.Slots {
+		if s.Slots[i].Ref == r {
+			return &s.Slots[i]
+		}
+	}
+	return nil
+}
+
+// Running is an episode's place counted over all seasons, or 0 for a special.
+func (s *Series) Running(r Ref) int {
+	if x := s.slot(r); x != nil {
+		return x.running
+	}
+	return 0
+}
+
+// Numbers is what a name says about which episodes it holds.
+type Numbers struct {
+	Season   int
+	Episodes []int  // of that season
+	Seasons  []int  // whole seasons
+	Date     string // YYYY-MM-DD
+	Running  []int  // counted over all seasons, or of a season stated elsewhere
+	Whole    bool   // the complete show
+}
+
+func (n Numbers) none() bool {
+	return len(n.Episodes) == 0 && len(n.Seasons) == 0 && n.Date == "" && len(n.Running) == 0 && !n.Whole
+}
+
+var (
+	sxe      = re(`\bs(\d{1,4}) ?-? ?e(\d{1,4})((?: ?-? ?e\d{1,4})+|-\d{1,3}\b)?`)
+	spelled  = re(`\bseason ?(\d{1,2}),? ?-? ?episodes? ?(\d{1,3})(-\d{1,3}\b)?`)
+	cross    = re(`\b(\d{1,2})x(\d{2,3})(-(?:\d{1,2}x)?\d{2,3})?\b`)
+	dashed   = re(`\bs(\d{1,2}) - (\d{1,3})(?:v\d)?\b`)
+	dated    = re(`\b((?:19|20)\d\d)[ -](0[1-9]|1[0-2])[ -](0[1-9]|[12]\d|3[01])\b`)
+	seasons  = re(`\b(?:s(\d{1,2}) ?(?:-|to) ?s(\d{1,2})|s(\d{1,2})-(\d{1,2})|(?:seasons?|series) ?(\d{1,2}) ?(?:-|to|&|and|thru) ?(?:season ?)?(\d{1,2}))\b`)
+	season   = re(`\b(?:s|season ?|series ?)(\d{1,4})\b`)
+	batch    = re(`[ \[(](\d{1,4}) ?[-~] ?(\d{1,4})(?:[ \])]|$)`)
+	running  = re(`(?: - | #| ep? ?| episode )(\d{1,4})(?:v\d)?(?:[ \[(]|$)`)
+	bare     = re(` (\d{2,4})(?:v\d)? ?[\[(]`)
+	complete = re(`\b(?:the )?complete\b`)
+	firstTag = re(tag.String()[4:] + `|\b(hdr|hdr10|dv|dovi|bd|bdrip|dts|ddp?a? ?[257] [01]|atmos|repack|proper)\b`)
+	digits   = re(`\d+`)
+	lastYear = re(`^(.*\S)[\s\[(]+((?:19|20)\d\d)[\s\])]*$`)
+	country  = re(`^(.*\S)[\s\[(]+(us|usa|uk|gb|au|nz|ca|ie|jp|kr)[\s\])]*$`)
+	leading  = re(`^(\d{1,3})(?:\b|v\d)`)
+	named    = re(`\b(?:e|ep|episode) ?(\d{1,3})\b`)
+	sample   = re(`\bsample\b`)
+	bonus    = re(`\b(trailer|featurette|bonus|extras?|behind the scenes|ncop\d*|nced\d*)\b`)
+	aside    = re(`^(samples?|trailers?|featurettes?|bonus|extras?|behind the scenes)$`)
+)
+
+// span lists a to b. Backward or very long spans aren't really spans, so only a counts.
+func span(a, b int) []int {
+	if b <= a || b-a > 400 {
+		return []int{a}
+	}
+	out := []int{}
+	for ; a <= b; a++ {
+		out = append(out, a)
+	}
+	return out
+}
+
+func number(s string) int { n, _ := strconv.Atoi(s); return n }
+
+// numbering finds the episode numbers in a name, and where in it they are.
+func numbering(flat string) (n Numbers, start, end int) {
+	group := func(m []int, i int) string {
+		if m[2*i] < 0 {
+			return ""
+		}
+		return flat[m[2*i]:m[2*i+1]]
+	}
+	for _, r := range []struct {
+		re   func(string) []int
+		more bool
+	}{{sxe.FindStringSubmatchIndex, true}, {spelled.FindStringSubmatchIndex, true}, {cross.FindStringSubmatchIndex, true}, {dashed.FindStringSubmatchIndex, false}} {
+		m := r.re(flat)
+		if m == nil || group(m, 2) == "264" || group(m, 2) == "265" { // "DD5.1x264" is a format
+			continue
+		}
+		n.Season = number(group(m, 1))
+		from, to := number(group(m, 2)), 0
+		if r.more {
+			if all := digits.FindAllString(group(m, 3), -1); len(all) > 0 {
+				to = number(all[len(all)-1])
+			}
+		}
+		n.Episodes = span(from, to)
+		if d := dated.FindStringSubmatch(flat); d != nil {
+			n.Date = d[1] + "-" + d[2] + "-" + d[3]
+		}
+		return n, m[0], m[1]
+	}
+	if m := dated.FindStringSubmatchIndex(flat); m != nil && m[0] > 0 {
+		n.Date = group(m, 1) + "-" + group(m, 2) + "-" + group(m, 3)
+		return n, m[0], m[1]
+	}
+	if m := seasons.FindStringSubmatchIndex(flat); m != nil {
+		for i := 1; i < 6; i += 2 {
+			if a := group(m, i); a != "" {
+				n.Seasons = span(number(a), number(group(m, i+1)))
+			}
+		}
+		return n, m[0], m[1]
+	}
+	if m := season.FindStringSubmatchIndex(flat); m != nil && m[0] > 0 {
+		n.Seasons = []int{number(group(m, 1))}
+		return n, m[0], m[1]
+	}
+	notYear := func(s string) bool { v := number(s); return v < 1900 || v > 2100 }
+	if m := batch.FindStringSubmatchIndex(flat); m != nil && m[0] > 0 && notYear(group(m, 1)) && number(group(m, 2)) > number(group(m, 1)) {
+		n.Running = span(number(group(m, 1)), number(group(m, 2)))
+		return n, m[0], m[1]
+	}
+	for _, r := range []func(string) []int{running.FindStringSubmatchIndex, bare.FindStringSubmatchIndex} {
+		if m := r(flat); m != nil && m[0] > 0 && notYear(group(m, 1)) {
+			n.Running = []int{number(group(m, 1))}
+			return n, m[0], m[1]
+		}
+	}
+	if m := complete.FindStringIndex(flat); m != nil && m[0] > 0 {
+		n.Whole = true
+		return n, m[0], m[1]
+	}
+	return n, len(flat), len(flat)
+}
+
+// ParseShow reads the name of an episode, a season or a whole show.
+func ParseShow(name string) (Info, Numbers) {
+	raw, flat := tidy(name)
+	n, start, end := numbering(flat)
+	i := Info{TV: true}
+	if n.none() {
+		if m := tag.FindStringIndex(flat); m != nil && m[0] > 0 {
+			start, end = m[0], m[0]
+		}
+	}
+	i.Title = strings.Trim(spaces.ReplaceAllString(flat[:start], " "), " -([{")
+	if m := lastYear.FindStringSubmatch(i.Title); m != nil {
+		i.Year = number(m[2])
+	}
+	// A single episode's own title comes next. It can hold any word, so tags count only after it.
+	rest := flat[end:]
+	spoken := early(flat[:start])
+	if m := firstTag.FindStringIndex(rest); m != nil && (len(n.Episodes) > 0 || n.Date != "") {
+		before := strings.Fields(strings.Trim(rest[:m[0]], " -[("))
+		rest = rest[m[0]:]
+		for len(before) > 0 && shouted(before[len(before)-1]) {
+			spoken += " " + before[len(before)-1]
+			before = before[:len(before)-1]
+		}
+	}
+	i.read(rest, spoken, raw)
+	return i, n
+}
+
+// shouted recognizes a language or "MULTi" written the way release names do, mostly in capitals.
+func shouted(w string) bool {
+	up, all := 0, 0
+	for _, r := range w {
+		if unicode.IsLetter(r) {
+			all++
+			if unicode.IsUpper(r) {
+				up++
+			}
+		}
+	}
+	if all < 3 || up*2 < all {
+		return false
+	}
+	return multi.MatchString(w) || slices.ContainsFunc(langRules, func(l rule) bool { return l.re.MatchString(w) })
+}
+
+// covers lists the episodes a name's numbers stand for.
+func (s *Series) covers(n Numbers) []Ref {
+	var out []Ref
+	add := func(ok func(Slot) bool) {
+		for _, x := range s.Slots {
+			if ok(x) {
+				out = append(out, x.Ref)
+			}
+		}
+	}
+	if s.Kind == "daily" && n.Date != "" { // sites number these differently, so a date is surer
+		add(func(x Slot) bool { return x.Season > 0 && x.Date == n.Date })
+		if len(out) > 0 {
+			return out
+		}
+	}
+	switch {
+	case len(n.Episodes) > 0:
+		add(func(x Slot) bool { return x.Season == n.Season && slices.Contains(n.Episodes, x.Number) })
+		if len(out) == 0 && s.Kind == "anime" && n.Season == 1 { // all counted as one season
+			add(func(x Slot) bool { return x.running > 0 && slices.Contains(n.Episodes, x.running) })
+		}
+	case n.Date != "":
+		add(func(x Slot) bool { return x.Date == n.Date })
+	case len(n.Seasons) > 0:
+		add(func(x Slot) bool { return slices.Contains(n.Seasons, x.Season) })
+	case len(n.Running) > 0:
+		if s.Kind == "anime" || !slices.ContainsFunc(s.Slots, func(x Slot) bool { return x.Season > 1 }) {
+			add(func(x Slot) bool { return x.running > 0 && slices.Contains(n.Running, x.running) })
+		}
+	case n.Whole:
+		add(func(x Slot) bool { return x.Season > 0 })
+	}
+	return out
+}
+
+// Holds lists the episodes a release has, going by its name.
+func (s *Series) Holds(title string) []Ref {
+	_, n := ParseShow(title)
+	return s.covers(n)
+}
+
+func sameCountry(code string, of []string) bool {
+	code = map[string]string{"USA": "US", "UK": "GB"}[strings.ToUpper(code)] + strings.ToUpper(code)
+	return slices.ContainsFunc(of, func(c string) bool { return strings.HasPrefix(code, c) })
+}
+
+// named checks the title, and how sure it is that this isn't another show of the same name.
+func (s *Series) named(i Info, sameID bool) (why string, unsure bool) {
+	mine := map[string]bool{}
+	for _, t := range append([]string{s.Title, s.Original, s.Romaji}, s.Aliases...) {
+		if k := Key(t); k != "" {
+			mine[k] = true
+		}
+	}
+	hit := func(x Info) bool { return slices.ContainsFunc(x.titles(), func(k string) bool { return mine[k] }) }
+	title, from := i.Title, ""
+	short := title
+	if m := lastYear.FindStringSubmatch(title); m != nil {
+		short = m[1]
+	}
+	if m := country.FindStringSubmatch(short); m != nil {
+		short, from = m[1], m[2]
+	}
+	noYear := title
+	if m := lastYear.FindStringSubmatch(title); m != nil {
+		noYear = m[1]
+	}
+	switch {
+	case hit(Info{Title: title}): // the year or country is part of its own title
+		if short == title && len(s.Namesakes) > 0 && !sameID {
+			return "", true
+		}
+		return "", false
+	case hit(Info{Title: noYear}):
+	case from != "" && hit(Info{Title: short}):
+		if !sameCountry(from, s.Countries) && !sameID {
+			return "This is the " + strings.ToUpper(from) + " show of the same name.", false
+		}
+	default:
+		return "The title doesn't match.", false
+	}
+	if i.Year != 0 && (i.Year < s.Year-1 || i.Year > s.Year+1) && !sameID {
+		return fmt.Sprintf("This is the %d show, not the %d one.", i.Year, s.Year), false
+	}
+	return "", false
+}
+
+const namesakePoints = 15
+
+// Judge checks a release against the show and scores it. It also returns the episodes it holds.
+func (s *Series) Judge(r adapter.Release, p Profile, languages []string) (Verdict, []Ref) {
+	i, n := ParseShow(r.Title)
+	v := Verdict{Info: i}
+	refs := s.covers(n)
+	aired, minutes := 0, 0
+	for _, ref := range refs {
+		if x := s.slot(ref); x.Aired {
+			aired++
+			minutes += or0(x.Runtime, s.Runtime)
+		}
+	}
+	each := r.Size / int64(max(aired, 1)) // limits and sizes are per episode, so season packs are treated fairly
+	runtime := minutes / max(aired, 1)
+	sameID := s.TMDB > 0 && r.TMDB == s.TMDB || s.TVDB > 0 && r.TVDB == s.TVDB || r.IMDB > 0 && fmt.Sprintf("tt%07d", r.IMDB) == s.IMDB
+	why, unsure := s.named(i, sameID)
+	var rivals []adapter.Namesake
+	if unsure {
+		rivals = s.rivals(n)
+	}
+	bigger := -1
+	if !s.Leading {
+		bigger = slices.IndexFunc(rivals, func(x adapter.Namesake) bool { return x.Votes > s.Votes })
+	}
+	switch {
+	case r.TVDB > 0 && s.TVDB > 0 && r.TVDB != s.TVDB:
+		v.Rejected = "The indexer says this is a different show."
+	case why != "":
+		v.Rejected = why
+	case bigger >= 0:
+		v.Rejected = "This could be " + sameName(rivals[bigger]) + ". The release doesn't say which one it is."
+	case n.none():
+		v.Rejected = "The name doesn't say which episode it is."
+	case len(refs) == 0:
+		v.Rejected = "These episode numbers don't match any on TMDB."
+	case aired == 0:
+		v.Rejected = "This episode hasn't aired yet, so it can't be real."
+	case i.ThreeD:
+		v.Rejected = "This is a 3D version."
+	case i.Disc:
+		v.Rejected = "This is a disc image, not separate video files."
+	case float64(each) > p.MaxGB*1e9:
+		v.Rejected = fmt.Sprintf("%s per episode is over this profile's %g GB limit.", Gigabytes(each), p.MaxGB)
+	case r.Size > 0 && runtime > 10 && float64(each)/1e6/float64(runtime) < 1:
+		v.Rejected = "Too small to hold these episodes."
+	case !heard(i, s.Language, languages):
+		v.Rejected = foreign(i)
+	}
+	if v.Rejected == "" {
+		v.grade(each, runtime, p)
+	}
+	if v.Rejected == "" && len(rivals) > 0 {
+		v.Points = append(v.Points, Point{"Title", "Could be " + sameName(rivals[0]), -namesakePoints, 0})
+	}
+	return v, refs
+}
+
+// Current scores a file that's already linked for an episode. Only the profile's own rules and
+// the language can count against it, since it's known to be the right episode. Each is its size
+// per episode, which the release's name says nothing about.
+func (s *Series) Current(title string, each int64, r Ref, p Profile, languages []string) Verdict {
+	i, _ := ParseShow(title)
+	v := Verdict{Info: i}
+	runtime := s.Runtime
+	if x := s.slot(r); x != nil {
+		runtime = or0(x.Runtime, runtime)
+	}
+	if float64(each) > p.MaxGB*1e9 {
+		v.Rejected = fmt.Sprintf("%s per episode is over this profile's %g GB limit.", Gigabytes(each), p.MaxGB)
+	} else if !heard(i, s.Language, languages) {
+		v.Rejected = foreign(i)
+	} else {
+		v.grade(each, runtime, p)
+	}
+	return v
+}
+
+func or0(n, def int) int {
+	if n > 0 {
+		return n
+	}
+	return def
+}
+
+// Files finds the video file for each episode in a release.
+func (s *Series) Files(files []adapter.File, title string) map[Ref]adapter.File {
+	_, whole := ParseShow(title)
+	out := map[Ref]adapter.File{}
+	var videos []adapter.File
+	for _, f := range files {
+		dir, file := path.Split(f.Name)
+		_, clean := tidy(file)
+		_, folder := tidy(path.Base(path.Clean("/" + dir)))
+		// An episode may well be called "The Trailer", so such words count only without a number.
+		n, _, _ := numbering(clean)
+		numbered := len(n.Episodes) > 0 || n.Date != ""
+		if isVideo(f.Name) && !sample.MatchString(clean) && !aside.MatchString(folder) && (numbered || !bonus.MatchString(clean)) {
+			videos = append(videos, f)
+		}
+	}
+	for _, f := range videos {
+		dir, file := path.Split(f.Name)
+		_, base := tidy(strings.TrimSuffix(file, path.Ext(file)))
+		n, _, _ := numbering(base)
+		// Without a season in the file's own name, the folder or the release says which it is.
+		of := 0
+		if len(whole.Seasons) == 1 {
+			of = whole.Seasons[0]
+		} else if len(whole.Episodes) > 0 {
+			of = whole.Season
+		}
+		for _, d := range strings.Split(strings.Trim(dir, "/"), "/") {
+			_, d = tidy(d)
+			if m := season.FindStringSubmatch(d); m != nil && !seasons.MatchString(d) {
+				of = number(m[1])
+			}
+		}
+		var refs []Ref
+		if len(n.Episodes) > 0 || n.Date != "" {
+			refs = s.covers(n)
+		} else {
+			at := n.Running
+			if len(at) == 0 {
+				for _, r := range []interface{ FindStringSubmatch(string) []string }{leading, named} {
+					if m := r.FindStringSubmatch(base); m != nil {
+						at = []int{number(m[1])}
+						break
+					}
+				}
+			}
+			if of > 0 && len(at) > 0 {
+				refs = s.covers(Numbers{Season: of, Episodes: at})
+			}
+			if len(refs) == 0 && len(at) > 0 {
+				refs = s.covers(Numbers{Running: at})
+			}
+		}
+		for _, r := range refs {
+			if old, ok := out[r]; !ok || f.Size > old.Size {
+				out[r] = f
+			}
+		}
+	}
+	// One video in a release that names its episodes needs no numbers of its own.
+	if len(out) == 0 && len(videos) == 1 && (len(whole.Episodes) > 0 || whole.Date != "" || len(whole.Running) > 0) {
+		for _, r := range s.covers(whole) {
+			out[r] = videos[0]
+		}
+	}
+	return out
+}
+
+// Label names a set of episodes briefly, as in "Season 1, episodes 1 to 8".
+func Label(refs []Ref) string {
+	refs = slices.Clone(refs)
+	slices.SortFunc(refs, Ref.Compare)
+	bySeason := map[int][]int{}
+	var order []int
+	for _, r := range refs {
+		if bySeason[r.Season] == nil {
+			order = append(order, r.Season)
+		}
+		bySeason[r.Season] = append(bySeason[r.Season], r.Number)
+	}
+	if len(order) == 0 {
+		return ""
+	}
+	if len(order) > 1 {
+		return fmt.Sprintf("%d episodes from %d seasons", len(refs), len(order))
+	}
+	name := fmt.Sprintf("Season %d", order[0])
+	if order[0] == 0 {
+		name = "Specials"
+	}
+	e := bySeason[order[0]]
+	switch {
+	case len(e) == 1:
+		return fmt.Sprintf("%s, episode %d", name, e[0])
+	case e[len(e)-1]-e[0] == len(e)-1:
+		return fmt.Sprintf("%s, episodes %d to %d", name, e[0], e[len(e)-1])
+	}
+	return fmt.Sprintf("%s, %d episodes", name, len(e))
+}
+
+// Kind guesses how a show's releases are numbered.
+func KindOf(s *adapter.Show) string {
+	switch {
+	case s.Language == "ja" && slices.Contains(s.Genres, "Animation"):
+		return "anime"
+	case s.Type == "Talk Show" || s.Type == "News":
+		return "daily"
+	}
+	return "standard"
+}
+
+// Dotted is a date as release names write it, for searching.
+func Dotted(date string) string {
+	if t, err := time.Parse("2006-01-02", date); err == nil {
+		return t.Format("2006 01 02")
+	}
+	return date
+}

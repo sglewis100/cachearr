@@ -1,0 +1,1038 @@
+package library
+
+import (
+	"context"
+	"encoding/json"
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"cachearr/internal/adapter"
+	"cachearr/internal/events"
+	"cachearr/internal/files"
+	"cachearr/internal/integrations"
+	"cachearr/internal/release"
+	"cachearr/internal/remote"
+)
+
+const (
+	tries      = 3  // cached releases to try in one search
+	betterBy   = 10 // points a new release must gain before it replaces a working one
+	keepListed = 100
+)
+
+type candidate struct {
+	lacks   string // the wanted episodes its files turned out not to have
+	r       adapter.Release
+	v       release.Verdict
+	service *integrations.Ready
+	untried []*integrations.Ready // where it may be cached, but only adding it will tell
+	score   int
+	refs    []release.Ref // the episodes in it, for shows
+	tried   bool
+}
+
+// tools are the services one search needs.
+type tools struct {
+	set      Settings
+	indexers []integrations.Ready
+	mounts   []adapter.Mounter
+	debrids  []integrations.Ready // those that can be asked what they have cached
+	blind    []integrations.Ready // those that can't
+	wanted   string               // the episodes being looked for, for releases set aside for some episodes only
+	failure  error                // why none of the first kind could be asked
+}
+
+func (s *Service) tools(ctx context.Context) (*tools, error) {
+	return s.toolsFor(ctx, s.Missing)
+}
+
+func (s *Service) toolsFor(ctx context.Context, lacking func(context.Context) (string, error)) (*tools, error) {
+	if msg, err := lacking(ctx); err != nil || msg != "" {
+		if err != nil {
+			return nil, err
+		}
+		return nil, &Stop{msg}
+	}
+	t := &tools{}
+	var err error
+	if t.set, err = s.Settings(ctx); err != nil {
+		return nil, err
+	}
+	if t.indexers, err = s.conn.Ready(ctx, adapter.Indexer); err != nil {
+		return nil, err
+	}
+	mounts, err := s.conn.Ready(ctx, adapter.Mount)
+	if err != nil {
+		return nil, err
+	}
+	for _, m := range mounts {
+		if x, ok := m.Service.(adapter.Mounter); ok {
+			t.mounts = append(t.mounts, x)
+		}
+	}
+	all, err := s.conn.Ready(ctx, adapter.Debrid)
+	for _, d := range all {
+		if t.mountFor(d.Type) == nil {
+			continue
+		}
+		if _, ok := d.Service.(adapter.CacheChecker); ok {
+			t.debrids = append(t.debrids, d)
+		} else {
+			t.blind = append(t.blind, d)
+		}
+	}
+	if len(t.debrids)+len(t.blind) == 0 || len(t.indexers) == 0 {
+		return nil, &Stop{"Some services aren't set up. Check the Services page."}
+	}
+	return t, err
+}
+
+// note shows progress on the movie's page.
+func (s *Service) note(ctx context.Context, id, text string) {
+	s.db.ExecContext(ctx, "UPDATE movies SET status='working', note=? WHERE id=?", text, id)
+	s.hub.Publish(Topic)
+}
+
+// settle ends a search that didn't change the linked file.
+func (s *Service) settle(ctx context.Context, m *Movie, note string, next time.Duration, miss bool) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	status, n, now := "wanted", 0, s.Now()
+	if m.link != "" {
+		status = "available"
+	}
+	if miss {
+		n = 1
+	}
+	_, err := s.db.ExecContext(ctx, "UPDATE movies SET status=?, note=?, misses=misses+?, next_at=? WHERE id=?",
+		status, note, n, now.Add(next).Unix(), m.ID)
+	s.hub.Publish(Topic)
+	return err
+}
+
+func (s *Service) search(ctx context.Context, q request) error {
+	if err := s.searchMovie(ctx, q); err != nil {
+		return err
+	}
+	if q.Actor == "" || q.Hash != "" || q.Fix != "" || q.Repair {
+		return nil
+	}
+	return s.alsoBackups(ctx, lookRequest{ID: q.ID, Season: anySeason})
+}
+
+func (s *Service) searchMovie(ctx context.Context, q request) error {
+	ctx, done, err := s.claim(ctx, q.ID, false)
+	if err != nil {
+		return err
+	}
+	defer done()
+	m, err := s.get(ctx, q.ID)
+	if err != nil {
+		return err
+	}
+	if q.Fix != "" {
+		if err := s.examine(ctx, q.Actor, m.ID, 0, 0, q.Fix); err != nil {
+			return s.ended(ctx, m, err)
+		}
+		q.Repair = true
+	}
+	if q.Repair {
+		c, err := s.current(ctx, m.ID)
+		if err != nil || c == nil || !c.bad() { // it works again, or was replaced
+			return err
+		}
+		if done, err := s.switchMovie(ctx, m, c.Hash); done || err != nil {
+			return s.ended(ctx, m, err)
+		}
+	} else if !q.Manual {
+		if m.link != "" {
+			return nil
+		}
+		set, err := s.Settings(ctx)
+		if err != nil {
+			return err
+		}
+		if status, note, next := s.plan(&m.Info, set); status == "waiting" {
+			_, err := s.db.ExecContext(ctx, "UPDATE movies SET status=?, note=?, next_at=? WHERE id=?", status, note, next, m.ID)
+			s.hub.Publish(Topic)
+			return err
+		}
+	}
+	return s.ended(ctx, m, s.run(ctx, m, q))
+}
+
+func (c *Copy) bad() bool { return c.Health == broken || c.Health == wrong }
+
+// ended explains a search that couldn't finish.
+func (s *Service) ended(ctx context.Context, m *Movie, err error) error {
+	var stop *Stop
+	var out *remote.Outage
+	switch {
+	case err == nil:
+		return nil
+	case errors.As(err, &stop):
+		return s.settle(ctx, m, stop.Message, time.Hour, false)
+	case errors.As(err, &out): // nobody's fault, so it isn't counted as a miss
+		if m.link != "" { // it already has a file, so nothing is retried by itself
+			return s.settle(ctx, m, out.Message+" The current file stays as it is. Try again in 15 minutes.", 0, false)
+		}
+		return s.settle(ctx, m, out.Message+" Cachearr will try again in 15 minutes.", 15*time.Minute, false)
+	}
+	s.settle(ctx, m, "Something went wrong. Cachearr will try again soon.", 15*time.Minute, false)
+	return err
+}
+
+func (s *Service) run(ctx context.Context, m *Movie, q request) error {
+	t, err := s.tools(ctx)
+	if err != nil {
+		return err
+	}
+	profile, _, err := s.findProfile(ctx, m.Profile)
+	if err != nil {
+		return err
+	}
+	s.note(ctx, m.ID, "Searching your indexers.")
+	list, err := s.find(ctx, t, m, profile)
+	if err != nil {
+		return err
+	}
+	if len(list) > 0 {
+		s.note(ctx, m.ID, "Checking what's cached.")
+	}
+	if err := s.checkCache(ctx, t, list, func(_ *candidate, files []adapter.File) string {
+		_, why := release.MainVideo(files, &m.Info)
+		return why
+	}); err != nil {
+		return err
+	}
+	sortCandidates(list)
+	// Only a search that got this far counts as one, whatever comes of it.
+	if _, err := s.db.ExecContext(ctx, "UPDATE movies SET searched_at=? WHERE id=?", s.Now().Unix(), m.ID); err != nil {
+		return err
+	}
+	defer func() { // saved last, so it includes why any attempt failed
+		if err := s.saveResults(context.WithoutCancel(ctx), m.ID, list); err != nil {
+			s.log.Error("could not save search results", "error", err)
+		}
+	}()
+	current, err := s.current(ctx, m.ID)
+	if err != nil {
+		return err
+	}
+	// A person may pick a release the rules turned down, as long as it's cached.
+	usable := []*candidate{}
+	for _, c := range list {
+		if c.ready() && (q.Hash == "" && c.v.Rejected == "" || q.Hash != "" && c.r.Hash == q.Hash) {
+			usable = append(usable, c)
+		}
+	}
+	slices.SortStableFunc(usable, func(a, b *candidate) int { return b.rank() - a.rank() })
+	if q.Hash != "" {
+		if len(usable) == 0 {
+			return &Stop{"That release is no longer cached."}
+		}
+	} else if works := current != nil && current.Health != wrong && files.Prove(ctx, m.link) == nil; !works && q.Upgrade {
+		return &remote.Outage{Message: "The current file can't be read right now."} // the health checks see to that
+	} else if works {
+		had, enough := len(usable), worth(current, &m.Info, profile)+betterBy
+		usable = slices.DeleteFunc(usable, func(c *candidate) bool { return c.r.Hash == current.Hash || c.hope() < enough })
+		if len(usable) == 0 {
+			note := "Nothing found is clearly better than the current file."
+			if had == 0 && !current.Manual && release.Judge(adapter.Release{Title: current.Title, Size: current.Size}, &m.Info, profile, []string{"en"}).Blocked {
+				note = "The current file is blocked by this movie's quality profile. It stays until something else suitable is cached."
+			}
+			return s.settle(ctx, m, note, 0, false)
+		}
+	}
+	if q.Hash == "" && current != nil && !current.bad() && len(usable) > 0 && s.holdMovie(ctx, m, q) {
+		return errPlaying
+	}
+	fails, misses, failed := 0, 0, 0
+	var trouble *remote.Outage
+	for n := 0; n < len(usable) && fails < tries; {
+		c := usable[n]
+		if !c.ready() || c.service == nil && misses >= t.budget() {
+			n++
+			continue
+		}
+		guess := c.guess()
+		if guess {
+			s.note(ctx, m.ID, "Trying a release on "+c.service.Name+".")
+		} else {
+			s.note(ctx, m.ID, "Getting it ready on "+c.service.Name+".")
+		}
+		err := s.take(ctx, t, m, c, q)
+		if err == nil {
+			return nil
+		}
+		if guess {
+			errors.As(err, &trouble)
+			if handled, err := s.guessed(ctx, c, err, list); err != nil && handled {
+				return err
+			} else if handled {
+				misses++
+				continue // the same release may be left to try elsewhere
+			}
+		}
+		n, fails, failed = n+1, fails+1, failed+1
+		if err := s.failed(ctx, c, err, m.ID, m.Info.Title); err != nil {
+			return err
+		}
+	}
+	if trouble == nil {
+		errors.As(t.failure, &trouble)
+	}
+	if trouble != nil && failed == 0 {
+		return trouble
+	}
+	if q.Hash != "" {
+		if usable[0].service == nil {
+			return &Stop{"That release isn't cached, so nothing changed."}
+		}
+		return &Stop{"That release didn't work, so nothing changed. " + usable[0].v.Rejected}
+	}
+	left := slices.ContainsFunc(usable, func(c *candidate) bool { return c.service == nil && len(c.untried) > 0 })
+	note := "Nothing found yet."
+	switch ok := slices.IndexFunc(list, func(c *candidate) bool { return c.v.Rejected == "" }); {
+	case failed > 0:
+		note = "The cached releases found didn't work."
+	case left:
+		note = "None of the releases tried so far are cached."
+	case ok >= 0:
+		note = "Releases exist, but none are cached yet."
+	case slices.ContainsFunc(list, func(c *candidate) bool { return c.v.Blocked }):
+		note = "The only suitable releases are blocked by this movie's quality profile."
+	case len(list) > 0:
+		note = "No suitable release found yet."
+	}
+	if current != nil && current.bad() {
+		return s.settle(ctx, m, note+" The current file stays until there's a replacement. Cachearr will keep looking.", 0, false)
+	}
+	if m.link != "" {
+		return s.settle(ctx, m, note+" The current file stays as it is.", 0, false)
+	}
+	pause := s.pause(m)
+	if left { // the rest get their turn soon
+		pause = min(pause, time.Hour)
+	}
+	return s.settle(ctx, m, note+" Cachearr will keep looking.", pause, true)
+}
+
+// failed keeps a release that didn't work from being tried again soon. Any other trouble is passed on.
+func (s *Service) failed(ctx context.Context, c *candidate, err error, id, title string) error {
+	var no *adapter.Refused
+	if !errors.As(err, &no) {
+		return err
+	}
+	c.v.Rejected = no.Message
+	if no.Broken {
+		if err := strike(ctx, s.db, c.service.Type, c.r.Hash, c.r.Title, no.Message, false, s.Now()); err != nil {
+			return err
+		}
+		return events.AddFor(ctx, s.db, id, events.System, "movie.release_failed", title, c.r.Title+": "+no.Message)
+	}
+	until := s.Now().Add(24 * time.Hour).Unix()
+	if no.Forever {
+		until = 0
+	}
+	if _, err := s.db.ExecContext(ctx, "INSERT INTO avoid(service,hash,until,reason,title,wanted) VALUES(?,?,?,?,?,?) ON CONFLICT DO UPDATE SET wanted=CASE WHEN until=0 OR strikes>0 THEN '' ELSE excluded.wanted END, until=CASE WHEN until=0 THEN 0 ELSE excluded.until END, reason=excluded.reason, title=excluded.title",
+		c.service.Type, c.r.Hash, until, no.Message, c.r.Title, c.lacks); err != nil {
+		return err
+	}
+	return events.AddFor(ctx, s.db, id, events.System, "movie.release_failed", title, c.r.Title+": "+no.Message)
+}
+
+// worth scores the current file by today's preferences, which may have changed since it was linked.
+func worth(c *Copy, m *adapter.Movie, p release.Profile) int {
+	v := release.Judge(adapter.Release{Title: c.Title, Size: c.Size}, m, p, []string{"en"})
+	if v.Rejected != "" && c.Manual {
+		return 100 // the person chose it knowingly
+	}
+	return v.Score() + 7
+}
+
+// pause spaces out searches: often for new movies, rarely for old ones that keep missing.
+func (s *Service) pause(m *Movie) time.Duration {
+	age := 365 * 24 * time.Hour
+	if t, err := time.Parse(day, ready(&m.Info, "digital")); err == nil {
+		age = s.Now().Sub(t)
+	}
+	switch {
+	case age < 14*24*time.Hour:
+		return 2 * time.Hour
+	case age < 90*24*time.Hour:
+		return 8 * time.Hour
+	}
+	return time.Duration(min(m.Misses+1, 7)) * 24 * time.Hour
+}
+
+func (s *Service) find(ctx context.Context, t *tools, m *Movie, p release.Profile) ([]*candidate, error) {
+	wrongs, err := s.wrongs(ctx, m.ID)
+	if err != nil {
+		return nil, err
+	}
+	list, err := s.gather(ctx, t, func(x adapter.IndexerService) ([]adapter.Release, error) { return x.SearchMovie(ctx, &m.Info) },
+		func(r adapter.Release) *candidate {
+			return &candidate{r: r, v: release.Judge(r, &m.Info, p, []string{"en"})}
+		})
+	for _, c := range list { // now that every hash is known
+		if wrongs[release.Ref{}][c.r.Hash] && c.v.Rejected == "" {
+			c.v.Rejected = reported
+		}
+	}
+	return list, err
+}
+
+// gather asks every indexer and judges what they offer.
+func (s *Service) gather(ctx context.Context, t *tools, ask func(adapter.IndexerService) ([]adapter.Release, error), judge func(adapter.Release) *candidate) ([]*candidate, error) {
+	var found []*candidate
+	var failure error
+	worked := false
+	for _, ix := range t.indexers {
+		svc, ok := ix.Service.(adapter.IndexerService)
+		if !ok {
+			continue
+		}
+		rs, err := ask(svc)
+		if err != nil {
+			failure = err
+			continue
+		}
+		worked = true
+		var mine []*candidate
+		for _, r := range rs {
+			mine = append(mine, judge(r))
+		}
+		slices.SortStableFunc(mine, func(a, b *candidate) int { return b.v.Score() - a.v.Score() })
+		// Ask for the hash only where it's missing and the release is otherwise wanted,
+		// or blocked by preference, since a person may still choose it.
+		var wg sync.WaitGroup
+		slots, left := make(chan struct{}, 5), 40
+		for _, c := range mine {
+			if c.r.Hash != "" || c.v.Rejected != "" && !c.v.Blocked || left == 0 {
+				continue
+			}
+			left--
+			wg.Go(func() {
+				slots <- struct{}{}
+				defer func() { <-slots }()
+				svc.Resolve(ctx, &c.r) // a failure leaves it without a hash, handled below
+			})
+		}
+		wg.Wait()
+		found = append(found, mine...)
+	}
+	if !worked && failure != nil {
+		return nil, failure
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	// The same torrent often comes from several indexers.
+	seen := map[string]bool{}
+	return slices.DeleteFunc(found, func(c *candidate) bool {
+		if c.v.Rejected == "" && c.r.Hash == "" {
+			c.v.Rejected = "The indexer didn't provide its details."
+		}
+		dup := c.r.Hash != "" && seen[c.r.Hash]
+		seen[c.r.Hash] = true
+		return dup
+	}), nil
+}
+
+// uncached outweighs every other factor together, so a release that can't play yet is always below zero.
+const uncached = -100
+
+// checkCache finds out where each release is cached. Fits says what is wrong with its files, if anything.
+func (s *Service) checkCache(ctx context.Context, t *tools, list []*candidate, fits func(*candidate, []adapter.File) string) error {
+	var hashes []string
+	for _, c := range list {
+		c.score = c.v.Score()
+		if c.r.Hash != "" {
+			hashes = append(hashes, c.r.Hash)
+		}
+	}
+	if len(hashes) == 0 {
+		return nil
+	}
+	count := map[*candidate]int{}
+	why := map[*candidate]string{} // what's wrong with it where it is cached
+	checked := 0
+	var failure error
+	for n := range t.debrids {
+		d := &t.debrids[n]
+		have, err := d.Service.(adapter.CacheChecker).Cached(ctx, hashes)
+		if err != nil {
+			failure = err
+			continue
+		}
+		checked++
+		avoid, err := s.avoided(ctx, t, d.Type)
+		if err != nil {
+			return err
+		}
+		for _, c := range list {
+			x, ok := have[c.r.Hash]
+			if !ok {
+				continue
+			}
+			no, bad := avoid[c.r.Hash]
+			if bad && no.forever {
+				why[c] = no.why
+				continue
+			}
+			if c.service == nil {
+				c.service = d
+			}
+			switch {
+			case c.v.Rejected != "":
+			case bad:
+				why[c] = no.why
+			default:
+				if len(x.Files) > 0 {
+					c.v.Rejected = fits(c, x.Files)
+				}
+				if c.v.Rejected == "" {
+					count[c]++
+				}
+			}
+		}
+	}
+	if checked == 0 && failure != nil {
+		if len(t.blind) == 0 {
+			return failure
+		}
+		t.failure = failure
+	}
+	for n := range t.blind {
+		d := &t.blind[n]
+		avoid, err := s.avoided(ctx, t, d.Type)
+		if err != nil {
+			return err
+		}
+		for _, c := range list {
+			if c.r.Hash == "" || count[c] > 0 {
+				continue
+			}
+			if no, bad := avoid[c.r.Hash]; !bad {
+				c.untried = append(c.untried, d)
+			} else if no.why != notCached && why[c] == "" {
+				why[c] = no.why
+			}
+		}
+	}
+	for c, no := range why {
+		switch {
+		case count[c] > 0:
+		case len(c.untried) > 0: // it failed on one service, but another may do
+			c.service = nil
+		case c.v.Rejected == "":
+			c.v.Rejected = no
+		}
+	}
+	for c, n := range count {
+		got := 7 * n / len(t.debrids)
+		c.v.Points = append(c.v.Points, release.Point{Label: "Availability", Value: fmt.Sprintf("Cached on %d of %d", n, len(t.debrids)), Got: got, Max: 7})
+		c.score = c.v.Score()
+	}
+	for _, c := range list {
+		if c.service != nil || c.v.Rejected != "" {
+			continue
+		}
+		p := release.Point{Label: "Availability", Value: "Not cached", Got: uncached, Max: 7}
+		if len(c.untried) > 0 {
+			p.Value, p.Got = "Not tried on "+names(c.untried)+" yet", 0
+		} else if checked < len(t.debrids) { // it may be cached on the service that didn't answer
+			p.Value, p.Got = "Couldn't check every service", 0
+		}
+		c.v.Points = append(c.v.Points, p)
+		c.score = c.v.Score()
+	}
+	return nil
+}
+
+type avoided struct {
+	why     string
+	forever bool
+}
+
+// avoided lists the releases not to use on a service. One whose files are broken on another service
+// is left out as well if both come through the same mount: it has only one path there.
+func (s *Service) avoided(ctx context.Context, t *tools, service string) (map[string]avoided, error) {
+	out := map[string]avoided{}
+	now := s.Now()
+	read := func(own bool, q string, args ...any) error {
+		rows, err := s.db.QueryContext(ctx, q, args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var h, wanted string
+			var a avoided
+			if err := rows.Scan(&h, &a.why, &a.forever, &wanted); err != nil {
+				return err
+			}
+			if wanted != "" && !covers(wanted, t.wanted) { // it may have what's needed now
+				continue
+			}
+			a.forever = a.forever && own
+			if old, ok := out[h]; !ok || a.forever && !old.forever {
+				out[h] = a
+			}
+		}
+		return rows.Err()
+	}
+	if err := read(true, "SELECT hash,reason,until=0,wanted FROM avoid WHERE service IN (?,?) AND (until=0 OR until>?)", service, everywhere, now.Unix()); err != nil {
+		return nil, err
+	}
+	for _, other := range t.shares(service) {
+		if err := read(false, "SELECT hash,reason,0,wanted FROM avoid WHERE service=? AND strikes>0 AND (until>? OR struck_at>?)", other, now.Unix(), now.AddDate(0, 0, -1).Unix()); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// covers reports whether a list of episodes made by part holds all of another such list.
+func covers(list, wanted string) bool {
+	for _, w := range strings.Fields(wanted) {
+		if !strings.Contains(list, " "+w+" ") {
+			return false
+		}
+	}
+	return strings.TrimSpace(wanted) != ""
+}
+
+// sortCandidates puts usable releases first, then uncached ones, then rejected ones.
+func sortCandidates(list []*candidate) {
+	rank := func(c *candidate) int {
+		switch {
+		case c.v.Rejected != "":
+			return 2
+		case c.service != nil:
+			return 0
+		}
+		return 1
+	}
+	slices.SortStableFunc(list, func(a, b *candidate) int {
+		if x := rank(a) - rank(b); x != 0 {
+			return x
+		}
+		if a.score != b.score { // an uncached release is far below an untried one
+			return b.score - a.score
+		}
+		return b.r.Seeders - a.r.Seeders
+	})
+}
+
+func (s *Service) saveResults(ctx context.Context, id string, list []*candidate) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, "DELETE FROM results WHERE movie_id=?", id); err != nil {
+		return err
+	}
+	for n, c := range list[:min(len(list), keepListed)] {
+		points, _ := json.Marshal(append([]release.Point{}, c.v.Points...))
+		service := ""
+		if c.service != nil {
+			service = c.service.Name
+		}
+		if _, err := tx.ExecContext(ctx, "INSERT INTO results(movie_id,place,hash,title,indexer,size,score,points,service,reason,untried) SELECT ?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM movies WHERE id=?)",
+			id, n, c.r.Hash, c.r.Title, c.r.Indexer, c.r.Size, c.score, string(points), service, c.v.Rejected, names(c.untried), id); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.hub.Publish(Topic)
+	return nil
+}
+
+// take adds a cached release, proves that it plays, and only then links it.
+func (s *Service) take(ctx context.Context, t *tools, m *Movie, c *candidate, q request) error {
+	dir, list, added, err := s.obtain(ctx, t, c)
+	if err != nil {
+		return err
+	}
+	f, why := release.MainVideo(list, &m.Info)
+	if why != "" {
+		return &adapter.Refused{Message: why}
+	}
+	target, size := filepath.Join(dir, f.Name), f.Size
+	if err := prove(ctx, target); err != nil {
+		return err
+	}
+	event := "movie.linked"
+	if q.Hash == "" && !q.Repair {
+		if old, err := s.current(ctx, m.ID); err != nil {
+			return err
+		} else if old != nil && !old.bad() && files.Prove(ctx, m.link) == nil {
+			if s.holdMovie(ctx, m, q) { // it may have been started in the meantime
+				return errPlaying
+			}
+			event = "movie.upgraded"
+		}
+	}
+	return s.place(ctx, t, m, c, target, size, added, q, event)
+}
+
+// place links a file that was just proven, and records it.
+func (s *Service) place(ctx context.Context, t *tools, m *Movie, c *candidate, target string, size int64, added bool, q request, event string) error {
+	keep := s.keepsBackups(ctx)
+	// From here on, finish even if the movie is being removed: a half-made link would be left behind.
+	outer := ctx
+	ctx, stop := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer stop()
+	if outer.Err() != nil {
+		return outer.Err()
+	}
+	old := m.link
+	if err := s.link(t.set, m, target); err != nil {
+		return err
+	}
+	points, _ := json.Marshal(c.v.Points)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := s.demote(ctx, tx, "copies", "movie_id", m.ID, release.Ref{}, c.service.ID, keep); err != nil {
+		return err
+	}
+	now := s.Now().Unix()
+	if _, err := tx.ExecContext(ctx, "INSERT INTO copies(movie_id,service_id,service,hash,title,target,size,score,points,manual,added,linked_at,ok_at,looked_at,check_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+		m.ID, c.service.ID, c.service.Name, c.r.Hash, c.r.Title, target, size, c.score, string(points), q.Hash != "", added, now, now, now, now+24*3600); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE movies SET status='available', note='', misses=0, searched_at=?, next_at=0, folder=?, link=? WHERE id=?", now, m.folder, m.link, m.ID); err != nil {
+		return err
+	}
+	actor := events.System
+	if q.Hash != "" { // chosen knowingly, whatever was said about it before
+		if err := pardon(ctx, tx, c.r.Hash, m.ID, release.Ref{}); err != nil {
+			return err
+		}
+		actor = q.Actor
+	}
+	if err := events.AddFor(ctx, tx, m.ID, actor, event, m.Info.Title, c.r.Title+" on "+c.service.Name); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if old != "" && old != m.link { // the file format changed, so the name did too
+		if err := files.Unlink(old); err != nil {
+			s.log.Error("could not remove the old link", "path", old, "error", err)
+		}
+	}
+	s.hub.Publish(Topic)
+	s.hub.Publish(HealthTopic)
+	s.dress(outer, m)
+	s.tell(outer, m.ID, m.folder)
+	return nil
+}
+
+// obtain adds a release if it isn't there yet, and lists its files once they show up.
+func (s *Service) obtain(ctx context.Context, t *tools, c *candidate) (dir string, list []adapter.File, added bool, err error) {
+	mount := t.mountFor(c.service.Type)
+	if dir, err = mount.Find(ctx, c.r.Hash, c.r.Title, true); err != nil {
+		return
+	}
+	if x, ok := mount.(adapter.Locator); ok && dir != "" && len(t.shares(c.service.Type)) > 0 {
+		// It's there already, maybe through another service, as a backup is.
+		_, on, err := x.Locate(ctx, c.r.Hash, c.r.Title)
+		if err != nil {
+			return "", nil, false, err
+		}
+		for _, list := range [][]integrations.Ready{t.debrids, t.blind} {
+			for n := range list {
+				if list[n].Type == on && on != c.service.Type {
+					c.service, c.untried = &list[n], nil
+					c.availability("Cached on "+c.service.Name, cachedGain)
+				}
+			}
+		}
+	}
+	if added = dir == ""; added {
+		if err = mount.Add(ctx, c.service.Type, c.r.Hash, c.r.Title); err != nil {
+			return
+		}
+	}
+	if len(c.untried) > 0 && c.service.ID == c.untried[0].ID { // now it's known
+		c.availability("Cached on "+c.service.Name, cachedGain)
+		c.untried = nil
+	}
+	dir, list, err = s.appear(ctx, mount, c, dir)
+	return
+}
+
+// prove shows that a file can be streamed, or says whose fault it is that it can't.
+func prove(ctx context.Context, target string) error {
+	err := files.Prove(ctx, target)
+	switch {
+	case err == nil:
+		return nil
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case errors.Is(err, files.ErrSlow):
+		return &remote.Outage{Message: "The mount is too slow to read right now."}
+	}
+	return &adapter.Refused{Message: "The file couldn't be read.", Broken: true}
+}
+
+// appear waits for the release to show up in the mount. While Decypharr is
+// starting it can forget something just added, so it's asked again twice before giving up. The
+// debrid service already has the release by then, so asking again adds no second copy.
+func (s *Service) appear(ctx context.Context, mount adapter.Mounter, c *candidate, dir string) (string, []adapter.File, error) {
+	deadline := time.Now().Add(s.Wait)
+	for n := 1; ; n++ {
+		if dir == "" {
+			var err error
+			if dir, err = mount.Find(ctx, c.r.Hash, c.r.Title, n%8 == 0); err != nil {
+				return "", nil, err
+			}
+		}
+		if dir != "" {
+			if list, err := files.Walk(ctx, dir); err == nil && len(list) > 0 {
+				return dir, list, nil
+			}
+			// Look it up again next time, because it may be listed and then forgotten.
+			dir = ""
+		}
+		if time.Now().After(deadline) {
+			// An empty mount is the mount's problem, not this release's.
+			if names, err := files.List(ctx, mount.Root()); err != nil || len(names) == 0 {
+				return "", nil, &remote.Outage{Message: "The mount is empty or can't be read."}
+			}
+			// While it's starting, Decypharr drops new items and ignores being asked again. They return
+			// when it next refreshes, so only a second failure is held against the release.
+			r, err := s.db.ExecContext(ctx, "INSERT INTO avoid(service,hash,until,reason) VALUES(?,?,?,'Late') ON CONFLICT DO NOTHING", c.service.Type, c.r.Hash, s.Now().Unix()-1)
+			if err != nil {
+				return "", nil, err
+			}
+			if n, _ := r.RowsAffected(); n > 0 {
+				return "", nil, &remote.Outage{Message: "Decypharr added the release, but it isn't in the mount yet."}
+			}
+			return "", nil, &adapter.Refused{Message: "It was added but never appeared in the mount."}
+		}
+		select {
+		case <-ctx.Done():
+			return "", nil, ctx.Err()
+		case <-time.After(min(2*time.Second, s.Wait/5)):
+		}
+	}
+}
+
+func baseName(m adapter.Movie) string {
+	if m.Year == 0 {
+		return files.Name(m.Title)
+	}
+	return fmt.Sprintf("%s (%d)", files.Name(m.Title), m.Year)
+}
+
+// link puts the movie in the library, keeping its folder and name when only the release changes.
+func (s *Service) link(set Settings, m *Movie, target string) error {
+	folder := m.folder
+	if folder == "" {
+		folder = filepath.Join(set.Folder, fmt.Sprintf("%s {tmdb-%d}", baseName(m.Info), m.Info.TMDB))
+	}
+	if _, err := os.Stat(filepath.Dir(folder)); err != nil {
+		return &Stop{"The movies folder can't be reached. Check it in Settings."}
+	}
+	if err := os.MkdirAll(folder, 0o775); err != nil {
+		s.log.Error("could not create a movie's folder", "error", err)
+		return &Stop{"Cachearr can't write to the movies folder. Check its permissions."}
+	}
+	path := filepath.Join(folder, baseName(m.Info)+strings.ToLower(filepath.Ext(target)))
+	if m.link != "" && strings.EqualFold(filepath.Ext(m.link), filepath.Ext(target)) {
+		path = m.link // the title may have been corrected since; the name must stay the same
+	}
+	if err := files.Link(target, path); err != nil {
+		s.log.Error("could not link a movie", "error", err)
+		return &Stop{"Cachearr couldn't create the link. A real file may already be there, or the folder may be read-only."}
+	}
+	m.folder, m.link = folder, path
+	return nil
+}
+
+// extras are the files Cachearr writes beside a movie.
+var extras = []string{"movie.nfo", "poster.jpg", "fanart.jpg"}
+
+type uniqueID struct {
+	Type    string `xml:"type,attr"`
+	Default bool   `xml:"default,attr,omitempty"`
+	Value   string `xml:",chardata"`
+}
+
+func nfo(m adapter.Movie) []byte {
+	x := struct {
+		XMLName  xml.Name   `xml:"movie"`
+		Title    string     `xml:"title"`
+		Original string     `xml:"originaltitle,omitempty"`
+		Year     int        `xml:"year,omitempty"`
+		Plot     string     `xml:"plot,omitempty"`
+		Runtime  int        `xml:"runtime,omitempty"`
+		Released string     `xml:"premiered,omitempty"`
+		Genres   []string   `xml:"genre"`
+		TMDB     int        `xml:"tmdbid"`
+		IDs      []uniqueID `xml:"uniqueid"`
+	}{Title: m.Title, Original: m.Original, Year: m.Year, Plot: m.Overview, Runtime: m.Runtime, Released: m.Cinema, Genres: m.Genres, TMDB: m.TMDB,
+		IDs: []uniqueID{{"tmdb", true, fmt.Sprint(m.TMDB)}}}
+	if m.IMDB != "" {
+		x.IDs = append(x.IDs, uniqueID{"imdb", false, m.IMDB})
+	}
+	b, _ := xml.MarshalIndent(x, "", "  ")
+	return append([]byte(xml.Header), append(b, '\n')...)
+}
+
+// dress writes the details and pictures. The movie plays without them, so failures are only logged.
+func (s *Service) dress(ctx context.Context, m *Movie) {
+	if err := files.Write(filepath.Join(m.folder, "movie.nfo"), nfo(m.Info)); err != nil {
+		s.log.Warn("could not write movie details", "error", err)
+	}
+	s.pictures(ctx, m.folder, m.Info.Poster, m.Info.Backdrop)
+}
+
+func (s *Service) pictures(ctx context.Context, folder, poster, backdrop string) {
+	for name, a := range map[string][2]string{"poster.jpg": {"w780", poster}, "fanart.jpg": {"w1280", backdrop}} {
+		if a[1] == "" {
+			continue
+		}
+		b, err := s.Art(ctx, a[0], a[1])
+		if err == nil {
+			err = files.Write(filepath.Join(folder, name), b)
+		}
+		if err != nil {
+			s.log.Warn("could not save a picture", "error", err)
+		}
+	}
+}
+
+// tell asks every media server to look at one folder.
+func (s *Service) tell(ctx context.Context, id, folder string) {
+	list, err := s.conn.Ready(ctx, adapter.MediaServer)
+	if err != nil {
+		s.log.Error("could not list media servers", "error", err)
+		return
+	}
+	for _, r := range list {
+		x, ok := r.Service.(adapter.LibraryRefresher)
+		if !ok {
+			continue
+		}
+		action, detail := "movie.server_told", r.Name
+		if err := x.Refresh(ctx, folder); err != nil {
+			action, detail = "movie.server_failed", r.Name+": "+err.Error()
+		}
+		if err := events.AddFor(ctx, s.db, id, events.System, action, "", detail); err != nil {
+			s.log.Error("could not record an event", "error", err)
+		}
+	}
+	s.hub.Publish(Topic)
+	s.hub.Publish(ShowTopic)
+}
+
+var artFile = regexp.MustCompile(`^[A-Za-z0-9]{1,64}\.(jpg|png)$`)
+
+// Art returns a picture, keeping a copy so TMDB is asked only once.
+func (s *Service) Art(ctx context.Context, size, name string) ([]byte, error) {
+	if !slices.Contains([]string{"w185", "w342", "w500", "w780", "w1280"}, size) || !artFile.MatchString(name) {
+		return nil, ErrNotFound
+	}
+	path := filepath.Join(s.art, size+"-"+name)
+	if b, err := os.ReadFile(path); err == nil {
+		return b, nil
+	}
+	meta, err := s.metadata(ctx)
+	if err != nil {
+		return nil, err
+	}
+	b, err := meta.Image(ctx, size, name)
+	if err != nil {
+		return nil, explain(err)
+	}
+	if err := os.MkdirAll(s.art, 0o700); err == nil {
+		err = files.Write(path, b)
+	}
+	return b, nil
+}
+
+// refresh renews movie details monthly, well inside TMDB's six-month limit on keeping them.
+func (s *Service) refresh(ctx context.Context) error {
+	old := s.Now().Add(-30 * 24 * time.Hour)
+	if list, err := os.ReadDir(s.art); err == nil {
+		for _, f := range list {
+			if i, err := f.Info(); err == nil && i.ModTime().Before(s.Now().Add(-90*24*time.Hour)) {
+				os.Remove(filepath.Join(s.art, f.Name()))
+			}
+		}
+	}
+	// Films without a release date are looked at daily, because dates get announced.
+	list, err := s.list(ctx, "WHERE refreshed_at<? OR status='waiting' AND refreshed_at<? ORDER BY refreshed_at LIMIT 200", old.Unix(), s.Now().Add(-20*time.Hour).Unix())
+	if err != nil || len(list) == 0 {
+		return err
+	}
+	meta, err := s.metadata(ctx)
+	if err != nil {
+		return nil // no TMDB key, so nothing to do
+	}
+	for _, m := range list {
+		if err := s.renew(ctx, meta, m.ID); err != nil && !errors.Is(err, ErrNotFound) {
+			return err
+		}
+	}
+	s.hub.Publish(Topic)
+	return nil
+}
+
+func (s *Service) renew(ctx context.Context, meta adapter.MetadataSource, id string) error {
+	ctx, done, err := s.claim(ctx, id, false)
+	if err != nil {
+		return err
+	}
+	defer done()
+	m, err := s.get(ctx, id)
+	if err != nil {
+		return err
+	}
+	info, err := meta.Movie(ctx, m.Info.TMDB)
+	if err != nil {
+		return err
+	}
+	if info == nil || info.Title == "" { // gone from TMDB: keep what's needed to identify the movie
+		_, err := s.db.ExecContext(ctx, "UPDATE movies SET refreshed_at=? WHERE id=?", s.Now().Unix(), id)
+		return err
+	}
+	changed := fmt.Sprint(*info) != fmt.Sprint(m.Info)
+	data, _ := json.Marshal(info)
+	if _, err := s.db.ExecContext(ctx, "UPDATE movies SET data=?, title=?, year=?, refreshed_at=? WHERE id=?", string(data), info.Title, info.Year, s.Now().Unix(), id); err != nil {
+		return err
+	}
+	if m.Status == "waiting" {
+		set, err := s.Settings(ctx)
+		if err != nil {
+			return err
+		}
+		status, note, next := s.plan(info, set)
+		if _, err := s.db.ExecContext(ctx, "UPDATE movies SET status=?, note=?, next_at=? WHERE id=?", status, note, next, id); err != nil {
+			return err
+		}
+	}
+	if m.Info = *info; changed && m.link != "" {
+		s.dress(ctx, m)
+	}
+	return nil
+}

@@ -1,0 +1,72 @@
+// Searching, filtering and sorting for movies and TV shows.
+export type Entry = {
+  id: string; title: string; names: string[]; year: number; minutes: number; genres: string[];
+  rating: string; votes: number; status: "ready" | "missing" | "unreleased"; added: number; addedBy: string;
+  broken?: boolean; better?: boolean;
+  file?: { service: string; resolution: number; hdr: boolean; size: number; score: number; manual: boolean; broken?: boolean; better?: boolean };
+};
+export const none = { text: "", status: "", sort: "title", genres: [] as string[], from: "", to: "", length: "", quality: "", hdr: "", size: "", service: "", chosen: "", by: "", rating: "" };
+export type Filter = typeof none;
+
+// Accents and punctuation don't matter, so "wall e" finds WALL·E and "amelie" finds Amélie.
+export const plain = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/['’]/g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
+// has reports whether a text holds every word searched for.
+export const has = (text: string, search: string) => { const t = plain(text); return plain(search).split(" ").every((w) => t.includes(w)); };
+
+// inOrder sorts seasons, with the specials always last.
+export const inOrder = <T extends { number: number }>(list: T[], order: string) =>
+  [...list].sort((a, b) => Number(!a.number) - Number(!b.number) || (order === "up" ? a.number - b.number : b.number - a.number));
+
+const minutes: Record<string, [number, number]> = { short: [1, 90], medium: [90, 120], long: [120, 150], epic: [150, Infinity] };
+const bytes: Record<string, [number, number]> = { small: [0, 5e9], medium: [5e9, 20e9], large: [20e9, 50e9], huge: [50e9, Infinity] };
+const within = (n: number, r?: [number, number]) => !r || (n >= r[0] && n < r[1]);
+const quality = (n: number) => (n >= 2160 ? "4k" : n >= 1080 ? "1080p" : "lower");
+
+export function matches(e: Entry, f: Filter): boolean {
+  const all = plain([e.title, ...e.names, e.year || "", ...e.genres].join(" "));
+  const joined = all.replaceAll(" ", "");
+  const words = plain(f.text).split(" ").filter(Boolean);
+  if (!words.every((w) => all.includes(w)) && !(words.length && joined.includes(words.join("")))) return false;
+  if (f.status === "broken" ? !e.broken : f.status === "better" ? !e.better : f.status && e.status !== f.status) return false;
+  if (f.genres.length && !f.genres.some((g) => e.genres.includes(g))) return false;
+  if (Number(f.from) && e.year < Number(f.from)) return false;
+  if (Number(f.to) && (!e.year || e.year > Number(f.to))) return false;
+  if (f.length && !within(e.minutes, minutes[f.length])) return false;
+  if (f.rating && e.rating !== f.rating) return false;
+  if (f.by && e.addedBy !== f.by) return false;
+  const file = e.file;
+  if (!file) return !(f.quality || f.hdr || f.size || f.service || f.chosen);
+  return (!f.quality || quality(file.resolution) === f.quality) && (!f.hdr || file.hdr === (f.hdr === "yes")) && within(file.size, bytes[f.size]) &&
+    (!f.service || file.service === f.service) && (!f.chosen || file.manual === (f.chosen === "hand"));
+}
+
+// "The Matrix" sorts under M.
+const name = (e: Entry) => e.title.replace(/^(the|an?)\s+/i, "");
+const byName = (a: Entry, b: Entry) => name(a).localeCompare(name(b), undefined, { numeric: true, sensitivity: "base" }) || a.year - b.year;
+const orders: Record<string, (a: Entry, b: Entry) => number> = {
+  title: byName, added: (a, b) => b.added - a.added, newest: (a, b) => b.year - a.year, oldest: (a, b) => (a.year || Infinity) - (b.year || Infinity) || 0,
+  liked: (a, b) => b.votes - a.votes,
+  size: (a, b) => (b.file?.size ?? -1) - (a.file?.size ?? -1), score: (a, b) => (a.file?.score ?? Infinity) - (b.file?.score ?? Infinity) || 0,
+};
+
+export const apply = (list: Entry[], f: Filter) => list.filter((e) => matches(e, f)).sort((a, b) => (orders[f.sort] ?? byName)(a, b) || byName(a, b));
+// How many of the filters behind the Filters button are in use.
+export const extras = (f: Filter) => f.genres.length + [f.from || f.to, f.length, f.quality, f.hdr, f.size, f.service, f.chosen, f.by, f.rating].filter(Boolean).length;
+
+// Filtering what a search found.
+export type Pickable = { title: string; indexer: string; service: string; untried?: string; reason: string; covers?: string };
+export const anyRelease = { text: "", provider: "", state: "good", quality: "" };
+const lines = (title: string) => (/\b(2160p|4k|uhd)\b/i.test(title) ? "4k" : /\b1080[pi]\b/i.test(title) ? "1080p" : /\b720p\b/i.test(title) ? "720p" : "other");
+const waiting = (r: Pickable) => r.untried?.split(" or ") ?? [];
+
+// Every debrid service that has one of the releases, or may have it.
+export const providers = (list: Pickable[]) => [...new Set(list.flatMap((r) => [r.service, ...waiting(r)]).filter(Boolean))].sort();
+
+export function pick<R extends Pickable>(list: R[], f: typeof anyRelease): R[] {
+  const states: Record<string, (r: R) => boolean> = {
+    good: (r) => !r.reason, cached: (r) => !r.reason && !!r.service, untried: (r) => !r.reason && !r.service && !!r.untried,
+    uncached: (r) => !r.reason && !r.service && !r.untried, rejected: (r) => !!r.reason, all: () => true,
+  };
+  return list.filter((r) => states[f.state]!(r) && (!f.provider || r.service === f.provider || waiting(r).includes(f.provider)) && (!f.quality || lines(r.title) === f.quality) && has(`${r.title} ${r.indexer} ${r.covers ?? ""}`, f.text));
+}

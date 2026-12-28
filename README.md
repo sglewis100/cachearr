@@ -1,0 +1,125 @@
+# Cachearr
+
+Finds, links and looks after movies and TV that are already cached on your debrid services.
+
+**Status: early development.** Today it handles movies and TV shows that are cached on TorBox, Real-Debrid or AllDebrid: it searches Prowlarr, scores the results, links the best one through Decypharr and tells Silo. It doesn't yet replace files that go missing.
+
+Real-Debrid and AllDebrid can't say what they have cached, so Cachearr tries the best few releases there and leaves the rest for later searches. Decypharr does the adding, so each service must also be set up there, and its name entered in Cachearr's Decypharr settings. Both are for personal use and don't allow dedicated, VPS or cloud servers.
+
+## Run it
+
+Every container uses the same two paths, whatever the folders are called on your server:
+
+| Inside the containers | What it holds |
+|---|---|
+| `/library/movies` | Cachearr's movie links, which your media server reads |
+| `/library/shows` | The same for TV shows |
+| `/media/decypharr/torbox` | Decypharr's TorBox mount |
+
+Other services will sit beside TorBox, such as `/media/decypharr/alldebrid`.
+
+**1. Create the folders and settings.** `/srv/library` and `/srv/debrid` are the defaults. To use others, change them here and in `.env`.
+
+```bash
+sudo mkdir -p /srv/library /srv/debrid
+```
+
+```bash
+sudo chown "$(id -u):$(id -g)" /srv/library /srv/debrid
+```
+
+```bash
+mkdir -p data && cp .env.example .env
+```
+
+**2. Start it.** If you already run Prowlarr and Decypharr, set `DEBRID` in `.env` to the folder one level above your existing mount. You don't need to change Decypharr. If you use Docker networks, join theirs, as shown at the end of the file.
+
+```bash
+docker compose -f compose.example.yaml up -d --build
+```
+
+If you're starting from nothing, this also runs Prowlarr and Decypharr. In Decypharr, set the mount path to `/media/decypharr/torbox`.
+
+```bash
+docker compose -f compose.stack.example.yaml up -d --build
+```
+
+**3. Give your media server the same two paths.** Add these lines to its `volumes`, then add `/library/movies` to a movie library and `/library/shows` to a TV library. Don't add the debrid mount as a library.
+
+```yaml
+      - /srv/library:/library:ro
+      - /srv/debrid:/media/decypharr:ro,rslave
+```
+
+Links won't play if these paths differ from Cachearr's, because each link stores the full path of its file.
+
+**4. Set up Cachearr.** Open `http://your-server:8484` and create the first admin account. Do this right away: until then, anyone who can reach the page can create it. In **Services**, connect TorBox, TMDB, Prowlarr, Decypharr and Silo. TMDB keys are free from your TMDB account settings. Then add a movie. The folders are already filled in.
+
+Everything is kept in `data`. Back up the whole folder. `secret.key` unlocks your saved API keys, and without it they have to be entered again.
+
+| Setting | Default | |
+|---|---|---|
+| `CACHEARR_ADDR` | `:8484` | Address and port to listen on |
+| `CACHEARR_DATA` | `/data` | Folder for the database and key |
+
+Each user can turn on two-step sign-in under **Your settings**. If the only admin loses both their app and their recovery keys, turn it off from the server:
+
+```bash
+docker exec cachearr cachearr reset-two-factor <username>
+```
+
+Behind a reverse proxy, use HTTPS and pass on `X-Forwarded-Proto`. Serving Cachearr from a subfolder isn't supported yet.
+
+## Backup copies
+
+With two or more debrid services, Cachearr can keep a second copy of each movie and episode on the others. The media server sees only the linked file. When that breaks, a backup takes over without a search. Choose how many under File health.
+
+A Decypharr can hold each release only once. If your services share one, a backup is a different release, so its quality or subtitles can differ. With one Decypharr per service, a backup can be the same release. Backups count toward your accounts' limits, and Cachearr doesn't delete anything from them.
+
+## Upgrades
+
+Each quality profile says how many points are good enough (80 to start with). Until a file scores that much, Cachearr looks for a better release now and then, and uses one if it's cached and at least 10 points better. Backups are upgraded the same way. The old copy stays until the new one has been read.
+
+- A file that's playing is never swapped, so upgrades of linked files need a media server that can say what's playing. For now that's Silo, with an administrator's API key.
+- A file you chose by hand stays.
+- A release you report as wrong is never used for that movie or episode again, unless you allow it under File health.
+- Under File health, you can turn upgrades off, or stop them some days after a title's release.
+
+## Graphics cards
+
+Previews convert short clips so a browser can play them. Cachearr uses a graphics card if it can, and the processor if not, so this part is optional.
+
+| Card | What to add |
+|---|---|
+| Intel or AMD | `compose.gpu.example.yaml`, with `RENDER_GID` set in `.env` |
+| NVIDIA | `compose.nvidia.example.yaml`, after installing NVIDIA's Container Toolkit |
+
+Intel is tested. AMD and NVIDIA aren't yet: if yours doesn't work, previews still do, and the preview window says what converted the clip.
+
+## Privacy
+
+Cachearr collects no usage data. It contacts only the services you connect.
+
+This product uses the TMDB API but is not endorsed or certified by TMDB. Exact air times come from [TVmaze](https://www.tvmaze.com) (CC BY-SA). It needs no key, and Cachearr sends it only a show's public ID number.
+
+## Develop
+
+Needs Go 1.27 and Node 24.
+
+```bash
+go test -race ./...
+```
+
+```bash
+cd web && npm ci && npm test && npm run build
+```
+
+`go run ./cmd/fakeservices` imitates the debrid services, TMDB, Prowlarr, Decypharr and Silo on port 9000, so you can work without real accounts. Point Cachearr at it with `CACHEARR_DEV_SERVICES=torbox=http://127.0.0.1:9000,realdebrid=http://127.0.0.1:9000,alldebrid=http://127.0.0.1:9000`. The API keys it understands are listed in `internal/fake/fake.go`.
+
+To add a service, write an adapter that describes its settings and capabilities and register it. The settings form is built from that description.
+
+## License
+
+AGPL-3.0. See [LICENSE](LICENSE). The image also contains [Jellyfin's FFmpeg](https://github.com/jellyfin/jellyfin-ffmpeg), a separate program under the GPL.
+
+Cachearr isn't affiliated with or endorsed by any service it connects to.

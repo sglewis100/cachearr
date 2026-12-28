@@ -1,0 +1,173 @@
+import { useState } from "react";
+import { api, useApi, type User } from "./api";
+import { can } from "./movies";
+import { Check, Choice, Confirm, Dialog, Input, moment, Problem, useAction } from "./ui";
+import { listed, pace } from "./words";
+
+type Bad = { show: boolean; id: string; title: string; part: string; release: string; text: string; state: "suspect" | "broken" | "wrong"; since: number };
+type Avoided = { service: string; hash: string; title: string; reason: string; until: number; strikes: number; wrong: boolean };
+type Choices = { check: boolean; days: number; repair: boolean; backups: "none" | "one" | "all"; upgrades: "on" | "off"; upgradeDays: number };
+type Upgrades = { files: number; spares: number; waiting: number; due: number; done: number; now: string; next: number; trouble: string };
+type Cover = { files: number; covered: number; missing: number; services: { name: string; count: number }[]; now: string; next: number; shared: string[]; possible: boolean; trouble: string[] };
+export type Backup = { service: string; title: string; size: number; score: number; same: boolean; readAt: number };
+export type Files = { settings: Choices; total: number; read: number; at: number; trouble: string; paused: boolean; pausedAt: number; reason: string; problems: Bad[]; avoided: Avoided[]; backups: Cover; upgrades: Upgrades };
+
+export const faults: Record<Bad["state"], [string, string]> = { suspect: ["Checking again", "warning"], broken: ["Broken", "error"], wrong: ["Reported wrong", "error"] };
+const services: Record<string, string> = { "*": "every service", torbox: "TorBox", realdebrid: "Real-Debrid", alldebrid: "AllDebrid" };
+
+// Shown on this page and on the home page while repairs are stopped.
+export function Paused({ files, me, reload }: { files: Files; me: User; reload: () => Promise<unknown> }) {
+  const [asking, setAsking] = useState(false);
+  if (!files.paused) return null;
+  return (
+    <section className="setup" role="alert">
+      <h2>Automatic repairs are paused</h2>
+      <p>{files.reason} That usually means trouble with a debrid service or the mount, not with the files, so Cachearr hasn't replaced anything or blamed any release. Repairs start again by themselves once the files can be read.</p>
+      {can(me, "system.manage") && <button onClick={() => setAsking(true)}>Repair them anyway</button>}
+      {asking && <Confirm title="Repair them anyway?" text="Only do this if the files are really gone. Cachearr will search for a replacement for each one, and won't use the failed releases for a while." action="Start repairs" plain onConfirm={async () => { await api("POST", "/api/files/resume"); await reload(); }} onClose={() => setAsking(false)} />}
+    </section>
+  );
+}
+
+export function FileHealth({ me, go }: { me: User; go: (p: string) => void }) {
+  const { data: f, error, reload } = useApi<Files>("/api/files", "health");
+  const [allow, setAllow] = useState<Avoided>();
+  if (!f) return error ? <Problem>{error}</Problem> : null;
+  return (
+    <>
+      <header className="head"><div><h1>File health</h1><p>Cachearr reads a little of every linked file now and then, to find broken ones before you do.</p></div></header>
+      <Paused files={f} me={me} reload={reload} />
+      <section>
+        <h2>Checks</h2>
+        {!f.settings.check ? <p className="muted">Checks are off, so broken files aren't noticed.</p>
+          : <>
+            <ul className="rows"><li>Linked files<strong>{f.total}</strong></li><li>Read successfully in the last {f.settings.days === 1 ? "day" : `${f.settings.days} days`}<strong>{f.read}</strong></li><li>Need attention<strong>{f.problems.length}</strong></li></ul>
+            <p role="status" className={f.trouble ? "problem" : "muted"}>{f.trouble ? `${f.trouble} Checks are waiting, and no file is blamed.` : f.at ? `Last round: ${moment(f.at)}. There's one every 10 minutes.` : "The first round starts within 10 minutes."}</p>
+          </>}
+      </section>
+      {f.problems.length > 0 && <section>
+        <h2>Need attention</h2>
+        <ul className="rows">{f.problems.map((p) => { const to = `/${p.show ? "shows" : "movies"}/${p.id}`; return (
+          <li key={p.id + p.part}><span><a href={to} onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); go(to); }}>{p.title}</a>{p.part && ` ${p.part}`}<br /><span className="muted">{p.text} Since {moment(p.since)}.</span></span><span className={`status ${faults[p.state][1]}`}>{faults[p.state][0]}</span></li>
+        ); })}</ul>
+      </section>}
+      <Copies files={f} me={me} reload={reload} />
+      <Better files={f} me={me} reload={reload} />
+      <section>
+        <h2>Releases set aside</h2>
+        <p className="muted">A release that fails isn't used for 1 day. After a second failure that's 3 days, and after a third, 180 days. One that TorBox dropped is never added to TorBox again. One you report as wrong is never used for that movie or episode again.</p>
+        {f.avoided.length ? <ul className="rows">{f.avoided.map((a) => (
+          <li key={a.service + a.hash + a.wrong + a.reason}><span><strong className="release">{a.title}</strong><br /><span className="muted">{a.reason}{!a.wrong && ` Not used on ${services[a.service] ?? a.service} ${a.until ? `until ${moment(a.until)}` : "again"}.`}</span></span>{(a.until > 0 || a.wrong) && <button aria-label={`Allow ${a.title}`} onClick={() => setAllow(a)}>Allow again</button>}</li>
+        ))}</ul> : <p>None right now.</p>}
+      </section>
+      {can(me, "system.manage") && <Options saved={f.settings} total={f.total} reload={reload} />}
+      {allow && <Confirm title="Allow this release again?" text={allow.wrong ? `${allow.title} may be chosen again for everything it was reported for.` : `${allow.title} may be chosen again from the next search, and its earlier failures are forgotten.`} action="Allow it" plain onConfirm={async () => { await api("POST", "/api/files/allow", { service: allow.service, hash: allow.hash }); await reload(); }} onClose={() => setAllow(undefined)} />}
+    </>
+  );
+}
+
+function Copies({ files, me, reload }: { files: Files; me: User; reload: () => Promise<unknown> }) {
+  const act = useAction();
+  const b = files.backups, off = files.settings.backups === "none";
+  return (
+    <section>
+      <h2>Backup copies</h2>
+      <p className="muted">A backup is a second copy on another debrid service. Your media server doesn't see it. When a file breaks, its backup takes over without a search.</p>
+      {off ? <p>Backups are off. Copies that exist are still used.</p> : !b.possible ? <p>Backups need at least two debrid services that Decypharr can add to. Connect another one under Services.</p> : null}
+      {(b.possible || b.covered > 0) && <ul className="rows">
+        <li>Movies and episodes with a backup<strong>{b.covered} of {b.files}</strong></li>
+        {b.services.map((s) => <li key={s.name}>Backups on {s.name}<strong>{s.count}</strong></li>)}
+        {!off && <li>Still to find<strong>{b.missing}</strong></li>}
+      </ul>}
+      {!off && b.possible && <>
+        <div className="search-line">
+          {can(me, "system.manage") && b.missing > 0 && <button disabled={act.busy || !!b.now} onClick={() => act.run(async () => { await api("POST", "/api/files/backups"); await reload(); })}>Look now</button>}
+          <p role="status">{b.now ? <><span className="spinner" aria-hidden="true" />Looking for backups of {b.now}.</> : b.missing === 0 ? "Everything has its backups." : files.paused ? "Waiting until repairs start again." : b.next * 1000 > Date.now() ? `Next search: ${moment(b.next)}.` : "The next search starts within 10 minutes. Each one covers up to two titles or seasons."}</p>
+        </div>
+        {act.error && <Problem>{act.error}</Problem>}
+        {b.trouble.length > 0 && <p className="muted">From the latest searches: {b.trouble.join(" ")}</p>}
+        {b.shared.length > 1 && <p className="muted">{listed(b.shared)} share one Decypharr, which can hold a release only once. So backups there are different releases, and their quality or subtitles can differ. With one Decypharr per service, a backup can be the same release.</p>}
+      </>}
+    </section>
+  );
+}
+
+function Better({ files, me, reload }: { files: Files; me: User; reload: () => Promise<unknown> }) {
+  const act = useAction();
+  const u = files.upgrades, off = files.settings.upgrades === "off";
+  return (
+    <section>
+      <h2>Upgrades</h2>
+      <p className="muted">When a clearly better release is cached, it replaces the current file. A file that's playing is never swapped, and one you chose by hand stays. Backups are upgraded the same way. Each quality profile says how many points are good enough.</p>
+      {off && <p>Upgrades are off.</p>}
+      <ul className="rows"><li>Movies and episodes below their target<strong>{u.files}</strong></li><li>Backups below their target<strong>{u.spares}</strong></li><li>Upgrades in the last 30 days<strong>{u.done}</strong></li></ul>
+      {!off && <>
+        <div className="search-line">
+          {can(me, "system.manage") && u.waiting > 0 && !u.trouble && <button disabled={act.busy || !!u.now} onClick={() => act.run(async () => { await api("POST", "/api/files/upgrades"); await reload(); })}>Look for upgrades</button>}
+          <p role="status" className={u.trouble ? "problem" : undefined}>{u.trouble ? `${u.trouble} Until then only backups are upgraded.` : u.now ? <><span className="spinner" aria-hidden="true" />Looking for something better for {u.now}. {u.due > 1 && `${u.due} searches are waiting. Two run every 10 minutes.`}</> : u.files + u.spares === 0 ? "Every file is good enough." : u.waiting === 0 ? "The rest came out too long ago, by the setting below." : files.paused ? "Waiting until repairs start again." : u.next * 1000 > Date.now() ? `Everything was looked at. Next search: ${moment(u.next)}.` : `${u.due === 1 ? "1 search is" : `${u.due} searches are`} waiting. Two run every 10 minutes.`}</p>
+        </div>
+        {act.error && <Problem>{act.error}</Problem>}
+      </>}
+    </section>
+  );
+}
+
+function Options({ saved, total, reload }: { saved: Choices; total: number; reload: () => Promise<unknown> }) {
+  const [v, setV] = useState(saved);
+  const [done, setDone] = useState(false);
+  const act = useAction();
+  const change = (x: Partial<Choices>) => { setV({ ...v, ...x }); setDone(false); };
+  return (
+    <section>
+      <h2>Settings</h2>
+      <form className="narrow" onSubmit={act.submit(async () => { await api("PUT", "/api/files/settings", v); setDone(true); await reload(); })}>
+        <Check label="Check linked files" checked={v.check} onChange={(check) => change({ check })} />
+        {v.check && <>
+          <Input label="Days to read every file once" type="number" value={v.days ? String(v.days) : ""} onChange={(x) => change({ days: Math.trunc(Number(x)) })} error={act.fields.days} help={pace(total, v.days)} />
+          <Check label="Replace broken files automatically" checked={v.repair} onChange={(repair) => change({ repair })} />
+        </>}
+        <Choice label="Backup copies" value={v.backups} onChange={(b) => change({ backups: b as Choices["backups"] })} error={act.fields.backups} options={[{ value: "all", label: "One on every other service" }, { value: "one", label: "One on any other service" }, { value: "none", label: "None" }]} />
+        <p className="help">Backups are added to your debrid accounts and count toward their limits. Only cached releases are used.</p>
+        <Check label="Upgrade files automatically" checked={v.upgrades === "on"} onChange={(on) => change({ upgrades: on ? "on" : "off" })} />
+        {v.upgrades === "on" && <Input label="Stop upgrading this many days after release" type="number" value={String(v.upgradeDays)} onChange={(x) => change({ upgradeDays: Math.trunc(Number(x)) })} error={act.fields.upgradeDays} help="Titles added later count from the day they were added. Use 0 to never stop." />}
+        {act.error && <Problem>{act.error}</Problem>}
+        <button type="submit" className="primary" disabled={act.busy}>Save</button>
+        <p role="status" className="muted">{done && "Saved."}</p>
+      </form>
+    </section>
+  );
+}
+
+// What a person can do about a file that's no good.
+export function Fix({ what, onFix, onClose }: { what: string; onFix: (wrong: boolean) => Promise<unknown>; onClose: () => void }) {
+  const [wrong, setWrong] = useState("no");
+  const act = useAction();
+  return (
+    <Dialog title={`Fix ${what}?`} onClose={onClose}>
+      <form onSubmit={act.submit(async () => { await onFix(wrong === "yes"); onClose(); })}>
+        <Choice label="What's wrong with it?" value={wrong} onChange={setWrong} options={[{ value: "no", label: "It won't play" }, { value: "yes", label: "It's the wrong video, or a bad copy" }]} />
+        <p>{wrong === "yes" ? "Cachearr will use a different release, from a backup if there is one, and set this one aside for a day." : "Cachearr will check the file now. If it's broken, a backup takes over, or a new search starts if there's none. If it can be read, nothing changes."} The current file stays until a new one has been read successfully.</p>
+        {act.error && <Problem>{act.error}</Problem>}
+        <div className="buttons"><button type="submit" className="primary" disabled={act.busy}>{wrong === "yes" ? "Replace it" : "Check it"}</button><button type="button" onClick={onClose}>Cancel</button></div>
+      </form>
+    </Dialog>
+  );
+}
+
+// The search for backups that follows Search now.
+export type Look = { season: number; episode: number; working: boolean; note: string } | null;
+export const Looking = ({ look }: { look?: Look }) => look && (look.working
+  ? <p><span className="spinner" aria-hidden="true" />{look.note}</p>
+  : <p><strong>Backups:</strong> {look.note}</p>);
+
+// The copies that stand by for a file.
+export function BackupList({ backups }: { backups?: Backup[] }) {
+  if (!backups?.length) return <p className="muted">No backup copy.</p>;
+  return <ul className="backups">{backups.map((b) => <li key={b.service}>Backup on {b.service}: {b.same ? "the same release" : <span className="release">{b.title}</span>}<span className="muted">, last read {moment(b.readAt)}</span></li>)}</ul>;
+}
+
+// The line about a file's own health, under its details.
+export function FileState({ copy }: { copy: { health: "" | Bad["state"]; trouble: string; readAt: number } }) {
+  if (copy.health) return <p><strong className={`status ${faults[copy.health][1]}`}>{faults[copy.health][0]}</strong> {copy.trouble}</p>;
+  return copy.readAt > 0 ? <p className="muted">Last read successfully {moment(copy.readAt)}.</p> : null;
+}

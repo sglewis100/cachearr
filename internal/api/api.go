@@ -1,0 +1,830 @@
+// Package api serves the HTTP API and the web interface.
+package api
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"log/slog"
+	"net"
+	"net/http"
+	"path"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"cachearr/internal/adapter"
+	"cachearr/internal/auth"
+	"cachearr/internal/events"
+	"cachearr/internal/integrations"
+	"cachearr/internal/library"
+	"cachearr/internal/live"
+	"cachearr/internal/release"
+)
+
+const cookie = "cachearr_session"
+
+type Server struct {
+	DB           *sql.DB
+	Auth         *auth.Service
+	Integrations *integrations.Service
+	Library      *library.Service
+	Registry     *adapter.Registry
+	Hub          *live.Hub
+	Log          *slog.Logger
+	Web          fs.FS
+	Version      string
+}
+
+// Access for routes that aren't tied to one permission.
+const (
+	public   auth.Permission = "public"
+	signedIn auth.Permission = "signed in"
+)
+
+type request struct {
+	*http.Request
+	user  *auth.User // nil on public routes
+	token string
+}
+
+type handler func(http.ResponseWriter, *request) (any, error)
+
+// route always names who may use it; the server refuses to start without one.
+type route struct {
+	method, path string
+	need         auth.Permission
+	do           handler
+}
+
+func (s *Server) routes() []route {
+	return []route{
+		{"GET", "/api/health", public, s.health},
+		{"GET", "/api/status", public, s.status},
+		{"POST", "/api/setup", public, s.setup},
+		{"POST", "/api/session", public, s.signIn},
+		{"DELETE", "/api/session", signedIn, s.signOut},
+		{"GET", "/api/me", signedIn, func(_ http.ResponseWriter, r *request) (any, error) { return r.user, nil }},
+		{"PUT", "/api/me/appearance", signedIn, s.setAppearance},
+		{"PUT", "/api/me/details", signedIn, func(_ http.ResponseWriter, r *request) (any, error) {
+			d, err := read[auth.Details](r)
+			if err != nil {
+				return nil, err
+			}
+			defer s.Hub.Publish("users")
+			return s.Auth.SetDetails(r.Context(), r.user.ID, d)
+		}},
+		{"PUT", "/api/me/password", signedIn, s.changePassword},
+		{"POST", "/api/me/two-factor", signedIn, s.startTwoFactor},
+		{"POST", "/api/me/two-factor/confirm", signedIn, s.confirmTwoFactor},
+		{"POST", "/api/me/two-factor/keys", signedIn, s.renewKeys},
+		{"DELETE", "/api/me/two-factor", signedIn, s.stopTwoFactor},
+		{"GET", "/api/stream", signedIn, s.stream},
+
+		{"GET", "/api/users", auth.ManageUsers, func(_ http.ResponseWriter, r *request) (any, error) { return s.Auth.List(r.Context()) }},
+		{"POST", "/api/users", auth.ManageUsers, s.createUser},
+		{"PATCH", "/api/users/{id}", auth.ManageUsers, s.updateUser},
+		{"DELETE", "/api/users/{id}", auth.ManageUsers, s.deleteUser},
+		{"GET", "/api/roles", auth.ManageUsers, func(_ http.ResponseWriter, r *request) (any, error) { return s.Auth.Roles(r.Context()) }},
+
+		{"GET", "/api/adapters", auth.ManageIntegrations, func(http.ResponseWriter, *request) (any, error) { return s.Registry.List(), nil }},
+		{"GET", "/api/integrations", auth.ManageIntegrations, func(_ http.ResponseWriter, r *request) (any, error) { return s.Integrations.List(r.Context()) }},
+		{"POST", "/api/integrations", auth.ManageIntegrations, s.saveIntegration},
+		{"POST", "/api/integrations/test", auth.ManageIntegrations, s.testIntegration},
+		{"PUT", "/api/integrations/order", auth.ManageIntegrations, s.reorder},
+		{"PATCH", "/api/integrations/{id}", auth.ManageIntegrations, s.saveIntegration},
+		{"DELETE", "/api/integrations/{id}", auth.ManageIntegrations, s.deleteIntegration},
+		{"POST", "/api/integrations/{id}/test", auth.ManageIntegrations, s.testIntegration},
+		{"POST", "/api/integrations/{id}/check", auth.ManageIntegrations, func(_ http.ResponseWriter, r *request) (any, error) {
+			return s.Integrations.Check(r.Context(), r.PathValue("id"))
+		}},
+
+		{"GET", "/api/movies", auth.ViewLibrary, func(_ http.ResponseWriter, r *request) (any, error) { return s.Library.List(r.Context()) }},
+		{"POST", "/api/movies", auth.ManageLibrary, s.addMovie},
+		{"GET", "/api/movies/{id}", auth.ViewLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
+			return s.Library.Details(r.Context(), r.PathValue("id"))
+		}},
+		{"GET", "/api/movies/{id}/related", auth.ViewLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
+			return s.Library.Related(r.Context(), r.PathValue("id"))
+		}},
+		{"PATCH", "/api/movies/{id}", auth.ManageLibrary, s.changeMovie},
+		{"DELETE", "/api/movies/{id}", auth.ManageLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
+			return done{true}, s.Library.Remove(r.Context(), r.user.Username, r.PathValue("id"))
+		}},
+		{"POST", "/api/movies/{id}/search", auth.ManageLibrary, s.searchMovie},
+		{"POST", "/api/movies/{id}/fix", auth.ManageLibrary, s.fix},
+		{"POST", "/api/shows/{id}/fix", auth.ManageLibrary, s.fix},
+		{"GET", "/api/movies/{id}/preview", auth.ManageLibrary, s.preview},
+		{"POST", "/api/movies/{id}/preview", auth.ManageLibrary, s.preview},
+		{"GET", "/api/shows/{id}/preview", auth.ManageLibrary, s.preview},
+		{"POST", "/api/shows/{id}/preview", auth.ManageLibrary, s.preview},
+		{"GET", "/api/clips/{id}", auth.ManageLibrary, s.clip},
+		{"GET", "/api/files", auth.ManageLibrary, func(_ http.ResponseWriter, r *request) (any, error) { return s.Library.Health(r.Context()) }},
+		{"PUT", "/api/files/settings", auth.ManageSystem, func(_ http.ResponseWriter, r *request) (any, error) {
+			b, err := read[library.HealthSettings](r)
+			if err != nil {
+				return nil, err
+			}
+			return s.Library.SaveHealthSettings(r.Context(), r.user.Username, b)
+		}},
+		{"POST", "/api/files/upgrades", auth.ManageSystem, func(_ http.ResponseWriter, r *request) (any, error) {
+			return done{true}, s.Library.LookForUpgrades(r.Context())
+		}},
+		{"POST", "/api/files/backups", auth.ManageSystem, func(_ http.ResponseWriter, r *request) (any, error) {
+			return done{true}, s.Library.LookForBackups(r.Context())
+		}},
+		{"POST", "/api/files/resume", auth.ManageSystem, func(_ http.ResponseWriter, r *request) (any, error) {
+			return done{true}, s.Library.Resume(r.Context(), r.user.Username)
+		}},
+		{"POST", "/api/files/allow", auth.ManageLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
+			b, err := read[struct {
+				Service string `json:"service"`
+				Hash    string `json:"hash"`
+			}](r)
+			if err != nil {
+				return nil, err
+			}
+			defer s.Hub.Publish(library.HealthTopic)
+			return done{true}, s.Library.Allow(r.Context(), r.user.Username, b.Service, b.Hash)
+		}},
+		{"GET", "/api/lookup/movies", auth.ManageLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
+			return s.Library.Lookup(r.Context(), r.URL.Query().Get("q"))
+		}},
+		{"GET", "/api/shows", auth.ViewLibrary, func(_ http.ResponseWriter, r *request) (any, error) { return s.Library.Shows(r.Context()) }},
+		{"POST", "/api/shows", auth.ManageLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
+			b, err := read[library.NewShow](r)
+			if err != nil {
+				return nil, err
+			}
+			return s.Library.AddShow(r.Context(), r.user.Username, b)
+		}},
+		{"GET", "/api/shows/{id}", auth.ViewLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
+			return s.Library.ShowDetails(r.Context(), r.PathValue("id"))
+		}},
+		{"GET", "/api/shows/{id}/related", auth.ViewLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
+			return s.Library.RelatedShows(r.Context(), r.PathValue("id"))
+		}},
+		{"GET", "/api/shows/{id}/results", auth.ViewLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
+			season, err1 := strconv.Atoi(r.URL.Query().Get("season"))
+			episode, err2 := strconv.Atoi(r.URL.Query().Get("episode"))
+			if err1 != nil || err2 != nil {
+				return nil, errBadRequest
+			}
+			if h := r.URL.Query().Get("holding"); h != "" { // a season's results that include one episode
+				number, err := strconv.Atoi(h)
+				if err != nil {
+					return nil, errBadRequest
+				}
+				return s.Library.SeasonResultsFor(r.Context(), r.PathValue("id"), season, number)
+			}
+			return s.Library.ShowResults(r.Context(), r.PathValue("id"), season, episode)
+		}},
+		{"GET", "/api/shows/{id}/history", auth.ViewLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
+			season, err1 := strconv.Atoi(r.URL.Query().Get("season"))
+			episode, err2 := strconv.Atoi(r.URL.Query().Get("episode"))
+			if err1 != nil || err2 != nil {
+				return nil, errBadRequest
+			}
+			return s.Library.ShowHistory(r.Context(), r.PathValue("id"), season, episode)
+		}},
+		{"PATCH", "/api/shows/{id}", auth.ManageLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
+			b, err := read[library.ShowChange](r)
+			if err != nil {
+				return nil, err
+			}
+			return s.Library.ChangeShow(r.Context(), r.user.Username, r.PathValue("id"), b)
+		}},
+		{"DELETE", "/api/shows/{id}", auth.ManageLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
+			return done{true}, s.Library.RemoveShow(r.Context(), r.user.Username, r.PathValue("id"))
+		}},
+		{"POST", "/api/shows/{id}/search", auth.ManageLibrary, s.searchShow},
+		{"PUT", "/api/shows/{id}/wanted", auth.ManageLibrary, s.wantEpisodes},
+		{"GET", "/api/lookup/shows", auth.ManageLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
+			return s.Library.LookupShows(r.Context(), r.URL.Query().Get("q"))
+		}},
+		{"GET", "/api/profiles", auth.ViewLibrary, func(_ http.ResponseWriter, r *request) (any, error) { return s.Library.Profiles(r.Context()) }},
+		{"GET", "/api/profiles/kinds", auth.ManageSystem, func(http.ResponseWriter, *request) (any, error) { return release.Kinds, nil }},
+		{"POST", "/api/profiles", auth.ManageSystem, s.saveProfile},
+		{"PUT", "/api/profiles/{id}", auth.ManageSystem, s.saveProfile},
+		{"DELETE", "/api/profiles/{id}", auth.ManageSystem, func(_ http.ResponseWriter, r *request) (any, error) {
+			return done{true}, s.Library.DeleteProfile(r.Context(), r.user.Username, r.PathValue("id"), r.URL.Query().Get("to"))
+		}},
+		{"POST", "/api/profiles/restore", auth.ManageSystem, func(_ http.ResponseWriter, r *request) (any, error) {
+			return done{true}, s.Library.RestoreProfiles(r.Context(), r.user.Username, "")
+		}},
+		{"POST", "/api/profiles/{id}/reset", auth.ManageSystem, func(_ http.ResponseWriter, r *request) (any, error) {
+			return done{true}, s.Library.RestoreProfiles(r.Context(), r.user.Username, r.PathValue("id"))
+		}},
+		{"GET", "/api/art/{size}/{file}", auth.ViewLibrary, s.art},
+		{"GET", "/api/settings/library", auth.ViewLibrary, s.librarySettings},
+		{"PUT", "/api/settings/library", auth.ManageSystem, s.saveLibrarySettings},
+
+		{"GET", "/api/activity", auth.ManageSystem, s.activity},
+		{"PUT", "/api/settings/appearance", auth.ManageSystem, s.setDefaults},
+	}
+}
+
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	for _, r := range s.routes() {
+		if r.need == "" {
+			panic("route without access rule: " + r.path)
+		}
+		mux.HandleFunc(r.method+" "+r.path, s.serve(r))
+	}
+	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
+		reply(w, http.StatusNotFound, problem{Error: "Not found."})
+	})
+	mux.HandleFunc("/", s.web)
+	guard := http.NewCrossOriginProtection()
+	guard.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		reply(w, http.StatusForbidden, problem{Error: "This request came from another site and was blocked."})
+	}))
+	inner := guard.Handler(mux)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; media-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		inner.ServeHTTP(w, r)
+	})
+}
+
+type problem struct {
+	Error  string            `json:"error"`
+	Fields map[string]string `json:"fields,omitempty"`
+}
+
+func reply(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(v)
+}
+
+var errBadRequest = errors.New("The request couldn't be read.")
+
+func (s *Server) serve(rt route) http.HandlerFunc {
+	return func(w http.ResponseWriter, hr *http.Request) {
+		r := &request{Request: hr}
+		if c, err := hr.Cookie(cookie); err == nil {
+			r.token = c.Value
+		}
+		if rt.need != public {
+			u, err := s.Auth.FromToken(hr.Context(), r.token)
+			if err != nil {
+				s.fail(w, r, err)
+				return
+			}
+			if rt.need != signedIn && !u.Can(rt.need) {
+				reply(w, http.StatusForbidden, problem{Error: "Your account isn't allowed to do that."})
+				return
+			}
+			r.user = u
+		}
+		hr.Body = http.MaxBytesReader(w, hr.Body, 1<<20)
+		v, err := rt.do(w, r)
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		if v != nil {
+			reply(w, http.StatusOK, v)
+		}
+	}
+}
+
+func (s *Server) fail(w http.ResponseWriter, r *request, err error) {
+	var fe *auth.FieldError
+	var ie integrations.FieldErrors
+	var we *auth.WaitError
+	var st *library.Stop
+	switch {
+	case errors.As(err, &fe):
+		reply(w, http.StatusUnprocessableEntity, problem{fe.Message, map[string]string{fe.Field: fe.Message}})
+	case errors.As(err, &ie):
+		reply(w, http.StatusUnprocessableEntity, problem{ie.Error(), ie})
+	case errors.As(err, &we):
+		w.Header().Set("Retry-After", strconv.Itoa(int(we.Wait.Seconds())+1))
+		reply(w, http.StatusTooManyRequests, problem{Error: we.Error()})
+	case errors.As(err, &st):
+		reply(w, http.StatusConflict, problem{Error: st.Message})
+	case errors.Is(err, auth.ErrSignIn):
+		reply(w, http.StatusUnauthorized, problem{Error: "That username and password don't match."})
+	case errors.Is(err, auth.ErrNoSession):
+		reply(w, http.StatusUnauthorized, problem{Error: "Sign in to continue."})
+	case errors.Is(err, auth.ErrSetupDone):
+		reply(w, http.StatusConflict, problem{Error: "Setup has already been completed. Sign in instead."})
+	case errors.Is(err, auth.ErrTwoFactorOn), errors.Is(err, auth.ErrNotStarted):
+		reply(w, http.StatusConflict, problem{Error: "Two-step sign-in has changed since this page opened. Reload it and try again."})
+	case errors.Is(err, auth.ErrLastAdmin):
+		reply(w, http.StatusConflict, problem{Error: "This is the only active admin. Make someone else an admin first."})
+	case errors.Is(err, auth.ErrNotFound), errors.Is(err, integrations.ErrNotFound), errors.Is(err, library.ErrNotFound):
+		reply(w, http.StatusNotFound, problem{Error: "That no longer exists. Reload the page."})
+	case errors.Is(err, errBadRequest):
+		reply(w, http.StatusBadRequest, problem{Error: err.Error()})
+	case r.Context().Err() != nil: // the browser went away
+	default:
+		s.Log.Error("request failed", "method", r.Method, "path", r.URL.Path, "error", err)
+		reply(w, http.StatusInternalServerError, problem{Error: "Something went wrong. The log has the details."})
+	}
+}
+
+func read[T any](r *request) (T, error) {
+	var v T
+	d := json.NewDecoder(r.Body)
+	d.DisallowUnknownFields()
+	if err := d.Decode(&v); err != nil {
+		return v, errBadRequest
+	}
+	return v, nil
+}
+
+type done struct {
+	OK bool `json:"ok"`
+}
+
+// fix handles a movie, or one episode of a show.
+func (s *Server) fix(_ http.ResponseWriter, r *request) (any, error) {
+	b, err := read[struct {
+		Season  int  `json:"season"`
+		Episode int  `json:"episode"`
+		Wrong   bool `json:"wrong"`
+	}](r)
+	if err != nil {
+		return nil, err
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/shows/") != (b.Episode > 0) || b.Season < 0 || b.Episode < 0 {
+		return nil, errBadRequest
+	}
+	return done{true}, s.Library.Fix(r.Context(), r.user.Username, r.PathValue("id"), b.Season, b.Episode, b.Wrong)
+}
+
+// preview describes a file (GET) or makes a clip from it (POST), for a movie or one episode.
+func (s *Server) preview(_ http.ResponseWriter, r *request) (any, error) {
+	season, episode := 0, 0
+	if strings.HasPrefix(r.URL.Path, "/api/shows/") {
+		var err1, err2 error
+		season, err1 = strconv.Atoi(r.URL.Query().Get("season"))
+		episode, err2 = strconv.Atoi(r.URL.Query().Get("episode"))
+		if err1 != nil || err2 != nil || season < 0 || episode < 1 {
+			return nil, errBadRequest
+		}
+	}
+	if r.Method == http.MethodGet {
+		return s.Library.Preview(r.Context(), r.PathValue("id"), season, episode)
+	}
+	b, err := read[struct {
+		At    float64 `json:"at"`
+		Audio int     `json:"audio"`
+	}](r)
+	if err != nil {
+		return nil, err
+	}
+	return s.Library.MakeClip(r.Context(), r.PathValue("id"), season, episode, b.At, b.Audio)
+}
+
+func (s *Server) clip(w http.ResponseWriter, r *request) (any, error) {
+	f, err := s.Library.OpenClip(r.PathValue("id"))
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	w.Header().Set("Content-Type", "video/mp4")
+	w.Header().Set("Cache-Control", "private, no-store")
+	http.ServeContent(w, r.Request, "", time.Time{}, f) // browsers ask for parts
+	return nil, nil
+}
+
+func (s *Server) health(_ http.ResponseWriter, r *request) (any, error) {
+	return done{true}, s.DB.PingContext(r.Context())
+}
+
+type appearance struct {
+	Mode string `json:"mode"` // auto, day or night
+	Skin string `json:"skin"`
+}
+
+var skinRE = regexp.MustCompile(`^[a-z0-9-]{1,32}$`)
+
+// valid allows blanks only for a user's own choice, where they mean "use the default".
+func (a appearance) valid(blank bool) error {
+	if !(a.Mode == "auto" || a.Mode == "day" || a.Mode == "night" || blank && a.Mode == "") {
+		return auth.Invalid("mode", "Choose Auto, Day or Night.")
+	}
+	if !(skinRE.MatchString(a.Skin) || blank && a.Skin == "") {
+		return auth.Invalid("skin", "Choose a skin.")
+	}
+	return nil
+}
+
+func (s *Server) defaults(ctx context.Context) (appearance, error) {
+	a := appearance{"auto", "standby"}
+	var v string
+	err := s.DB.QueryRowContext(ctx, "SELECT value FROM settings WHERE key='appearance'").Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return a, nil
+	}
+	if err == nil {
+		err = json.Unmarshal([]byte(v), &a)
+	}
+	return a, err
+}
+
+func (s *Server) status(_ http.ResponseWriter, r *request) (any, error) {
+	need, err := s.Auth.SetupRequired(r.Context())
+	if err != nil {
+		return nil, err
+	}
+	a, err := s.defaults(r.Context())
+	return map[string]any{"setupRequired": need, "appearance": a, "version": s.Version}, err
+}
+
+func (s *Server) setDefaults(_ http.ResponseWriter, r *request) (any, error) {
+	a, err := read[appearance](r)
+	if err != nil {
+		return nil, err
+	}
+	if err := a.valid(false); err != nil {
+		return nil, err
+	}
+	b, _ := json.Marshal(a)
+	tx, err := s.DB.BeginTx(r.Context(), nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(r.Context(), "INSERT INTO settings VALUES('appearance',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", string(b)); err != nil {
+		return nil, err
+	}
+	if err := events.Add(r.Context(), tx, r.user.Username, "settings.appearance_changed", "", a.Skin+", "+a.Mode); err != nil {
+		return nil, err
+	}
+	return a, tx.Commit()
+}
+
+func ip(r *http.Request) string {
+	h, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return h
+}
+
+func setCookie(w http.ResponseWriter, r *http.Request, token string, age int) {
+	http.SetCookie(w, &http.Cookie{Name: cookie, Value: token, Path: "/", MaxAge: age, HttpOnly: true, SameSite: http.SameSiteLaxMode,
+		Secure: r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https"})
+}
+
+type credentials struct {
+	Username string `json:"username"`
+	Password string `json:"password"`
+}
+
+type signInInput struct {
+	credentials
+	Code string `json:"code"`
+}
+
+func (s *Server) start(w http.ResponseWriter, r *request, c signInInput) (any, error) {
+	token, u, err := s.Auth.SignIn(r.Context(), c.Username, c.Password, c.Code, ip(r.Request))
+	if errors.Is(err, auth.ErrNeedsCode) {
+		return map[string]bool{"needsCode": true}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	setCookie(w, r.Request, token, 365*24*3600) // the server decides when a session really ends
+	return u, nil
+}
+
+func (s *Server) setup(w http.ResponseWriter, r *request) (any, error) {
+	c, err := read[credentials](r)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.Auth.Setup(r.Context(), c.Username, c.Password); err != nil {
+		return nil, err
+	}
+	return s.start(w, r, signInInput{credentials: c})
+}
+
+func (s *Server) signIn(w http.ResponseWriter, r *request) (any, error) {
+	c, err := read[signInInput](r)
+	if err != nil {
+		return nil, err
+	}
+	return s.start(w, r, c)
+}
+
+func (s *Server) signOut(w http.ResponseWriter, r *request) (any, error) {
+	if err := s.Auth.SignOut(r.Context(), r.token); err != nil {
+		return nil, err
+	}
+	setCookie(w, r.Request, "", -1)
+	return done{true}, nil
+}
+
+func (s *Server) setAppearance(_ http.ResponseWriter, r *request) (any, error) {
+	a, err := read[appearance](r)
+	if err != nil {
+		return nil, err
+	}
+	if err := a.valid(true); err != nil {
+		return nil, err
+	}
+	return a, s.Auth.SetAppearance(r.Context(), r.user.ID, a.Mode, a.Skin)
+}
+
+func (s *Server) changePassword(_ http.ResponseWriter, r *request) (any, error) {
+	b, err := read[struct {
+		Current string `json:"current"`
+		Next    string `json:"password"`
+	}](r)
+	if err != nil {
+		return nil, err
+	}
+	return done{true}, s.Auth.ChangePassword(r.Context(), r.user, r.token, ip(r.Request), b.Current, b.Next)
+}
+
+type proof struct {
+	Current string `json:"current"` // current password
+	Code    string `json:"code"`    // authenticator code or recovery key
+}
+
+func (s *Server) startTwoFactor(_ http.ResponseWriter, r *request) (any, error) {
+	p, err := read[proof](r)
+	if err != nil {
+		return nil, err
+	}
+	return s.Auth.StartTwoFactor(r.Context(), r.user, ip(r.Request), p.Current)
+}
+
+func (s *Server) confirmTwoFactor(_ http.ResponseWriter, r *request) (any, error) {
+	p, err := read[proof](r)
+	if err != nil {
+		return nil, err
+	}
+	keys, err := s.Auth.ConfirmTwoFactor(r.Context(), r.user, r.token, p.Code)
+	return map[string][]string{"keys": keys}, err
+}
+
+func (s *Server) renewKeys(_ http.ResponseWriter, r *request) (any, error) {
+	p, err := read[proof](r)
+	if err != nil {
+		return nil, err
+	}
+	keys, err := s.Auth.RenewRecoveryKeys(r.Context(), r.user, ip(r.Request), p.Current, p.Code)
+	return map[string][]string{"keys": keys}, err
+}
+
+func (s *Server) stopTwoFactor(_ http.ResponseWriter, r *request) (any, error) {
+	p, err := read[proof](r)
+	if err != nil {
+		return nil, err
+	}
+	return done{true}, s.Auth.StopTwoFactor(r.Context(), r.user, ip(r.Request), p.Current, p.Code)
+}
+
+func (s *Server) createUser(_ http.ResponseWriter, r *request) (any, error) {
+	b, err := read[struct {
+		credentials
+		auth.Details
+		Role string `json:"role"`
+	}](r)
+	if err != nil {
+		return nil, err
+	}
+	defer s.Hub.Publish("users")
+	return s.Auth.Create(r.Context(), r.user.Username, b.Username, b.Password, b.Role, b.Details)
+}
+
+func (s *Server) updateUser(_ http.ResponseWriter, r *request) (any, error) {
+	c, err := read[auth.Change](r)
+	if err != nil {
+		return nil, err
+	}
+	defer s.Hub.Publish("users")
+	return s.Auth.Update(r.Context(), r.user.Username, r.PathValue("id"), c)
+}
+
+func (s *Server) deleteUser(_ http.ResponseWriter, r *request) (any, error) {
+	defer s.Hub.Publish("users")
+	return done{true}, s.Auth.Delete(r.Context(), r.user.Username, r.PathValue("id"))
+}
+
+func (s *Server) saveIntegration(_ http.ResponseWriter, r *request) (any, error) {
+	in, err := read[integrations.Input](r)
+	if err != nil {
+		return nil, err
+	}
+	return s.Integrations.Save(r.Context(), r.user.Username, r.PathValue("id"), in)
+}
+
+func (s *Server) testIntegration(_ http.ResponseWriter, r *request) (any, error) {
+	in, err := read[integrations.Input](r)
+	if err != nil {
+		return nil, err
+	}
+	return s.Integrations.Test(r.Context(), r.PathValue("id"), in)
+}
+
+func (s *Server) deleteIntegration(_ http.ResponseWriter, r *request) (any, error) {
+	return done{true}, s.Integrations.Delete(r.Context(), r.user.Username, r.PathValue("id"))
+}
+
+func (s *Server) reorder(_ http.ResponseWriter, r *request) (any, error) {
+	b, err := read[struct {
+		Kind adapter.Kind `json:"kind"`
+		IDs  []string     `json:"ids"`
+	}](r)
+	if err != nil {
+		return nil, err
+	}
+	return done{true}, s.Integrations.Reorder(r.Context(), r.user.Username, b.Kind, b.IDs)
+}
+
+func (s *Server) addMovie(_ http.ResponseWriter, r *request) (any, error) {
+	b, err := read[struct {
+		TMDB    int    `json:"tmdbId"`
+		Profile string `json:"profile"`
+	}](r)
+	if err != nil {
+		return nil, err
+	}
+	return s.Library.Add(r.Context(), r.user.Username, b.TMDB, b.Profile)
+}
+
+func (s *Server) changeMovie(_ http.ResponseWriter, r *request) (any, error) {
+	b, err := read[struct {
+		Profile string `json:"profile"`
+	}](r)
+	if err != nil {
+		return nil, err
+	}
+	return s.Library.SetProfile(r.Context(), r.user.Username, r.PathValue("id"), b.Profile)
+}
+
+func (s *Server) saveProfile(_ http.ResponseWriter, r *request) (any, error) {
+	p, err := read[release.Profile](r)
+	if err != nil {
+		return nil, err
+	}
+	return s.Library.SaveProfile(r.Context(), r.user.Username, r.PathValue("id"), p)
+}
+
+func (s *Server) searchMovie(_ http.ResponseWriter, r *request) (any, error) {
+	b, err := read[struct {
+		Hash string `json:"hash"` // empty to look for the best one
+	}](r)
+	if err != nil {
+		return nil, err
+	}
+	return done{true}, s.Library.Search(r.Context(), r.user.Username, r.PathValue("id"), b.Hash)
+}
+
+// episode names one episode, or a whole season when Episode is 0. Season 0 holds the specials.
+type episode struct {
+	Season  *int   `json:"season"`
+	Episode int    `json:"episode"`
+	Hash    string `json:"hash"`
+	Wanted  bool   `json:"wanted"`
+}
+
+func readEpisode(r *request) (episode, error) {
+	b, err := read[episode](r)
+	if err == nil && (b.Season == nil || *b.Season < 0 || b.Episode < 0) {
+		err = errBadRequest
+	}
+	return b, err
+}
+
+// searchShow looks for an episode, a season or, without either, everything the show is missing.
+func (s *Server) searchShow(_ http.ResponseWriter, r *request) (any, error) {
+	b, err := read[episode](r)
+	if err != nil {
+		return nil, err
+	}
+	if b == (episode{}) {
+		return done{true}, s.Library.SearchWholeShow(r.Context(), r.user.Username, r.PathValue("id"))
+	}
+	if b.Season == nil || *b.Season < 0 || b.Episode < 0 {
+		return nil, errBadRequest
+	}
+	return done{true}, s.Library.SearchShow(r.Context(), r.user.Username, r.PathValue("id"), *b.Season, b.Episode, b.Hash)
+}
+
+func (s *Server) wantEpisodes(_ http.ResponseWriter, r *request) (any, error) {
+	b, err := readEpisode(r)
+	if err != nil {
+		return nil, err
+	}
+	return done{true}, s.Library.Want(r.Context(), r.user.Username, r.PathValue("id"), *b.Season, b.Episode, b.Wanted)
+}
+
+// art passes on pictures from TMDB, so browsers never contact it themselves.
+func (s *Server) art(w http.ResponseWriter, r *request) (any, error) {
+	b, err := s.Library.Art(r.Context(), r.PathValue("size"), r.PathValue("file"))
+	if err != nil {
+		return nil, err
+	}
+	w.Header().Set("Content-Type", http.DetectContentType(b))
+	w.Header().Set("Cache-Control", "private, max-age=604800")
+	w.Write(b)
+	return nil, nil
+}
+
+func (s *Server) librarySettings(_ http.ResponseWriter, r *request) (any, error) {
+	c, err := s.Library.Settings(r.Context())
+	if err != nil {
+		return nil, err
+	}
+	missing, err := s.Library.Missing(r.Context())
+	if err != nil {
+		return nil, err
+	}
+	shows, err := s.Library.MissingShows(r.Context())
+	if !r.user.Can(auth.ManageSystem) { // where files are kept is for admins only
+		c.Folder, c.Shows = "", ""
+	}
+	return struct {
+		library.Settings
+		Missing      string `json:"missing"`
+		MissingShows string `json:"missingShows"`
+	}{c, missing, shows}, err
+}
+
+func (s *Server) saveLibrarySettings(_ http.ResponseWriter, r *request) (any, error) {
+	c, err := read[library.Settings](r)
+	if err != nil {
+		return nil, err
+	}
+	return s.Library.SaveSettings(r.Context(), r.user.Username, c)
+}
+
+func (s *Server) activity(_ http.ResponseWriter, r *request) (any, error) {
+	before, _ := strconv.ParseInt(r.URL.Query().Get("before"), 10, 64)
+	return events.List(r.Context(), s.DB, before, 50)
+}
+
+func (s *Server) stream(w http.ResponseWriter, r *request) (any, error) {
+	rc := http.NewResponseController(w)
+	topics, stop := s.Hub.Subscribe()
+	defer stop()
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Accel-Buffering", "no")
+	beat := time.NewTicker(25 * time.Second)
+	defer beat.Stop()
+	msg := ": hello\n\n"
+	for {
+		if _, err := w.Write([]byte(msg)); err != nil {
+			return nil, nil
+		}
+		if rc.Flush() != nil {
+			return nil, nil
+		}
+		select {
+		case <-r.Context().Done():
+			return nil, nil
+		case t := <-topics:
+			msg = "data: " + t + "\n\n"
+		case <-beat.C:
+			if _, err := s.Auth.FromToken(r.Context(), r.token); err != nil {
+				return nil, nil // signed out or disabled since the page opened
+			}
+			msg = ": still here\n\n"
+		}
+	}
+}
+
+// web serves the interface. Unknown pages get index.html, which shows the right screen.
+func (s *Server) web(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	name := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
+	if st, err := fs.Stat(s.Web, name); name == "" || err != nil || st.IsDir() {
+		if strings.HasPrefix(name, "assets/") {
+			http.NotFound(w, r)
+			return
+		}
+		name = "index.html"
+	}
+	if strings.HasPrefix(name, "assets/") { // names change with their content
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	} else {
+		w.Header().Set("Cache-Control", "no-cache")
+	}
+	b, err := fs.ReadFile(s.Web, name)
+	if err != nil {
+		http.Error(w, "The web interface isn't included in this build.", http.StatusNotFound)
+		return
+	}
+	http.ServeContent(w, r, name, time.Time{}, strings.NewReader(string(b)))
+}

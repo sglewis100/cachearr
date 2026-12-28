@@ -1,0 +1,102 @@
+import { useState } from "react";
+import { api, useApi, type Adapter, type Health, type Integration } from "./api";
+import { AdapterField, Check, Confirm, Dialog, HealthNote, Input, moment, Problem, StatusMark, useAction } from "./ui";
+
+const kinds: { kind: string; title: string; about: string; add: string }[] = [
+  { kind: "debrid", title: "Debrid services", about: "TorBox is asked what it has cached. Real-Debrid and AllDebrid can't say, so Cachearr tries the best few releases there. Each one also has to be named in Decypharr, below.", add: "Add debrid service" },
+  { kind: "metadata", title: "Movie details", about: "Titles, release dates and artwork.", add: "Add TMDB" },
+  { kind: "indexer", title: "Indexers", about: "Where Cachearr searches for releases.", add: "Add Prowlarr" },
+  { kind: "mount", title: "Mount", about: "Shows cached releases as files that your media server can play.", add: "Add Decypharr" },
+  { kind: "media_server", title: "Media servers", about: "Told about each new movie as soon as it's linked.", add: "Add Silo" },
+];
+
+export function Services() {
+  const list = useApi<Integration[]>("/api/integrations", "integrations");
+  const adapters = useApi<Adapter[]>("/api/adapters");
+  const [open, setOpen] = useState<{ adapter: Adapter; saved?: Integration } | { pick: string }>();
+  const [removing, setRemoving] = useState<Integration>();
+  const act = useAction();
+  const of = (kind: string) => list.data?.filter((i) => i.kind === kind) ?? [];
+  const move = (kind: string, n: number, by: number) => act.run(async () => {
+    const ids = of(kind).map((i) => i.id);
+    [ids[n], ids[n + by]] = [ids[n + by]!, ids[n]!];
+    await api("PUT", "/api/integrations/order", { kind, ids });
+    await list.reload();
+  });
+  const find = (type: string) => adapters.data?.find((a) => a.type === type);
+  const choices = (kind: string) => adapters.data?.filter((a) => a.kind === kind) ?? [];
+  const add = (kind: string) => { const c = choices(kind); setOpen(c.length === 1 ? { adapter: c[0]! } : { pick: kind }); };
+  const card = (i: Integration, n: number, all: Integration[]) => (
+    <li key={i.id}>
+      <div className="service-top">
+        {i.kind === "debrid" && <span className="rank" aria-label={`Choice ${n + 1}`}>{n + 1}</span>}
+        <h3>{i.name}{find(i.type) && find(i.type)!.name !== i.name && <small>{find(i.type)!.name}</small>}</h3>
+        <StatusMark state={i.health.state} off={!i.enabled} />
+      </div>
+      {i.enabled && <HealthNote health={i.health} />}
+      <div className="service-foot">
+        <span className="muted">{i.checkedAt ? `Checked ${moment(i.checkedAt)}` : ""}</span>
+        <div className="buttons">
+          {i.kind === "debrid" && all.length > 1 && <><button aria-label={`Move ${i.name} up`} disabled={n === 0 || act.busy} onClick={() => move(i.kind, n, -1)}>↑</button><button aria-label={`Move ${i.name} down`} disabled={n === all.length - 1 || act.busy} onClick={() => move(i.kind, n, 1)}>↓</button></>}
+          {i.enabled && <button disabled={act.busy} onClick={() => act.run(async () => { await api("POST", `/api/integrations/${i.id}/check`); await list.reload(); })}>Check now</button>}
+          <button disabled={!find(i.type)} onClick={() => setOpen({ adapter: find(i.type)!, saved: i })}>Edit</button>
+          <button onClick={() => setRemoving(i)}>Remove</button>
+        </div>
+      </div>
+    </li>
+  );
+  return (
+    <>
+      <header className="head"><div><h1>Services</h1><p>Everything Cachearr works with.</p></div></header>
+      {(list.error || adapters.error || act.error) && <Problem>{list.error || adapters.error || act.error}</Problem>}
+      {list.data && adapters.data && kinds.map((k) => (
+        <section key={k.kind}>
+          <h2>{k.title}</h2><p className="muted">{k.about}</p>
+          {of(k.kind).length > 0 && <ol className="services">{of(k.kind).map(card)}</ol>}
+          {(k.kind === "debrid" || of(k.kind).length === 0) && <button className={of(k.kind).length ? "" : "primary"} onClick={() => add(k.kind)}>{k.add}</button>}
+        </section>
+      ))}
+      {open && "pick" in open && (
+        <Dialog title="Add a debrid service" onClose={() => setOpen(undefined)}>
+          <div className="picker">
+            {choices(open.pick).map((a) => <button key={a.type} onClick={() => setOpen({ adapter: a })}><strong>{a.name}</strong><span>{a.description}</span></button>)}
+          </div>
+          <div className="buttons"><button onClick={() => setOpen(undefined)}>Cancel</button></div>
+        </Dialog>
+      )}
+      {open && "adapter" in open && <ServiceForm key={open.adapter.type} {...open} onClose={() => setOpen(undefined)} onSaved={() => { setOpen(undefined); void list.reload(); }} />}
+      {removing && <Confirm title={`Remove ${removing.name}?`} text="Cachearr will stop using this service and delete its saved key. Nothing in the service itself changes." action="Remove service"
+        onConfirm={async () => { await api("DELETE", `/api/integrations/${removing.id}`); await list.reload(); }} onClose={() => setRemoving(undefined)} />}
+    </>
+  );
+}
+
+function ServiceForm({ adapter, saved, onClose, onSaved }: { adapter: Adapter; saved?: Integration; onClose: () => void; onSaved: () => void }) {
+  const [name, setName] = useState(saved?.name ?? adapter.name);
+  const [enabled, setEnabled] = useState(saved?.enabled ?? true);
+  const [values, setValues] = useState<Record<string, string>>(saved?.settings ?? {});
+  const [result, setResult] = useState<Health>();
+  const act = useAction();
+  const base = saved ? `/api/integrations/${saved.id}` : "/api/integrations";
+  // An untouched or emptied secret means "keep the saved one".
+  const sent = () => Object.fromEntries(Object.entries(values).filter(([k, v]) => !(v === "" && saved?.secretsSet.includes(k))));
+  return (
+    <Dialog title={saved ? `Edit ${saved.name}` : `Add ${adapter.name}`} onClose={onClose}>
+      <form onSubmit={act.submit(async () => { await api(saved ? "PATCH" : "POST", base, { ...(saved ? {} : { type: adapter.type }), name, enabled, values: sent() }); onSaved(); })}>
+        {adapter.fields.map((f) => (
+          <AdapterField key={f.key} field={f} value={values[f.key] === "" && saved?.secretsSet.includes(f.key) ? undefined : values[f.key]} saved={!!saved?.secretsSet.includes(f.key)} error={act.fields[f.key]}
+            onChange={(v) => { setValues({ ...values, [f.key]: v }); setResult(undefined); }} />
+        ))}
+        <Input label="Name" value={name} onChange={setName} error={act.fields.name} />
+        <Check label="Use this service" checked={enabled} onChange={setEnabled} />
+        <div aria-live="polite">{act.busy ? <p className="muted">Working…</p> : result && <HealthNote health={result} />}</div>
+        {act.error && <Problem>{act.error}</Problem>}
+        <div className="buttons">
+          <button type="submit" className="primary" disabled={act.busy}>Save</button>
+          <button type="button" disabled={act.busy} onClick={() => act.run(async () => { setResult(undefined); setResult(await api<Health>("POST", base + "/test", { ...(saved ? {} : { type: adapter.type }), values: sent() })); })}>Test</button>
+          <button type="button" onClick={onClose}>Cancel</button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}

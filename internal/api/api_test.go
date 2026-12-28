@@ -1,0 +1,582 @@
+package api
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	"cachearr/internal/adapter"
+	"cachearr/internal/auth"
+	"cachearr/internal/db"
+	"cachearr/internal/debrid"
+	"cachearr/internal/fake"
+	"cachearr/internal/integrations"
+	"cachearr/internal/jobs"
+	"cachearr/internal/library"
+	"cachearr/internal/live"
+	"cachearr/internal/preview"
+	"cachearr/internal/secret"
+	"cachearr/internal/tmdb"
+)
+
+type app struct {
+	t   *testing.T
+	db  *sql.DB
+	srv *httptest.Server
+	s   *Server
+	log *bytes.Buffer
+	run func() (stop func())
+}
+
+type browser struct {
+	a *app
+	c *http.Client
+}
+
+func newApp(t *testing.T) *app {
+	d, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { d.Close() })
+	svc := httptest.NewServer((&fake.World{}).Handler())
+	t.Cleanup(svc.Close)
+	box, _ := secret.New(make([]byte, 32))
+	reg := adapter.NewRegistry()
+	debrid.Register(reg, map[string]string{"torbox": svc.URL, "realdebrid": svc.URL, "alldebrid": svc.URL})
+	buf := &bytes.Buffer{}
+	log := slog.New(slog.NewTextHandler(buf, nil))
+	q := jobs.New(d, log)
+	q.Poll = 10 * time.Millisecond
+	hub := live.New()
+	tmdb.Register(reg, svc.URL)
+	conn := integrations.New(d, box, reg, q, hub)
+	s := &Server{DB: d, Auth: auth.New(d, box), Registry: reg, Hub: hub, Log: log, Version: "test",
+		Integrations: conn, Library: library.New(d, conn, q, hub, log, t.TempDir()),
+		Web: fstest.MapFS{"index.html": {Data: []byte("<html>app")}, "assets/a-1.js": {Data: []byte("js")}}}
+	a := &app{t: t, db: d, s: s, log: buf, srv: httptest.NewServer(s.Handler())}
+	t.Cleanup(a.srv.Close)
+	a.run = func() func() {
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() { q.Run(ctx, 2); close(done) }()
+		return func() { cancel(); <-done }
+	}
+	return a
+}
+
+func (a *app) browser() *browser {
+	j, _ := cookiejar.New(nil)
+	return &browser{a, &http.Client{Jar: j}}
+}
+
+func (b *browser) do(method, path string, body any, headers ...string) (int, string) {
+	b.a.t.Helper()
+	var r io.Reader
+	if body != nil {
+		x, _ := json.Marshal(body)
+		r = bytes.NewReader(x)
+	}
+	req, _ := http.NewRequest(method, b.a.srv.URL+path, r)
+	for i := 0; i+1 < len(headers); i += 2 {
+		req.Header.Set(headers[i], headers[i+1])
+	}
+	res, err := b.c.Do(req)
+	if err != nil {
+		b.a.t.Fatal(err)
+	}
+	defer res.Body.Close()
+	x, _ := io.ReadAll(res.Body)
+	return res.StatusCode, string(x)
+}
+
+func (b *browser) want(code int, method, path string, body any) map[string]any {
+	b.a.t.Helper()
+	got, text := b.do(method, path, body)
+	if got != code {
+		b.a.t.Fatalf("%s %s: %d, want %d: %s", method, path, got, code, text)
+	}
+	out := map[string]any{}
+	json.Unmarshal([]byte(text), &out)
+	return out
+}
+
+type o = map[string]any
+
+const pw = "correct horse"
+
+func (a *app) admin() *browser {
+	b := a.browser()
+	b.want(200, "POST", "/api/setup", o{"username": "Boss", "password": pw})
+	return b
+}
+
+func (a *app) user(admin *browser, name, role string) (*browser, string) {
+	id := admin.want(200, "POST", "/api/users", o{"username": name, "password": pw, "role": role})["id"].(string)
+	b := a.browser()
+	b.want(200, "POST", "/api/session", o{"username": name, "password": pw})
+	return b, id
+}
+
+// The milestone's goal, start to finish.
+func TestAddAccountAndSeeHealth(t *testing.T) {
+	a := newApp(t)
+	stop := a.run()
+	defer stop()
+	b := a.browser()
+	if b.want(200, "GET", "/api/status", nil)["setupRequired"] != true {
+		t.Fatal("setup should be needed")
+	}
+	b = a.admin()
+	if h := b.want(200, "POST", "/api/integrations/test", o{"type": "torbox", "values": o{"api_key": "nope"}}); h["state"] != "error" {
+		t.Errorf("bad key: %v", h)
+	}
+	i := b.want(200, "POST", "/api/integrations", o{"type": "torbox", "values": o{"api_key": "good"}})
+	id := i["id"].(string)
+	var got string
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end) && !strings.Contains(got, `"state":"ok"`); time.Sleep(20 * time.Millisecond) {
+		_, got = b.do("GET", "/api/integrations", nil)
+	}
+	if !strings.Contains(got, `"state":"ok"`) || !strings.Contains(got, `"Pro"`) {
+		t.Fatalf("health never arrived: %s", got)
+	}
+	// Renaming keeps the saved key; a test with no key uses it too.
+	b.want(200, "PATCH", "/api/integrations/"+id, o{"name": "Main"})
+	if h := b.want(200, "POST", "/api/integrations/"+id+"/test", o{"values": o{}}); h["state"] != "ok" {
+		t.Errorf("saved key not used: %v", h)
+	}
+	b.want(422, "PATCH", "/api/integrations/"+id, o{"values": o{"api_key": ""}})
+	b.want(422, "POST", "/api/integrations", o{"type": "realdebrid", "name": "main", "values": o{"api_key": "good"}})
+	b.want(422, "POST", "/api/integrations", o{"type": "realdebrid", "values": o{"api_key": "good", "extra": "x"}})
+	b.want(422, "POST", "/api/integrations", o{"type": "nothing", "values": o{}})
+	two := b.want(200, "POST", "/api/integrations", o{"type": "realdebrid", "values": o{"api_key": "good"}})["id"].(string)
+	b.want(200, "PUT", "/api/integrations/order", o{"kind": "debrid", "ids": []string{two, id}})
+	if _, l := b.do("GET", "/api/integrations", nil); strings.Index(l, two) > strings.Index(l, id) {
+		t.Error("order not saved")
+	}
+	for _, ids := range [][]string{{two}, {two, two}, {two, id, "x"}} {
+		b.want(422, "PUT", "/api/integrations/order", o{"kind": "debrid", "ids": ids})
+	}
+	b.want(200, "DELETE", "/api/integrations/"+id, nil)
+	b.want(404, "DELETE", "/api/integrations/"+id, nil)
+}
+
+func TestKeysNeverLeave(t *testing.T) {
+	a := newApp(t)
+	b := a.admin()
+	const k = "SUPER-secret-key-1"
+	id := b.want(200, "POST", "/api/integrations", o{"type": "torbox", "values": o{"api_key": k}})["id"].(string)
+	b.want(200, "POST", "/api/integrations/"+id+"/check", nil)
+	all := ""
+	for _, r := range a.s.routes() {
+		if r.method == "GET" && r.path != "/api/stream" {
+			_, x := b.do("GET", r.path, nil)
+			all += x
+		}
+	}
+	var raw []byte
+	a.db.QueryRow("SELECT secrets FROM integrations").Scan(&raw)
+	var rest string
+	a.db.QueryRow("SELECT (SELECT group_concat(payload||last_error) FROM jobs)||(SELECT group_concat(action||subject||detail) FROM events)||(SELECT settings||health FROM integrations)").Scan(&rest)
+	if rest == "" || len(raw) == 0 {
+		t.Fatal("nothing to check")
+	}
+	for where, x := range map[string]string{"API": all, "encrypted column": string(raw), "database": rest, "log": a.log.String()} {
+		if strings.Contains(x, k) {
+			t.Errorf("key found in %s", where)
+		}
+	}
+	if !strings.Contains(all, `"secretsSet":["api_key"]`) {
+		t.Error("the form needs to know a key is saved")
+	}
+}
+
+// Every route is tried by every role, so a new route can't be left open by accident.
+func TestEveryRouteForEveryRole(t *testing.T) {
+	a := newApp(t)
+	admin := a.admin()
+	open := []string{"/api/health", "/api/status", "/api/setup", "/api/session"}
+	roles := map[string]*browser{"": a.browser(), "admin": admin}
+	for _, r := range []string{"full", "limited", "readonly"} {
+		roles[r], _ = a.user(admin, "user-"+r, r)
+	}
+	may := map[string][]auth.Permission{}
+	list, err := a.s.Auth.Roles(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range list {
+		may[r.ID] = r.Permissions
+	}
+	for _, r := range a.s.routes() {
+		if r.need == public {
+			if !slices.Contains(open, r.path) {
+				t.Errorf("%s is public", r.path)
+			}
+			continue
+		}
+		for role, b := range roles {
+			allowed := role != "" && (r.need == signedIn || slices.Contains(may[role], r.need))
+			if allowed { // allowed calls are covered by the other tests
+				continue
+			}
+			want := 403
+			if role == "" {
+				want = 401
+			}
+			if got, _ := b.do(r.method, strings.ReplaceAll(r.path, "{id}", "x"), o{}); got != want {
+				t.Errorf("%s %s as %q: %d, want %d", r.method, r.path, role, got, want)
+			}
+		}
+	}
+	for role, denied := range map[string][]auth.Permission{
+		"full":     {auth.ManageIntegrations, auth.ManageSystem, auth.ManageUsers},
+		"limited":  {auth.AutoApprove, auth.ApproveRequests, auth.ManageLibrary, auth.ManageBlacklist, auth.ManageIntegrations, auth.ManageSystem, auth.ManageUsers},
+		"readonly": {auth.CreateRequests, auth.AutoApprove, auth.ApproveRequests, auth.ManageLibrary, auth.ManageBlacklist, auth.ManageIntegrations, auth.ManageSystem, auth.ManageUsers},
+	} {
+		if len(may[role])+len(denied) != len(may["admin"]) {
+			t.Errorf("%s has %v", role, may[role])
+		}
+		for _, p := range denied {
+			if slices.Contains(may[role], p) {
+				t.Errorf("%s must not have %s", role, p)
+			}
+		}
+	}
+}
+
+func TestSetupOnlyOnce(t *testing.T) {
+	a := newApp(t)
+	b := a.browser()
+	b.want(422, "POST", "/api/setup", o{"username": "Boss", "password": "short"})
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	won := 0
+	for _, n := range []string{"one", "two", "three", "four"} {
+		wg.Go(func() {
+			if code, _ := a.browser().do("POST", "/api/setup", o{"username": n, "password": pw}); code == 200 {
+				mu.Lock()
+				won++
+				mu.Unlock()
+			}
+		})
+	}
+	wg.Wait()
+	if won != 1 {
+		t.Errorf("%d admins created", won)
+	}
+	b.want(409, "POST", "/api/setup", o{"username": "late", "password": pw})
+}
+
+func TestUsersAndSessions(t *testing.T) {
+	a := newApp(t)
+	admin := a.admin()
+	me := admin.want(200, "GET", "/api/me", nil)["id"].(string)
+	admin.want(409, "PATCH", "/api/users/"+me, o{"role": "full"})
+	admin.want(409, "PATCH", "/api/users/"+me, o{"disabled": true})
+	admin.want(409, "DELETE", "/api/users/"+me, nil)
+	if admin.want(200, "GET", "/api/me", nil)["role"] != "admin" {
+		t.Fatal("a refused change was saved")
+	}
+	admin.want(422, "POST", "/api/users", o{"username": "BOSS", "password": pw, "role": "full"})
+	admin.want(422, "POST", "/api/users", o{"username": "x1", "password": pw, "role": "king"})
+
+	u, id := a.user(admin, "sam", "limited")
+	other := a.browser()
+	other.want(200, "POST", "/api/session", o{"username": "SAM", "password": pw})
+	u.want(422, "PUT", "/api/me/password", o{"current": "wrong", "password": "another pass"})
+	u.want(200, "PUT", "/api/me/password", o{"current": pw, "password": "another pass"})
+	u.want(200, "GET", "/api/me", nil)
+	other.want(401, "GET", "/api/me", nil)
+	other.want(401, "POST", "/api/session", o{"username": "sam", "password": pw})
+
+	admin.want(200, "PATCH", "/api/users/"+id, o{"role": "admin"})
+	u.want(200, "GET", "/api/users", nil) // role changes apply at once
+	admin.want(200, "PATCH", "/api/users/"+id, o{"disabled": true})
+	u.want(401, "GET", "/api/me", nil)
+	other.want(401, "POST", "/api/session", o{"username": "sam", "password": "another pass"})
+	admin.want(200, "DELETE", "/api/users/"+id, nil)
+
+	c := a.browser()
+	c.want(200, "POST", "/api/session", o{"username": "boss", "password": pw})
+	c.want(200, "DELETE", "/api/session", nil)
+	var signedOut int
+	if a.db.QueryRow("SELECT COUNT(*) FROM events WHERE action='user.signed_out' AND actor='Boss'").Scan(&signedOut); signedOut != 1 {
+		t.Error("sign-outs recorded:", signedOut)
+	}
+	c.want(401, "GET", "/api/me", nil)
+	if _, x := admin.do("GET", "/api/activity", nil); !strings.Contains(x, "user.role_changed") || strings.Contains(x, pw) {
+		t.Errorf("history: %s", x)
+	}
+}
+
+func TestGuessingIsSlowed(t *testing.T) {
+	a := newApp(t)
+	a.admin()
+	b := a.browser()
+	for range 5 {
+		b.want(401, "POST", "/api/session", o{"username": "boss", "password": "guess guess"})
+	}
+	b.want(429, "POST", "/api/session", o{"username": "boss", "password": pw})
+	b.want(401, "POST", "/api/session", o{"username": "nobody", "password": pw}) // others aren't blocked yet
+}
+
+func TestBrowserProtections(t *testing.T) {
+	a := newApp(t)
+	b := a.admin()
+	if code, _ := b.do("PUT", "/api/settings/appearance", o{"mode": "day", "skin": "standby"}, "Sec-Fetch-Site", "cross-site"); code != 403 {
+		t.Errorf("request from another site: %d", code)
+	}
+	b.want(400, "PUT", "/api/settings/appearance", o{"mode": "day", "skin": "standby", "x": 1})
+	b.want(422, "PUT", "/api/settings/appearance", o{"mode": "day", "skin": "<script>"})
+	b.want(200, "PUT", "/api/settings/appearance", o{"mode": "night", "skin": "slate"})
+	b.want(200, "PUT", "/api/me/appearance", o{"mode": "", "skin": ""})
+	if x := b.want(200, "GET", "/api/status", nil)["appearance"].(o); x["mode"] != "night" || x["skin"] != "slate" {
+		t.Errorf("%v", x)
+	}
+	res, _ := http.Post(a.srv.URL+"/api/session", "application/json", strings.NewReader(`{"username":"boss","password":"`+pw+`"}`))
+	c := res.Cookies()[0]
+	if !c.HttpOnly || c.SameSite != http.SameSiteLaxMode || res.Header.Get("Content-Security-Policy") == "" {
+		t.Errorf("%+v", c)
+	}
+	for path, want := range map[string]struct {
+		code int
+		body string
+	}{"/": {200, "app"}, "/settings/users": {200, "app"}, "/assets/a-1.js": {200, "js"}, "/assets/old.js": {404, ""}, "/api/nope": {404, "Not found"}, "/..%2f..%2fetc/passwd": {200, "app"}} {
+		if code, body := b.do("GET", path, nil); code != want.code || !strings.Contains(body, want.body) {
+			t.Errorf("%s: %d %s", path, code, body)
+		}
+	}
+}
+
+func TestLiveUpdates(t *testing.T) {
+	a := newApp(t)
+	b := a.admin()
+	res, err := b.c.Get(a.srv.URL + "/api/stream")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	sc := bufio.NewScanner(res.Body)
+	sc.Scan() // greeting: the page is now subscribed
+	b.want(200, "POST", "/api/integrations", o{"type": "torbox", "values": o{"api_key": "good"}})
+	timer := time.AfterFunc(5*time.Second, func() { res.Body.Close() })
+	defer timer.Stop()
+	for sc.Scan() {
+		if sc.Text() == "data: integrations" {
+			return
+		}
+	}
+	t.Fatal("no update arrived")
+}
+
+func TestTwoStepSignIn(t *testing.T) {
+	a := newApp(t)
+	admin := a.admin()
+	u, id := a.user(admin, "sam", "limited")
+	u.want(422, "POST", "/api/me/two-factor", o{"current": "wrong"})
+	secret := u.want(200, "POST", "/api/me/two-factor", o{"current": pw})["secret"].(string)
+	u.want(422, "POST", "/api/me/two-factor/confirm", o{"code": "12"})
+	keys := u.want(200, "POST", "/api/me/two-factor/confirm", o{"code": auth.CodeForTest(secret, time.Now())})["keys"].([]any)
+	if len(keys) != 10 {
+		t.Fatalf("%d keys", len(keys))
+	}
+	b := a.browser()
+	in := o{"username": "sam", "password": pw}
+	if b.want(200, "POST", "/api/session", in)["needsCode"] != true {
+		t.Fatal("no code asked for")
+	}
+	b.want(401, "GET", "/api/me", nil) // the password alone gives no access
+	in["code"] = "nonsense"
+	b.want(422, "POST", "/api/session", in)
+	in["code"] = keys[0]
+	b.want(200, "POST", "/api/session", in)
+	if me := b.want(200, "GET", "/api/me", nil); me["twoFactor"] != true || me["recoveryKeysLeft"] != 9.0 {
+		t.Errorf("%v", me)
+	}
+	_, all := admin.do("GET", "/api/users", nil)
+	_, log := admin.do("GET", "/api/activity", nil)
+	for _, x := range []string{secret, keys[0].(string), keys[1].(string)} {
+		if strings.Contains(all+log+a.log.String(), x) {
+			t.Error("a secret or recovery key was exposed")
+		}
+	}
+	admin.want(200, "PATCH", "/api/users/"+id, o{"resetTwoFactor": true})
+	b.want(401, "GET", "/api/me", nil)
+	delete(in, "code")
+	if b.want(200, "POST", "/api/session", in)["username"] != "sam" {
+		t.Error("reset didn't work")
+	}
+}
+
+func TestMovieRoles(t *testing.T) {
+	a := newApp(t)
+	admin := a.admin()
+	admin.want(409, "GET", "/api/lookup/movies?q=bunny", nil) // no TMDB key yet
+	admin.want(200, "POST", "/api/integrations", o{"type": "tmdb", "values": o{"api_key": "good"}})
+	if _, x := admin.do("GET", "/api/lookup/movies?q=bunny", nil); !strings.Contains(x, "Big Buck Bunny") {
+		t.Error(x)
+	}
+	id := admin.want(200, "POST", "/api/movies", o{"tmdbId": 10378, "profile": "balanced"})["id"].(string)
+	admin.want(409, "POST", "/api/movies", o{"tmdbId": 10378, "profile": "balanced"})
+	admin.want(422, "PATCH", "/api/movies/"+id, o{"profile": "huge"})
+	mine := admin.want(200, "POST", "/api/profiles", o{"name": "Travel", "base": "small", "maxGB": 5, "rules": []o{{"kind": "source", "value": "Remux", "block": true}}})["id"].(string)
+	admin.want(422, "PUT", "/api/profiles/"+mine, o{"name": "", "base": "small", "maxGB": 5})
+	admin.want(200, "PUT", "/api/profiles/"+mine, o{"name": "Trips", "base": "small", "maxGB": 6})
+	view, _ := a.user(admin, "viewer", "readonly")
+	for _, r := range [][2]string{{"POST", "/api/profiles"}, {"PUT", "/api/profiles/" + mine}, {"DELETE", "/api/profiles/" + mine}, {"POST", "/api/profiles/restore"}, {"POST", "/api/profiles/small/reset"}, {"GET", "/api/profiles/kinds"}} {
+		view.want(403, r[0], r[1], o{})
+	}
+	admin.want(200, "DELETE", "/api/profiles/"+mine, nil)
+	admin.want(422, "DELETE", "/api/profiles/balanced", nil) // the movie uses it
+	admin.want(200, "DELETE", "/api/profiles/small", nil)
+	admin.want(200, "POST", "/api/profiles/small/reset", o{})
+	admin.want(200, "POST", "/api/profiles/restore", o{})
+	if view.want(200, "GET", "/api/movies/"+id, nil)["profile"] != "balanced" {
+		t.Error("a viewer can't see the library")
+	}
+	if code, x := view.do("GET", "/api/art/w342/poster.jpg", nil); code != 200 || !strings.HasPrefix(x, "\x89PNG") {
+		t.Error("no picture", code)
+	}
+	admin.want(404, "GET", "/api/art/w9999/poster.jpg", nil)
+	for _, r := range [][2]string{{"POST", "/api/movies"}, {"PATCH", "/api/movies/" + id}, {"DELETE", "/api/movies/" + id}, {"POST", "/api/movies/" + id + "/search"}, {"GET", "/api/lookup/movies?q=x"}, {"PUT", "/api/settings/library"}} {
+		view.want(403, r[0], r[1], o{})
+	}
+	full, _ := a.user(admin, "helper", "full")
+	full.want(200, "DELETE", "/api/movies/"+id, nil)
+	full.want(404, "GET", "/api/movies/"+id, nil)
+}
+
+func TestShowRoles(t *testing.T) {
+	a := newApp(t)
+	admin := a.admin()
+	admin.want(409, "GET", "/api/lookup/shows?q=open", nil) // no TMDB key yet
+	admin.want(200, "POST", "/api/integrations", o{"type": "tmdb", "values": o{"api_key": "good"}})
+	if _, x := admin.do("GET", "/api/lookup/shows?q=open", nil); !strings.Contains(x, "Open Show") {
+		t.Error(x)
+	}
+	admin.want(422, "POST", "/api/shows", o{"tmdbId": 777, "profile": "balanced", "get": "some"})
+	id := admin.want(200, "POST", "/api/shows", o{"tmdbId": 777, "profile": "balanced", "get": "all"})["id"].(string)
+	show := "/api/shows/" + id
+	admin.want(409, "POST", "/api/shows", o{"tmdbId": 777, "profile": "balanced", "get": "all"})
+	admin.want(422, "PATCH", show, o{"kind": "odd"})
+	admin.want(400, "PUT", show+"/wanted", o{"wanted": false}) // no season
+	admin.want(200, "PUT", show+"/wanted", o{"season": 1, "episode": 2, "wanted": false})
+	admin.want(200, "PUT", show+"/wanted", o{"season": 0, "wanted": true})
+	admin.want(404, "POST", show+"/search", o{"season": 9})
+	admin.want(400, "POST", show+"/search", o{"episode": 9})
+	admin.want(200, "GET", show+"/results?season=1&episode=0&holding=2", nil)
+	admin.want(400, "GET", show+"/results?season=1&episode=0&holding=x", nil)
+	admin.want(404, "POST", "/api/shows/nope/search", o{})
+	admin.want(409, "POST", show+"/search", o{"season": 2, "episode": 3}) // not aired
+	admin.want(422, "DELETE", "/api/profiles/balanced", nil)
+	view, _ := a.user(admin, "viewer", "readonly")
+	if view.want(200, "GET", show, nil)["kind"] != "standard" {
+		t.Error("a viewer can't see the library")
+	}
+	for _, r := range [][2]string{{"POST", "/api/shows"}, {"PATCH", show}, {"DELETE", show}, {"POST", show + "/search"}, {"PUT", show + "/wanted"}, {"GET", "/api/lookup/shows?q=x"}} {
+		view.want(403, r[0], r[1], o{})
+	}
+	full, _ := a.user(admin, "helper", "full")
+	if x := full.want(200, "GET", "/api/settings/library", nil); x["shows"] != "" || x["missingShows"] == "" {
+		t.Error(x)
+	}
+	full.want(200, "DELETE", show, nil)
+	full.want(404, "GET", show, nil)
+}
+
+func TestNamesInHistory(t *testing.T) {
+	a := newApp(t)
+	admin := a.admin()
+	sam, id := a.user(admin, "sam", "readonly")
+	for _, bad := range []o{{"email": "sam"}, {"email": "Sam <sam@example.com>"}, {"email": "sam@home"}, {"email": "a@example.com\nBcc: b@example.com"}, {"name": "S\u202eam"}, {"name": strings.Repeat("x", 101)}} {
+		sam.want(422, "PUT", "/api/me/details", bad)
+		admin.want(422, "PATCH", "/api/users/"+id, bad)
+	}
+	me := sam.want(200, "PUT", "/api/me/details", o{"name": "  Sam   Example ", "email": "sam@example.com"})
+	if me["name"] != "Sam Example" || me["email"] != "sam@example.com" {
+		t.Error(me)
+	}
+	sam.want(200, "PUT", "/api/me/details", o{"name": "Sam Example", "email": "sam@example.com"}) // no change, so no event
+	// Changing only the role leaves the rest alone.
+	if u := admin.want(200, "PATCH", "/api/users/"+id, o{"role": "full"}); u["email"] != "sam@example.com" {
+		t.Error(u)
+	}
+	history := func() []map[string]any {
+		_, x := admin.do("GET", "/api/activity", nil)
+		if strings.Contains(x, "example.com") {
+			t.Error("an address is in the history")
+		}
+		var out []map[string]any
+		if err := json.Unmarshal([]byte(x), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	h := history()
+	if h[0]["subjectName"] != "Sam Example" || h[1]["action"] != "user.details_changed" || h[1]["actor"] != "sam" || h[1]["actorName"] != "Sam Example" || h[2]["action"] == "user.details_changed" {
+		t.Error(h[:3])
+	}
+	// Sign-ins from before the name was known show it too.
+	for _, e := range h {
+		if e["actor"] == "sam" && e["actorName"] != "Sam Example" {
+			t.Error(e)
+		}
+	}
+	// Removing someone keeps their name, and a new person with the username doesn't inherit it.
+	admin.want(200, "DELETE", "/api/users/"+id, nil)
+	admin.want(200, "POST", "/api/users", o{"username": "sam", "password": pw, "role": "limited", "name": "Samira"})
+	h = history()
+	if h[0]["subjectName"] != "Samira" || h[1]["action"] != "user.deleted" || h[1]["subjectName"] != "Sam Example" {
+		t.Error(h[:2])
+	}
+	if _, x := admin.do("GET", "/api/users", nil); !strings.Contains(x, "Samira") {
+		t.Error(x)
+	}
+}
+
+func TestPreviewsAndFixes(t *testing.T) {
+	a := newApp(t)
+	admin := a.admin()
+	admin.want(200, "POST", "/api/integrations", o{"type": "tmdb", "values": o{"api_key": "good"}})
+	id := admin.want(200, "POST", "/api/movies", o{"tmdbId": 10378, "profile": "balanced"})["id"].(string)
+	admin.want(409, "GET", "/api/movies/"+id+"/preview", nil) // no file yet
+	admin.want(409, "POST", "/api/movies/"+id+"/preview", o{"at": 5})
+	admin.want(409, "POST", "/api/movies/"+id+"/fix", o{"wrong": true})
+	admin.want(400, "POST", "/api/movies/"+id+"/preview", o{"path": "/etc/passwd"})
+	admin.want(400, "GET", "/api/shows/x/preview", nil)
+	admin.want(400, "GET", "/api/shows/x/preview?season=1&episode=0", nil)
+	admin.want(400, "POST", "/api/shows/x/fix", o{"season": 1})
+	admin.want(422, "PUT", "/api/files/settings", o{"check": true, "days": 0})
+	admin.want(200, "PUT", "/api/files/settings", o{"check": true, "days": 7, "repair": false})
+	if s := admin.want(200, "GET", "/api/files", nil)["settings"].(o); s["days"] != 7.0 || s["repair"] != false {
+		t.Error("settings not saved", s)
+	}
+
+	dir := filepath.Join(t.TempDir(), "preview")
+	a.s.Library.Clips = preview.New(dir)
+	if err := errors.Join(os.MkdirAll(dir, 0o700), os.WriteFile(filepath.Join(dir, "ABC234.mp4"), []byte("0123456789"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	if code, text := admin.do("GET", "/api/clips/ABC234", nil, "Range", "bytes=2-4"); code != 206 || text != "234" {
+		t.Error("a browser needs parts of a clip:", code, text)
+	}
+	admin.want(404, "GET", "/api/clips/ZZZ", nil)
+	admin.want(404, "GET", "/api/clips/..%2f..%2ft.db", nil)
+}

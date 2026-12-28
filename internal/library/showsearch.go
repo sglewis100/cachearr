@@ -1,0 +1,1014 @@
+package library
+
+import (
+	"context"
+	"encoding/json"
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"cachearr/internal/adapter"
+	"cachearr/internal/events"
+	"cachearr/internal/files"
+	"cachearr/internal/jobs"
+	"cachearr/internal/release"
+	"cachearr/internal/remote"
+)
+
+const (
+	singles    = 12              // episodes looked for one by one in a single run; the rest follow
+	searchTime = 5 * time.Minute // no new indexer search starts after this, so a run ends in time
+)
+
+type showRequest struct {
+	ID      string
+	Season  int // or anySeason for whichever is due
+	Episode int // or 0 for the whole season
+	Hash    string
+	Actor   string
+	Eager   bool   // someone is waiting for the whole show
+	Repair  bool   // to replace broken files
+	Upgrade bool   // nobody asked, so files that work stay unless something clearly better is found
+	Turn    int    // how often upgrades were looked for before
+	Fix     string // what a person said is wrong with an episode: check (it won't play) or wrong
+}
+
+func (r showRequest) manual() bool { return r.Season != anySeason }
+
+func (s *Service) enqueueShow(ctx context.Context, r showRequest, priority int) error {
+	return s.queue.Add(ctx, jobs.Job{Type: jobShowSearch, Payload: r, Key: fmt.Sprintf("%s:%s:%d:%d:%s:%t:%t:%s", jobShowSearch, r.ID, r.Season, r.Episode, r.Hash, r.Eager, r.Repair, r.Fix), Priority: priority, MaxAttempts: 2})
+}
+
+// SearchShow looks again now, for an episode or for what a season is missing. With a hash, it
+// switches to that release from the latest results.
+func (s *Service) SearchShow(ctx context.Context, actor, id string, season, number int, hash string) error {
+	list, err := s.episodes(ctx, id)
+	if err != nil {
+		return err
+	}
+	n := slices.IndexFunc(list, func(x *Season) bool { return x.Number == season })
+	if n < 0 {
+		return ErrNotFound
+	}
+	now, some, old := s.Now().Unix(), false, false
+	for _, e := range list[n].Episodes {
+		aired := e.AirAt != 0 && e.AirAt <= now && e.Status != "old"
+		old = old || e.Status == "old" && number == e.Number
+		some = some || aired && (number == e.Number || number == 0 && (e.Status == "missing" || hash != ""))
+	}
+	if old {
+		return &Stop{"This show keeps only its latest episodes, and this one is older. Choose to get this episode first, and it will be kept as well."}
+	}
+	if !some && number > 0 {
+		return &Stop{"This episode hasn't aired yet."}
+	} else if !some {
+		return &Stop{"No episodes are missing from this season."}
+	}
+	if hash != "" {
+		var ok bool
+		if err := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM episode_results WHERE show_id=? AND season=? AND number IN (?,0) AND hash=? AND (service<>'' OR untried<>''))", id, season, number, hash).Scan(&ok); err != nil {
+			return err
+		}
+		if !ok {
+			return &Stop{"That release isn't in the latest results. Search again first."}
+		}
+	}
+	s.seasonNote(ctx, id, season, number, "Starting the search.")
+	if err := s.enqueueShow(ctx, showRequest{ID: id, Season: season, Episode: number, Hash: hash, Actor: actor}, 20); err != nil {
+		s.db.ExecContext(context.WithoutCancel(ctx), "UPDATE seasons SET working=-1, progress='' WHERE show_id=? AND number=?", id, season)
+		s.hub.Publish(ShowTopic)
+		return err
+	}
+	return nil
+}
+
+// SearchWholeShow looks again now for everything a show is missing, one season after another.
+func (s *Service) SearchWholeShow(ctx context.Context, actor, id string) error {
+	if _, err := s.show(ctx, id); err != nil {
+		return err
+	}
+	if err := s.setAside(ctx, s.db, id); err != nil {
+		return err
+	}
+	r, err := s.db.ExecContext(ctx, "UPDATE episodes SET next_at=0 WHERE show_id=? AND wanted=1 AND aside=0 AND link='' AND air_at<>0 AND air_at<=?", id, s.Now().Unix())
+	if err != nil {
+		return err
+	}
+	if n, _ := r.RowsAffected(); n == 0 {
+		if u, _, _, err := s.lacksBackups(ctx, lookRequest{ID: id, Season: anySeason}); err != nil {
+			return err
+		} else if len(u) > 0 {
+			return s.alsoBackups(ctx, lookRequest{ID: id, Season: anySeason})
+		}
+		return &Stop{"No episodes are missing, so there's nothing to look for."}
+	}
+	s.setWhole(id, true)
+	if err := s.enqueueShow(ctx, showRequest{ID: id, Season: anySeason, Actor: actor, Eager: true}, 20); err != nil {
+		s.setWhole(id, false)
+		return err
+	}
+	return nil
+}
+
+// setWhole marks a show as being searched from top to bottom.
+func (s *Service) setWhole(id string, on bool) {
+	s.mu.Lock()
+	was := s.whole[id]
+	if on {
+		s.whole[id] = true
+	} else {
+		delete(s.whole, id)
+	}
+	s.mu.Unlock()
+	if was != on {
+		s.hub.Publish(ShowTopic)
+	}
+}
+
+// seasonNote shows progress on the show's page.
+func (s *Service) seasonNote(ctx context.Context, id string, season, number int, text string) {
+	s.db.ExecContext(ctx, "UPDATE seasons SET working=?, progress=? WHERE show_id=? AND number=?", number, text, id, season)
+	s.hub.Publish(ShowTopic)
+}
+
+// hunt is one search of a season or an episode.
+type hunt struct {
+	*Service
+	q       showRequest
+	x       *Show
+	season  *Season
+	series  *release.Series
+	profile release.Profile
+	t       *tools
+	list    []*candidate
+	goal    []*Episode // what this search is for
+	left    map[release.Ref]*Episode
+	asked   map[release.Ref]bool            // those looked for as fully as possible
+	wrongs  map[release.Ref]map[string]bool // releases a person reported
+	broken  map[release.Ref]bool            // whether the current file can no longer be read
+	trouble *remote.Outage                  // with a service that has to be tried, while others still work
+	started time.Time
+}
+
+func (s *Service) searchShow(ctx context.Context, q showRequest) error {
+	again, err := s.searchEpisodes(ctx, q)
+	if err != nil || again || q.Actor == "" || q.Hash != "" || q.Fix != "" || q.Repair {
+		return err
+	}
+	return s.alsoBackups(ctx, lookRequest{ID: q.ID, Season: q.Season, Episode: q.Episode})
+}
+
+func (s *Service) searchEpisodes(ctx context.Context, q showRequest) (again bool, _ error) {
+	if q.Eager {
+		defer func() {
+			if !again {
+				s.setWhole(q.ID, false)
+			}
+		}()
+	}
+	ctx, done, err := s.claim(ctx, q.ID, false)
+	if err != nil {
+		return false, err
+	}
+	defer done()
+	x, err := s.show(ctx, q.ID)
+	if err != nil {
+		return false, err
+	}
+	if err := errors.Join(s.setAside(ctx, s.db, q.ID), s.trim(ctx, x)); err != nil {
+		return false, err
+	}
+	more, err := s.searchSeason(ctx, q, x)
+	if err := errors.Join(err, s.trim(ctx, x)); err != nil {
+		return false, err
+	}
+	if more { // another season may be due as well; one at a time leaves room for other titles
+		priority := 0
+		if q.Eager {
+			priority = 20
+		}
+		if err := s.enqueueShow(context.WithoutCancel(ctx), showRequest{ID: q.ID, Season: anySeason, Actor: q.Actor, Eager: q.Eager}, priority); err != nil {
+			return false, err
+		}
+		again = true
+	}
+	return again, nil
+}
+
+// searchSeason does one season's search, and reports whether another season is due.
+func (s *Service) searchSeason(ctx context.Context, q showRequest, x *Show) (again bool, _ error) {
+	all, err := s.episodes(ctx, q.ID)
+	if err != nil {
+		return false, err
+	}
+	now := s.Now().Unix()
+	h := &hunt{Service: s, q: q, x: x, left: map[release.Ref]*Episode{}, asked: map[release.Ref]bool{}, broken: map[release.Ref]bool{}, started: time.Now()}
+	due := func(e *Episode) bool { return e.Status == "missing" && e.Next <= now }
+	for _, season := range all {
+		if q.Season == season.Number || !q.manual() && slices.ContainsFunc(season.Episodes, due) {
+			h.season = season
+			break
+		}
+	}
+	if h.season == nil {
+		return false, nil
+	}
+	h.series = s.series(x, all)
+	if q.Fix != "" {
+		if err := s.examine(ctx, q.Actor, q.ID, q.Season, q.Episode, q.Fix); err != nil {
+			h.goal = slices.DeleteFunc(slices.Clone(h.season.Episodes), func(e *Episode) bool { return e.Number != q.Episode })
+			for _, e := range h.goal {
+				h.left[e.ref()] = e
+			}
+			return h.settle(ctx, err)
+		}
+		h.q.Fix = ""
+		h.q.Repair = true
+		q = h.q
+		if all, err = s.episodes(ctx, q.ID); err != nil { // with what was just found out
+			return false, err
+		}
+		h.season = all[slices.IndexFunc(all, func(x *Season) bool { return x.Number == q.Season })]
+	}
+	if h.wrongs, err = s.wrongs(ctx, x.ID); err != nil {
+		return false, err
+	}
+	p, _, err := s.findProfile(ctx, x.Profile)
+	if err != nil {
+		return false, err
+	}
+	for _, e := range h.season.Episodes {
+		aired := e.AirAt != 0 && e.AirAt <= now && e.Status != "old"
+		ok := due(e)
+		switch {
+		case q.Repair:
+			ok = e.Copy != nil && e.Copy.bad() && (q.Episode == 0 || e.Number == q.Episode)
+		case q.Upgrade:
+			ok = e.Status != "old" && short(e.Copy, p) && !h.hold(ctx, e)
+		case q.Episode > 0:
+			ok = e.Number == q.Episode && aired
+		case q.Hash != "":
+			ok = aired
+		case q.manual():
+			ok = e.Status == "missing"
+		}
+		if ok {
+			h.goal = append(h.goal, e)
+			h.left[e.ref()] = e
+		}
+	}
+	if q.Upgrade {
+		if len(h.goal) == 0 {
+			return false, errPlaying
+		}
+		// Those looked for one by one take turns.
+		n := q.Turn * upgradeOnes % len(h.goal)
+		h.goal = slices.Concat(h.goal[n:], h.goal[:n])
+	}
+	err = nil
+	if q.Repair && len(h.goal) > 0 {
+		err = h.switchOver(ctx)
+	}
+	if err == nil && len(h.left) > 0 {
+		err = h.run(ctx)
+	}
+	if h.t != nil && h.trouble == nil {
+		errors.As(h.t.failure, &h.trouble)
+	}
+	if err == nil && h.trouble != nil && len(h.left) == len(h.goal) {
+		err = h.trouble
+	}
+	again, failure := h.settle(ctx, err)
+	if q.Upgrade && failure == nil { // the caller decides when to look again
+		return false, err
+	}
+	return again, failure
+}
+
+// series describes a show the way release names are matched against it.
+func (s *Service) series(x *Show, all []*Season) *release.Series {
+	now := s.Now().Unix()
+	var slots []release.Slot
+	for _, season := range all {
+		for _, e := range season.Episodes {
+			slots = append(slots, release.Slot{Ref: e.ref(), Date: e.Aired, Runtime: e.Runtime, Aired: e.AirAt != 0 && e.AirAt <= now})
+		}
+	}
+	return release.NewSeries(&x.Info, x.Kind, slots)
+}
+
+// settle records how a search ended, for every episode it was about.
+func (h *hunt) settle(ctx context.Context, err error) (again bool, _ error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+	defer cancel()
+	var stop *Stop
+	var out *remote.Outage
+	trouble, wait := "", time.Duration(0)
+	switch {
+	case err == nil:
+	case errors.As(err, &stop):
+		trouble, wait = stop.Message, time.Hour
+	case errors.As(err, &out):
+		trouble, wait = out.Message, 15*time.Minute
+	default:
+		h.log.Error("show search failed", "error", err)
+		trouble, wait = "Something went wrong.", 15*time.Minute
+	}
+	tx, terr := h.db.BeginTx(ctx, nil)
+	if terr != nil {
+		return false, terr
+	}
+	defer tx.Rollback()
+	now := h.Now()
+	got := len(h.goal) - len(h.left)
+	for _, e := range h.goal {
+		if h.left[e.ref()] == nil || h.q.Hash != "" && h.q.Episode == 0 {
+			continue
+		}
+		if h.q.Upgrade { // its file stays, and so does what the page says
+			continue
+		}
+		if !h.asked[e.ref()] && trouble == "" { // its turn comes in the next run
+			if _, err := tx.ExecContext(ctx, "UPDATE episodes SET next_at=? WHERE show_id=? AND season=? AND number=?", now.Add(15*time.Minute).Unix(), h.x.ID, e.Season, e.Number); err != nil {
+				return false, err
+			}
+			continue
+		}
+		note, next, miss := trouble, wait, 0
+		if trouble == "" {
+			note, next, miss = h.why(e), h.pauseFor(e), 1
+			if h.untried(e) { // the rest get their turn soon
+				next = min(next, time.Hour)
+			}
+		}
+		if e.Copy != nil && e.Copy.bad() {
+			note = strings.TrimSpace(note + " The current file stays until there's a replacement. Cachearr will keep looking.")
+		} else if e.link != "" && h.q.Fix == "" {
+			note = strings.TrimSpace(note + " The current file stays as it is.")
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE episodes SET note=?, misses=misses+?, next_at=? WHERE show_id=? AND season=? AND number=?", note, miss, now.Add(next).Unix(), h.x.ID, e.Season, e.Number); err != nil {
+			return false, err
+		}
+	}
+	if trouble != "" && !h.q.Upgrade { // every season would meet the same trouble
+		if _, err := tx.ExecContext(ctx, "UPDATE episodes SET next_at=MAX(next_at,?) WHERE show_id=? AND link=''", now.Add(wait).Unix(), h.x.ID); err != nil {
+			return false, err
+		}
+	}
+	note := h.season.Note
+	if h.q.Upgrade && got > 0 {
+		note = fmt.Sprintf("Found something better for %d of %d episodes.", got, len(h.goal))
+	}
+	if h.q.Episode == 0 && len(h.goal) > 0 && !h.q.Upgrade {
+		switch {
+		case h.q.Hash != "" && got == 0:
+			note = "That release didn't work, so nothing changed."
+		case h.q.Hash != "" && got == 1:
+			note = "Linked 1 episode from that release."
+		case h.q.Hash != "":
+			note = fmt.Sprintf("Linked %d episodes from that release.", got)
+		case h.q.Repair && got == len(h.goal):
+			note = "Replaced the broken files."
+		case h.q.Repair:
+			note = fmt.Sprintf("Replaced %d of %d broken files. Cachearr will keep looking for the rest.", got, len(h.goal))
+		case got == len(h.goal) && got == 1:
+			note = "Linked the missing episode."
+		case got == len(h.goal):
+			note = fmt.Sprintf("Linked all %d episodes.", got)
+		case trouble == "" && len(h.goal) == 1:
+			note = h.why(h.goal[0])
+		case trouble == "":
+			note = fmt.Sprintf("Linked %d of %d episodes. Cachearr will keep looking for the rest.", got, len(h.goal))
+		}
+	}
+	if trouble != "" && h.q.Episode == 0 && !h.q.Upgrade {
+		note = trouble
+		if got > 0 {
+			note = fmt.Sprintf("Linked %d of %d episodes, then stopped. %s", got, len(h.goal), trouble)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE seasons SET working=-1, progress='', note=? WHERE show_id=? AND number=?", note, h.x.ID, h.season.Number); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	h.hub.Publish(ShowTopic)
+	var more bool
+	err = h.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM episodes WHERE show_id=? AND season<>? AND wanted=1 AND aside=0 AND link='' AND air_at<>0 AND air_at<=? AND next_at<=?)", h.x.ID, h.season.Number, now.Unix(), now.Unix()).Scan(&more)
+	return more, err
+}
+
+// untried reports whether some releases of an episode haven't been tried everywhere.
+func (h *hunt) untried(e *Episode) bool {
+	return slices.ContainsFunc(h.list, func(c *candidate) bool {
+		return c.v.Rejected == "" && c.service == nil && len(c.untried) > 0 && slices.Contains(c.refs, e.ref())
+	})
+}
+
+// why explains an episode that's still without a file.
+func (h *hunt) why(e *Episode) string {
+	has := func(ok func(*candidate) bool) bool {
+		return slices.ContainsFunc(h.list, func(c *candidate) bool { return slices.Contains(c.refs, e.ref()) && ok(c) })
+	}
+	switch {
+	case h.q.Hash != "":
+		return "That release didn't work, so nothing changed."
+	case e.link != "" && !e.Copy.bad():
+		return "Nothing found is clearly better."
+	case has(func(c *candidate) bool { return c.tried }):
+		return "The cached releases found didn't work."
+	case h.untried(e):
+		return "None of the releases tried so far are cached."
+	case has(func(c *candidate) bool { return c.v.Rejected == "" }):
+		return "Releases exist, but none are cached yet."
+	case has(func(c *candidate) bool { return c.v.Blocked }):
+		return "The only suitable releases are blocked by this show's quality profile."
+	case has(func(*candidate) bool { return true }):
+		return "No suitable release found yet."
+	}
+	return "Nothing found yet."
+}
+
+// pauseFor spaces out searches: often just after airing, rarely for old episodes that keep missing.
+func (h *hunt) pauseFor(e *Episode) time.Duration {
+	switch age := h.Now().Sub(time.Unix(e.AirAt, 0)); {
+	case age < 24*time.Hour:
+		return 30 * time.Minute
+	case age < 7*24*time.Hour:
+		return 3 * time.Hour
+	case age < 60*24*time.Hour:
+		return 12 * time.Hour
+	}
+	return time.Duration(min(e.misses+1, 7)) * 24 * time.Hour
+}
+
+func (h *hunt) say(ctx context.Context, text string) {
+	h.seasonNote(ctx, h.x.ID, h.season.Number, h.q.Episode, text)
+}
+
+func (h *hunt) run(ctx context.Context) error {
+	var err error
+	if h.t, err = h.toolsFor(ctx, h.MissingShows); err != nil {
+		return err
+	}
+	if h.profile, _, err = h.findProfile(ctx, h.x.Profile); err != nil {
+		return err
+	}
+	defer func() {
+		if err := h.save(context.WithoutCancel(ctx)); err != nil {
+			h.log.Error("could not save search results", "error", err)
+		}
+	}()
+	now := h.Now().Unix()
+	aired, finished := 0, true
+	for _, e := range h.season.Episodes {
+		if e.AirAt != 0 && e.AirAt <= now {
+			aired++
+		} else {
+			finished = false
+		}
+	}
+	n, pack := h.season.Number, false
+	// A whole season in one release is quicker, and older shows are often cached only that way.
+	packs := func() error {
+		pack = true
+		h.say(ctx, "Searching for the whole season.")
+		words := []string{fmt.Sprintf("S%02d", n)}
+		if h.x.Kind == "anime" {
+			words = append(words, "")
+		}
+		if err := h.look(ctx, words...); err != nil {
+			return err
+		}
+		if len(h.left) > 0 && h.x.boxed(n, slices.ContainsFunc(h.series.Slots, func(x release.Slot) bool { return x.Season > 1 })) {
+			return h.look(ctx, "complete")
+		}
+		return nil
+	}
+	only := map[release.Ref]bool{} // the episodes in a release picked for the season
+	if h.q.Hash != "" && h.q.Episode == 0 {
+		var title string
+		if err := h.db.QueryRowContext(ctx, "SELECT title FROM episode_results WHERE show_id=? AND season=? AND number=0 AND hash=?", h.x.ID, n, h.q.Hash).Scan(&title); err != nil {
+			return &Stop{"That release isn't in the latest results. Search again first."}
+		}
+		_, refs := h.series.Judge(adapter.Release{Title: title}, h.profile, []string{"en"})
+		for _, r := range refs {
+			only[r] = true
+		}
+	}
+	if h.q.Episode == 0 && h.x.Kind != "daily" && len(h.goal) >= 3 && len(only) != 1 {
+		if err := packs(); err != nil {
+			return err
+		}
+	}
+	// A release picked for one episode may come from the season's results.
+	if h.q.Hash != "" && h.q.Episode > 0 && h.x.Kind != "daily" && n > 0 {
+		var own bool
+		if err := h.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM episode_results WHERE show_id=? AND season=? AND number=? AND hash=?)", h.x.ID, n, h.q.Episode, h.q.Hash).Scan(&own); err != nil {
+			return err
+		}
+		if !own {
+			if err := packs(); err != nil {
+				return err
+			}
+		}
+	}
+	count := 0
+	for _, e := range h.goal {
+		if h.left[e.ref()] == nil || h.q.Episode > 0 && h.q.Hash != "" && h.seen(h.q.Hash) || len(only) > 0 && (!only[e.ref()] || h.seen(h.q.Hash)) {
+			continue
+		}
+		if count == singles || h.q.Upgrade && count == upgradeOnes || time.Since(h.started) > searchTime {
+			break
+		}
+		count++
+		h.say(ctx, fmt.Sprintf("Searching for episode %d.", e.Number))
+		if err := h.look(ctx, episodeWords(h.x, h.series, e)...); err != nil {
+			return err
+		}
+		h.asked[e.ref()] = true
+	}
+	if !pack && len(h.left) > 0 && finished && aired > 1 && h.x.Kind != "daily" && time.Since(h.started) < searchTime {
+		return packs()
+	}
+	return nil
+}
+
+// names are what indexers may call a show.
+func (x *Show) names() []string {
+	if x.Kind == "anime" && x.Info.Romaji != "" {
+		return []string{x.Info.Title, x.Info.Romaji}
+	}
+	return []string{x.Info.Title}
+}
+
+// boxed reports whether a season may come in a release of the complete show.
+func (x *Show) boxed(season int, several bool) bool {
+	return season > 0 && adapter.Over(x.Info.Stage) && several
+}
+
+// episodeWords are what to search for to find one episode.
+func episodeWords(x *Show, series *release.Series, e *Episode) []string {
+	code := fmt.Sprintf("S%02dE%02d", e.Season, e.Number)
+	switch {
+	case x.Kind == "daily" && e.Aired != "":
+		return []string{release.Dotted(e.Aired), code} // both are in use
+	case x.Kind == "anime" && series.Running(e.ref()) > 0:
+		return []string{fmt.Sprintf("%02d", series.Running(e.ref())), code}
+	}
+	return []string{code}
+}
+
+// seasonWords are what to search for to find a whole season.
+func seasonWords(x *Show, season int, all []*Season) []string {
+	words := []string{fmt.Sprintf("S%02d", season)}
+	if x.Kind == "anime" {
+		words = append(words, "")
+	}
+	if x.boxed(season, slices.ContainsFunc(all, func(o *Season) bool { return o.Number > 1 })) {
+		words = append(words, "complete")
+	}
+	return words
+}
+
+func (h *hunt) seen(hash string) bool {
+	return slices.ContainsFunc(h.list, func(c *candidate) bool { return c.r.Hash == hash })
+}
+
+// look runs searches for the show with the words added, and links what suits.
+func (h *hunt) look(ctx context.Context, words ...string) error {
+	names := h.x.names()
+	var fresh []*candidate
+	for _, w := range words {
+		for _, name := range names {
+			list, err := h.gather(ctx, h.t, func(x adapter.IndexerService) ([]adapter.Release, error) {
+				return x.SearchTV(ctx, strings.TrimSpace(name+" "+w))
+			}, func(r adapter.Release) *candidate {
+				v, refs := h.series.Judge(r, h.profile, []string{"en"})
+				return &candidate{r: r, v: v, refs: refs}
+			})
+			if err != nil {
+				return err
+			}
+			for _, c := range list {
+				if h.q.Hash == "" {
+					c.without(h.wrongs)
+				}
+				same := func(o *candidate) bool {
+					return o.r.Hash == c.r.Hash && (c.r.Hash != "" || o.r.Title == c.r.Title)
+				}
+				if !slices.ContainsFunc(h.list, same) && !slices.ContainsFunc(fresh, same) {
+					fresh = append(fresh, c)
+				}
+			}
+		}
+	}
+	h.t.wanted = h.missing()
+	if err := h.checkCache(ctx, h.t, fresh, func(c *candidate, list []adapter.File) string {
+		found := h.series.Files(list, c.r.Title)
+		if len(found) == 0 {
+			return "Its files don't match these episodes."
+		}
+		c.refs = nil
+		for r := range found {
+			c.refs = append(c.refs, r)
+		}
+		if h.q.Hash == "" {
+			c.without(h.wrongs)
+		}
+		return c.v.Rejected
+	}); err != nil {
+		return err
+	}
+	h.list = append(h.list, fresh...)
+	stamp := h.Now().Unix()
+	if _, err := h.db.ExecContext(ctx, "UPDATE seasons SET searched_at=? WHERE show_id=? AND number=? AND ?=0", stamp, h.x.ID, h.season.Number, h.q.Episode); err != nil {
+		return err
+	}
+	for _, e := range h.goal {
+		if h.q.Episode > 0 || h.left[e.ref()] != nil {
+			if _, err := h.db.ExecContext(ctx, "UPDATE episodes SET searched_at=? WHERE show_id=? AND season=? AND number=?", stamp, h.x.ID, e.Season, e.Number); err != nil {
+				return err
+			}
+		}
+	}
+	return h.assign(ctx)
+}
+
+// assign links the best release for what's left, over and over. Between similar ones, the release
+// with more of the season wins, so a season's episodes match each other.
+func (h *hunt) assign(ctx context.Context) error {
+	for fails, misses := 0, 0; len(h.left) > 0 && fails < tries; {
+		var best *candidate
+		top := 0
+		for _, c := range h.list {
+			if c.tried || !c.ready() || c.service == nil && (misses >= h.t.budget() || time.Since(h.started) > searchTime) || h.q.Hash == "" && c.v.Rejected != "" || h.q.Hash != "" && c.r.Hash != h.q.Hash {
+				continue
+			}
+			n := 0
+			for _, r := range c.refs {
+				if e := h.left[r]; e != nil && h.improves(ctx, c, e) {
+					n++
+				}
+			}
+			if n == 0 {
+				continue
+			}
+			if value := c.rank() + 10*n/len(h.goal); best == nil || value > top || value == top && c.r.Seeders > best.r.Seeders {
+				best, top = c, value
+			}
+		}
+		if best == nil {
+			return nil
+		}
+		best.tried = true
+		guess := best.guess()
+		if guess {
+			h.say(ctx, "Trying a release on "+best.service.Name+".")
+		} else {
+			h.say(ctx, "Getting it ready on "+best.service.Name+".")
+		}
+		if err := h.take(ctx, best); err != nil {
+			if guess {
+				errors.As(err, &h.trouble)
+				if handled, err := h.guessed(ctx, best, err, h.list); err != nil && handled {
+					return err
+				} else if handled {
+					best.tried = false
+					misses++
+					continue
+				}
+			}
+			if err := h.failed(ctx, best, err, h.x.ID, h.x.Info.Title); err != nil {
+				return err
+			}
+			fails++
+		}
+	}
+	return nil
+}
+
+// improves reports whether a release may replace what an episode has now.
+func (h *hunt) improves(ctx context.Context, c *candidate, e *Episode) bool {
+	if h.q.Hash == "" && h.wrongs[e.ref()][c.r.Hash] {
+		return false
+	}
+	if e.link == "" || h.q.Hash != "" || e.Copy.Health == wrong {
+		return true
+	}
+	if c.r.Hash == e.Copy.Hash && !e.Copy.bad() {
+		return false
+	}
+	bad, known := h.broken[e.ref()]
+	if !known {
+		bad = files.Prove(ctx, e.link) != nil && ctx.Err() == nil
+		h.broken[e.ref()] = bad
+	}
+	if bad { // the health checks see to it, unless a person is asking
+		return !h.q.Upgrade
+	}
+	share := int64(0) // how many episodes the file holds
+	for _, o := range h.season.Episodes {
+		if o.link == e.link {
+			share++
+		}
+	}
+	v := h.series.Current(e.Copy.Title, e.Copy.Size/max(share, 1), e.ref(), h.profile, []string{"en"})
+	now := v.Score() + 7
+	if v.Rejected != "" && e.Copy.Manual {
+		now = 100
+	}
+	return c.hope() >= now+betterBy && !h.hold(ctx, e)
+}
+
+// missing lists the episodes still being looked for.
+func (h *hunt) missing() string {
+	var refs []release.Ref
+	for r := range h.left {
+		refs = append(refs, r)
+	}
+	return part(refs...)
+}
+
+// take adds a cached release, proves that its episodes play, and only then links them.
+func (h *hunt) take(ctx context.Context, c *candidate) error {
+	dir, list, added, err := h.obtain(ctx, h.t, c)
+	if err != nil {
+		return err
+	}
+	// Usually one file holds one episode, but some hold two.
+	groups := map[string][]*Episode{}
+	sizes := map[string]int64{}
+	found := h.series.Files(list, c.r.Title)
+	for r, f := range found {
+		if e := h.left[r]; e != nil && h.improves(ctx, c, e) {
+			groups[f.Name] = append(groups[f.Name], e)
+			sizes[f.Name] = f.Size
+		}
+	}
+	for r := range found {
+		if e := h.left[r]; len(groups) == 0 && e != nil && e.link != "" && h.hold(ctx, e) {
+			return errPlaying
+		}
+	}
+	if len(groups) == 0 {
+		if len(found) > 0 {
+			c.lacks = h.missing()
+		}
+		return &adapter.Refused{Message: "Its files don't match these episodes."}
+	}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	var trouble error
+	names, slots := []string{}, make(chan struct{}, 3)
+	for name := range groups {
+		wg.Go(func() {
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			err := prove(ctx, filepath.Join(dir, name))
+			mu.Lock()
+			defer mu.Unlock()
+			var no *adapter.Refused
+			if err == nil {
+				names = append(names, name)
+			} else if !errors.As(err, &no) || trouble == nil {
+				trouble = err
+			}
+		})
+	}
+	wg.Wait()
+	if len(names) == 0 {
+		return trouble
+	}
+	slices.Sort(names)
+	event := "show.linked"
+	if h.q.Hash == "" && !h.q.Repair && !slices.ContainsFunc(names, func(n string) bool {
+		return slices.ContainsFunc(groups[n], func(e *Episode) bool { return e.link == "" || e.Copy.bad() || h.broken[e.ref()] })
+	}) {
+		event = "show.upgraded"
+	}
+	return h.place(ctx, c, dir, names, groups, sizes, added, event)
+}
+
+// place links files that were just proven, and records them.
+func (h *hunt) place(ctx context.Context, c *candidate, dir string, names []string, groups map[string][]*Episode, sizes map[string]int64, added bool, event string) error {
+	keep := h.keepsBackups(ctx)
+	// From here on, finish even if the show is being removed: a half-made link would be left behind.
+	outer := ctx
+	if outer.Err() != nil {
+		return outer.Err()
+	}
+	ctx, stop := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer stop()
+	var linked []*Episode
+	stale := map[string]bool{}
+	links := map[*Episode]string{}
+	for _, name := range names {
+		es := groups[name]
+		slices.SortFunc(es, func(a, b *Episode) int { return a.Number - b.Number })
+		path, err := h.link(es, filepath.Join(dir, name))
+		if err != nil {
+			return err
+		}
+		for _, e := range es {
+			if e.link != "" && e.link != path {
+				stale[e.link] = true
+			}
+			links[e] = path
+			linked = append(linked, e)
+		}
+	}
+	points, _ := json.Marshal(c.v.Points)
+	tx, err := h.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	now := h.Now().Unix()
+	if _, err := tx.ExecContext(ctx, "UPDATE shows SET folder=? WHERE id=?", h.x.folder, h.x.ID); err != nil {
+		return err
+	}
+	var refs []release.Ref
+	for _, name := range names {
+		for _, e := range groups[name] {
+			if err := h.demote(ctx, tx, "episode_copies", "show_id", h.x.ID, e.ref(), c.service.ID, keep); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, "INSERT INTO episode_copies(show_id,season,number,service_id,service,hash,title,target,size,score,points,manual,added,linked_at,ok_at,looked_at,check_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+				h.x.ID, e.Season, e.Number, c.service.ID, c.service.Name, c.r.Hash, c.r.Title, filepath.Join(dir, name), sizes[name], c.score, string(points), h.q.Hash != "", added, now, now, now, now+24*3600); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, "UPDATE episodes SET link=?, note='', misses=0, next_at=0 WHERE show_id=? AND season=? AND number=?", links[e], h.x.ID, e.Season, e.Number); err != nil {
+				return err
+			}
+			refs = append(refs, e.ref())
+		}
+	}
+	actor := events.System
+	if h.q.Hash != "" {
+		if err := pardon(ctx, tx, c.r.Hash, h.x.ID, refs...); err != nil {
+			return err
+		}
+		actor = h.q.Actor
+	}
+	label := release.Label(refs)
+	if err := events.AddAbout(ctx, tx, h.x.ID, part(refs...), actor, event, h.x.Info.Title, fmt.Sprintf("%s: %s on %s", label, c.r.Title, c.service.Name)); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	for _, e := range linked {
+		e.link = links[e]
+		delete(h.left, e.ref())
+	}
+	for old := range stale { // a file name can change with its format, or stop holding two episodes
+		var used bool
+		if err := h.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM episodes WHERE show_id=? AND link=?)", h.x.ID, old).Scan(&used); err != nil || used {
+			continue
+		}
+		if err := unlinkEpisode(old); err != nil {
+			h.log.Error("could not remove the old link", "path", old, "error", err)
+		}
+	}
+	h.hub.Publish(ShowTopic)
+	h.hub.Publish(HealthTopic)
+	for _, name := range names {
+		if err := files.Write(details(links[groups[name][0]]), episodeNFO(groups[name])); err != nil {
+			h.log.Warn("could not write episode details", "error", err)
+		}
+	}
+	h.dressShow(outer, h.x)
+	h.tell(outer, h.x.ID, h.x.folder)
+	return nil
+}
+
+var plainTitle = regexp.MustCompile(`(?i)^(tba|tbd|episode \d+)?$`)
+
+func clip(s string, n int) string {
+	for len(s) > n {
+		r := []rune(s)
+		s = string(r[:len(r)-1])
+	}
+	return strings.TrimRight(s, " .")
+}
+
+// link puts the file in the library, keeping its name when only the release changes.
+func (h *hunt) link(es []*Episode, target string) (string, error) {
+	folder := h.x.folder
+	title := files.Name(h.x.Info.Title)
+	if folder == "" {
+		name := title
+		if h.x.Info.Year > 0 {
+			name = fmt.Sprintf("%s (%d)", title, h.x.Info.Year)
+		}
+		folder = filepath.Join(h.t.set.Shows, fmt.Sprintf("%s {tmdb-%d}", name, h.x.Info.TMDB))
+	}
+	if _, err := os.Stat(filepath.Dir(folder)); err != nil {
+		return "", &Stop{"The shows folder can't be reached. Check it in Settings."}
+	}
+	dir := filepath.Join(folder, fmt.Sprintf("Season %02d", es[0].Season))
+	if err := os.MkdirAll(dir, 0o775); err != nil {
+		h.log.Error("could not create a show's folder", "error", err)
+		return "", &Stop{"Cachearr can't write to the shows folder. Check its permissions."}
+	}
+	code := fmt.Sprintf("S%02dE%02d", es[0].Season, es[0].Number)
+	if last := es[len(es)-1]; last != es[0] {
+		code += fmt.Sprintf("-E%02d", last.Number)
+	}
+	name := clip(title, 110) + " - " + code
+	if t := es[0].Title; !plainTitle.MatchString(t) {
+		name += " - " + clip(files.Name(t), 80)
+	}
+	path := filepath.Join(dir, name+strings.ToLower(filepath.Ext(target)))
+	// Titles get corrected after airing. The name stays, to protect what people have watched.
+	old := es[0].link
+	if base := filepath.Base(old); strings.EqualFold(filepath.Ext(old), filepath.Ext(target)) && (strings.Contains(base, " "+code+" ") || strings.Contains(base, " "+code+".")) {
+		path = old
+	}
+	if err := files.Link(target, path); err != nil {
+		h.log.Error("could not link an episode", "error", err)
+		return "", &Stop{"Cachearr couldn't create the link. A real file may already be there, or the folder may be read-only."}
+	}
+	h.x.folder = folder
+	return path, nil
+}
+
+func (h *hunt) save(ctx context.Context) error {
+	sortCandidates(h.list)
+	tx, err := h.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, "DELETE FROM episode_results WHERE show_id=? AND season=? AND number=?", h.x.ID, h.season.Number, h.q.Episode); err != nil {
+		return err
+	}
+	for n, c := range h.list[:min(len(h.list), keepListed)] {
+		points, _ := json.Marshal(append([]release.Point{}, c.v.Points...))
+		service := ""
+		if c.service != nil {
+			service = c.service.Name
+		}
+		if _, err := tx.ExecContext(ctx, "INSERT INTO episode_results(show_id,season,number,place,hash,title,indexer,size,score,points,service,reason,covers,untried) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM shows WHERE id=?)",
+			h.x.ID, h.season.Number, h.q.Episode, n, c.r.Hash, c.r.Title, c.r.Indexer, c.r.Size, c.score, string(points), service, c.v.Rejected, release.Label(c.refs), names(c.untried), h.x.ID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func episodeNFO(es []*Episode) []byte {
+	out := []byte(xml.Header)
+	for _, e := range es {
+		b, _ := xml.MarshalIndent(struct {
+			XMLName xml.Name `xml:"episodedetails"`
+			Title   string   `xml:"title"`
+			Season  int      `xml:"season"`
+			Episode int      `xml:"episode"`
+			Plot    string   `xml:"plot,omitempty"`
+			Runtime int      `xml:"runtime,omitempty"`
+			Aired   string   `xml:"aired,omitempty"`
+		}{Title: e.Title, Season: e.Season, Episode: e.Number, Plot: e.Overview, Runtime: e.Runtime, Aired: e.Aired}, "", "  ")
+		out = append(append(out, b...), '\n')
+	}
+	return out
+}
+
+// dressShow writes the show's details and pictures.
+func (s *Service) dressShow(ctx context.Context, x *Show) {
+	i := x.Info
+	d := struct {
+		XMLName  xml.Name   `xml:"tvshow"`
+		Title    string     `xml:"title"`
+		Original string     `xml:"originaltitle,omitempty"`
+		Year     int        `xml:"year,omitempty"`
+		Plot     string     `xml:"plot,omitempty"`
+		First    string     `xml:"premiered,omitempty"`
+		Status   string     `xml:"status,omitempty"`
+		Genres   []string   `xml:"genre"`
+		Studios  []string   `xml:"studio"`
+		TMDB     int        `xml:"tmdbid"`
+		IDs      []uniqueID `xml:"uniqueid"`
+	}{Title: i.Title, Original: i.Original, Year: i.Year, Plot: i.Overview, First: i.First, Status: i.Stage, Genres: i.Genres, Studios: i.Networks, TMDB: i.TMDB,
+		IDs: []uniqueID{{"tmdb", true, fmt.Sprint(i.TMDB)}}}
+	if i.TVDB > 0 {
+		d.IDs = append(d.IDs, uniqueID{"tvdb", false, fmt.Sprint(i.TVDB)})
+	}
+	if i.IMDB != "" {
+		d.IDs = append(d.IDs, uniqueID{"imdb", false, i.IMDB})
+	}
+	b, _ := xml.MarshalIndent(d, "", "  ")
+	if err := files.Write(filepath.Join(x.folder, "tvshow.nfo"), append([]byte(xml.Header), append(b, '\n')...)); err != nil {
+		s.log.Warn("could not write show details", "error", err)
+	}
+	s.pictures(ctx, x.folder, i.Poster, i.Backdrop)
+}

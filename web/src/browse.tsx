@@ -1,0 +1,49 @@
+import { useEffect, useMemo, useState } from "react";
+import { apply, extras, none, type Entry, type Filter } from "./filter";
+import { Check, Choice, Input } from "./ui";
+
+const any = (label: string, ...o: [string, string][]) => [{ value: "", label }, ...o.map(([value, label]) => ({ value, label }))];
+
+// The search bar and filters above a list of titles. Choices last until the browser tab is closed.
+export function Browse({ what, entries, onShown }: { what: string; entries: Entry[]; onShown: (ids: string[]) => void }) {
+  const files = what === "movies"; // a show has many files, so filters about one don't apply
+  const [f, setF] = useState<Filter>(() => { try { return { ...none, ...JSON.parse(sessionStorage.getItem("browse." + what) ?? "{}") }; } catch { return none; } });
+  const [open, setOpen] = useState(() => extras(f) > 0);
+  const set = (x: Partial<Filter>) => setF({ ...f, ...x });
+  const shown = useMemo(() => apply(entries, f), [entries, f]);
+  useEffect(() => { sessionStorage.setItem("browse." + what, JSON.stringify(f)); }, [f]);
+  useEffect(() => onShown(shown.map((e) => e.id)), [shown]);
+  const list = (pick: (e: Entry) => string[]) => [...new Set(entries.flatMap(pick).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const genres = list((e) => e.genres), services = list((e) => (e.file ? [e.file.service] : [])), people = list((e) => [e.addedBy]), ratings = list((e) => [e.rating]);
+  const n = extras(f), count = (s: string) => entries.filter((e) => e.status === s).length;
+  const choice = (label: string, key: "length" | "quality" | "hdr" | "size" | "service" | "chosen" | "by" | "rating", options: { value: string; label: string }[]) => <Choice label={label} value={f[key]} onChange={(v) => set({ [key]: v })} options={options} />;
+  return (
+    <section className="browse" aria-label={`Search and filter ${what}`}>
+      <div className="browse-main">
+        <Input label="Search by title, year, genre or person" type="search" value={f.text} onChange={(text) => set({ text })} />
+        <Choice label="Status" value={f.status} onChange={(status) => set({ status })} options={any("All", ["ready", `Ready (${count("ready")})`], ["missing", `Missing (${count("missing")})`], ["broken", `Broken (${entries.filter((e) => e.broken).length})`], ["better", `Needs upgrade (${entries.filter((e) => e.better).length})`], ["unreleased", `Not released yet (${count("unreleased")})`])} />
+        <Choice label="Sort by" value={f.sort} onChange={(sort) => set({ sort })} options={[["title", "Title"], ["added", "Recently added"], ["newest", "Newest first"], ["oldest", "Oldest first"], ["liked", "Highest user score"], ["size", "Largest file"], ["score", "Lowest file score"]].filter(([key]) => files || (key !== "size" && key !== "score")).map(([value, label]) => ({ value: value!, label: label! }))} />
+        <button aria-expanded={open} onClick={() => setOpen(!open)}>Filters{n ? ` (${n})` : ""}</button>
+      </div>
+      {open && (
+        <div className="browse-more">
+          {genres.length > 0 && <fieldset><legend>Genres</legend><div>{genres.map((g) => <Check key={g} label={g} checked={f.genres.includes(g)} onChange={(on) => set({ genres: on ? [...f.genres, g] : f.genres.filter((x) => x !== g) })} />)}</div></fieldset>}
+          <Input label="From year" type="number" value={f.from} onChange={(from) => set({ from })} />
+          <Input label="To year" type="number" value={f.to} onChange={(to) => set({ to })} />
+          {files && choice("Length", "length", any("Any", ["short", "Under 1½ hours"], ["medium", "1½ to 2 hours"], ["long", "2 to 2½ hours"], ["epic", "2½ hours or more"]))}
+          {ratings.length > 0 && choice("Age rating", "rating", any("Any", ...ratings.map((s): [string, string] => [s, s])))}
+          {files && choice("File quality", "quality", any("Any", ["4k", "4K"], ["1080p", "1080p"], ["lower", "Below 1080p"]))}
+          {files && choice("HDR", "hdr", any("Any", ["yes", "HDR"], ["no", "Not HDR"]))}
+          {files && choice("File size", "size", any("Any", ["small", "Under 5 GB"], ["medium", "5 to 20 GB"], ["large", "20 to 50 GB"], ["huge", "50 GB or more"]))}
+          {(services.length > 1 || f.service) && choice("Debrid service", "service", any("Any", ...services.map((s): [string, string] => [s, s])))}
+          {files && choice("Release chosen", "chosen", any("Either way", ["auto", "By Cachearr"], ["hand", "By hand"]))}
+          {(people.length > 1 || f.by) && choice("Added by", "by", any("Anyone", ...people.map((s): [string, string] => [s, s])))}
+        </div>
+      )}
+      <div className="browse-count">
+        <p role="status" className="muted">{shown.length === entries.length ? `${entries.length} ${entries.length === 1 ? what.replace(/s$/, "") : what}` : shown.length ? `${shown.length} of ${entries.length} ${what}` : `No ${what} match.`}</p>
+        {(f.text || f.status || n > 0) && <button onClick={() => setF({ ...none, sort: f.sort })}>Clear search and filters</button>}
+      </div>
+    </section>
+  );
+}

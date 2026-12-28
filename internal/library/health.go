@@ -1,0 +1,821 @@
+package library
+
+import (
+	"cmp"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"cachearr/internal/adapter"
+	"cachearr/internal/events"
+	"cachearr/internal/files"
+	"cachearr/internal/integrations"
+	"cachearr/internal/jobs"
+	"cachearr/internal/release"
+	"cachearr/internal/remote"
+)
+
+const (
+	jobHealth   = "library.health"
+	HealthTopic = "health"
+
+	suspect = "suspect" // failed once
+	broken  = "broken"
+	wrong   = "wrong" // it plays, but a person said it's the wrong thing
+
+	round       = 10 * time.Minute // between rounds, and before a failure is believed
+	perRound    = 10               // routine reads in one round
+	brakeFiles  = 20               // failures within an hour that stop all repairs
+	torboxKeeps = 30 * 24 * time.Hour
+	keepAlive   = 21 * 24 * time.Hour // a read this often keeps an item from running out there
+)
+
+// HealthSettings are the choices about checking linked files.
+type HealthSettings struct {
+	Check       bool   `json:"check"`
+	Days        int    `json:"days"`        // to read every file once
+	Repair      bool   `json:"repair"`      // replace broken files without asking
+	Backups     string `json:"backups"`     // none, one, or all: a copy on every other service
+	Upgrades    string `json:"upgrades"`    // on or off
+	UpgradeDays int    `json:"upgradeDays"` // how long after its release a title is still upgraded, or 0 for always
+}
+
+// brake stops repairs when so much fails at once that the files are hardly to blame.
+type brake struct {
+	On   bool   `json:"on"`
+	At   int64  `json:"at"`
+	From int64  `json:"from"` // failures before this were already looked at by a person
+	Text string `json:"text"`
+}
+
+func (s *Service) saved(ctx context.Context, key string, v any) error {
+	var text string
+	err := s.db.QueryRowContext(ctx, "SELECT value FROM settings WHERE key=?", key).Scan(&text)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal([]byte(text), v)
+}
+
+func save(ctx context.Context, db execer, key string, v any) error {
+	b, _ := json.Marshal(v)
+	_, err := db.ExecContext(ctx, "INSERT INTO settings VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", key, string(b))
+	return err
+}
+
+func (s *Service) healthSettings(ctx context.Context) (HealthSettings, error) {
+	c := HealthSettings{Check: true, Days: 30, Repair: true, Backups: allBackups, Upgrades: "on"}
+	return c, s.saved(ctx, "health", &c)
+}
+
+func (s *Service) SaveHealthSettings(ctx context.Context, actor string, c HealthSettings) (HealthSettings, error) {
+	if c.Days < 1 || c.Days > 365 {
+		return c, integrations.FieldErrors{"days": "Enter a number of days from 1 to 365."}
+	}
+	if c.Backups == "" || c.Upgrades == "" { // a page from before this choice existed
+		old, err := s.healthSettings(ctx)
+		if err != nil {
+			return c, err
+		}
+		c.Backups, c.Upgrades = cmp.Or(c.Backups, old.Backups), cmp.Or(c.Upgrades, old.Upgrades)
+		c.UpgradeDays = old.UpgradeDays
+	}
+	if !slices.Contains([]string{noBackups, oneBackup, allBackups}, c.Backups) {
+		return c, integrations.FieldErrors{"backups": "Choose how many backups to keep."}
+	}
+	if c.Upgrades != "on" && c.Upgrades != "off" {
+		return c, integrations.FieldErrors{"upgrades": "Choose on or off."}
+	}
+	if c.UpgradeDays < 0 || c.UpgradeDays > 3650 {
+		return c, integrations.FieldErrors{"upgradeDays": "Enter a number of days up to 3650, or 0 to never stop."}
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return c, err
+	}
+	defer tx.Rollback()
+	if err := errors.Join(save(ctx, tx, "health", c), events.Add(ctx, tx, actor, "settings.health_changed", "", "")); err != nil {
+		return c, err
+	}
+	defer s.hub.Publish(HealthTopic)
+	return c, tx.Commit()
+}
+
+// linked is one link in the library, and the file behind it. A file can hold several episodes.
+type linked struct {
+	show                         bool
+	spare                        int64 // the row of a backup, or 0 for a file that's linked
+	id, name                     string
+	season                       int
+	refs                         []release.Ref
+	link, target                 string
+	serviceID, service           string
+	hash, title                  string
+	health, trouble              string
+	since, okAt, lookedAt, dueAt int64
+	passes, repairs              int
+	err                          error // from the latest look
+}
+
+func (f *linked) bad() bool { return f.health == broken || f.health == wrong }
+
+func (f *linked) label() string {
+	if f.show {
+		return release.Label(f.refs)
+	}
+	return ""
+}
+
+func (s *Service) linkedFiles(ctx context.Context) ([]*linked, error) {
+	const c = "c.target,c.service_id,c.service,c.hash,c.title,c.health,c.trouble,c.since,c.ok_at,c.looked_at,c.check_at,c.passes,c.repairs"
+	rows, err := s.db.QueryContext(ctx, `SELECT 0,m.id,m.title,0,0,m.link,`+c+` FROM movies m JOIN copies c ON c.movie_id=m.id AND c.current=1 WHERE m.link<>''
+		UNION ALL SELECT 1,x.id,x.title,e.season,e.number,e.link,`+c+` FROM episodes e JOIN shows x ON x.id=e.show_id
+		JOIN episode_copies c ON c.show_id=e.show_id AND c.season=e.season AND c.number=e.number AND c.current=1 WHERE e.link<>'' ORDER BY 1,2,4,5`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*linked
+	byLink := map[string]*linked{}
+	for rows.Next() {
+		f, number := &linked{}, 0
+		if err := rows.Scan(&f.show, &f.id, &f.name, &f.season, &number, &f.link, &f.target, &f.serviceID, &f.service, &f.hash, &f.title, &f.health, &f.trouble,
+			&f.since, &f.okAt, &f.lookedAt, &f.dueAt, &f.passes, &f.repairs); err != nil {
+			return nil, err
+		}
+		if old := byLink[f.link]; old != nil {
+			f = old
+		} else {
+			out, byLink[f.link] = append(out, f), f
+		}
+		if f.show {
+			f.refs = append(f.refs, release.Ref{Season: f.season, Number: number})
+		}
+	}
+	return out, rows.Err()
+}
+
+// mark saves what a look found, unless the file was replaced in the meantime.
+func (s *Service) mark(ctx context.Context, db execer, f *linked) error {
+	if f.spare > 0 {
+		_, err := db.ExecContext(ctx, "UPDATE backups SET health=?,trouble=?,since=?,ok_at=?,looked_at=?,check_at=?,passes=? WHERE id=?", f.health, f.trouble, f.since, f.okAt, f.lookedAt, f.dueAt, f.passes, f.spare)
+		return err
+	}
+	table, owner := "copies", "movie_id"
+	if f.show {
+		table, owner = "episode_copies", "show_id"
+	}
+	_, err := db.ExecContext(ctx, "UPDATE "+table+" SET health=?,trouble=?,since=?,ok_at=?,looked_at=?,check_at=?,passes=?,repairs=? WHERE current=1 AND "+owner+"=? AND target=?",
+		f.health, f.trouble, f.since, f.okAt, f.lookedAt, f.dueAt, f.passes, f.repairs, f.id, f.target)
+	return err
+}
+
+func (s *Service) tellPages(f *linked) {
+	s.hub.Publish(HealthTopic)
+	if f.show {
+		s.hub.Publish(ShowTopic)
+	} else {
+		s.hub.Publish(Topic)
+	}
+}
+
+func (s *Service) record(ctx context.Context, db execer, f *linked, actor, what, detail string) error {
+	kind := "movie."
+	if f.show {
+		kind = "show."
+		detail = strings.TrimSuffix(f.label()+": "+detail, ": ")
+	}
+	return events.AddAbout(ctx, db, f.id, part(f.refs...), actor, kind+what, f.name, detail)
+}
+
+// patrol is one round of checks.
+type patrol struct {
+	*Service
+	set    HealthSettings
+	list   []*linked
+	spares []*linked                  // backups
+	names  map[string]map[string]bool // what each mount folder holds
+
+	mu    sync.Mutex
+	works map[string]string // by service: "" if it works, or what's wrong with it
+	one   map[string]*sync.Mutex
+}
+
+func (s *Service) newPatrol(ctx context.Context) (*patrol, error) {
+	p := &patrol{Service: s, names: map[string]map[string]bool{}, works: map[string]string{}, one: map[string]*sync.Mutex{}}
+	var err error
+	if p.set, err = s.healthSettings(ctx); err != nil {
+		return nil, err
+	}
+	if p.list, err = s.linkedFiles(ctx); err != nil {
+		return nil, err
+	}
+	p.spares, err = s.spareFiles(ctx)
+	return p, err
+}
+
+func (p *patrol) all() []*linked { return slices.Concat(p.list, p.spares) }
+
+// open looks at the mount and the library folders. If they aren't there, nothing can be said about any file.
+func (p *patrol) open(ctx context.Context) error {
+	mounts, err := p.conn.Ready(ctx, adapter.Mount)
+	if err != nil {
+		return err
+	}
+	for _, m := range mounts {
+		x, ok := m.Service.(adapter.Mounter)
+		if !ok {
+			continue
+		}
+		inside := func(f *linked) bool { return within(f.target, x.Root()) }
+		matters := slices.ContainsFunc(p.list, inside)
+		if !matters && !slices.ContainsFunc(p.spares, inside) {
+			continue
+		}
+		names, err := files.List(ctx, x.Root())
+		if (err != nil || len(names) == 0) && !matters { // nothing can be said about these backups
+			p.spares = slices.DeleteFunc(p.spares, inside)
+			continue
+		}
+		if err != nil || len(names) == 0 {
+			return &remote.Outage{Message: m.Name + "'s mount is empty or can't be read."}
+		}
+		has := map[string]bool{}
+		for _, n := range names {
+			has[n] = true
+		}
+		p.names[x.Root()] = has
+	}
+	set, err := p.Settings(ctx)
+	if err != nil {
+		return err
+	}
+	for _, dir := range []string{set.Folder, set.Shows} {
+		if !slices.ContainsFunc(p.list, func(f *linked) bool { return dir != "" && within(f.link, dir) }) {
+			continue
+		}
+		if names, err := files.List(ctx, dir); err != nil || len(names) == 0 {
+			return &remote.Outage{Message: "The library folder " + dir + " is empty or can't be read."}
+		}
+	}
+	return nil
+}
+
+func within(path, dir string) bool { return strings.HasPrefix(path, dir+"/") }
+
+// gone reports whether a file's release is no longer in the mount. That costs nothing to find out.
+func (p *patrol) gone(f *linked) bool {
+	for root, has := range p.names {
+		if within(f.target, root) {
+			first, _, _ := strings.Cut(strings.TrimPrefix(f.target, root+"/"), "/")
+			return !has[first]
+		}
+	}
+	return false
+}
+
+// read tries the file twice, putting back a link that was deleted.
+func (p *patrol) read(ctx context.Context, f *linked) error {
+	if _, err := os.Lstat(f.link); f.spare == 0 && errors.Is(err, fs.ErrNotExist) && files.Prove(ctx, f.target) == nil {
+		if err := os.MkdirAll(filepath.Dir(f.link), 0o775); err == nil {
+			if err := files.Link(f.target, f.link); err == nil {
+				p.record(ctx, p.db, f, events.System, "relinked", "")
+			}
+		}
+	}
+	err := files.Prove(ctx, f.link)
+	if err != nil && ctx.Err() == nil {
+		select {
+		case <-ctx.Done():
+		case <-time.After(p.Pause):
+			err = files.Prove(ctx, f.link)
+		}
+	}
+	return err
+}
+
+// serviceTrouble says what's wrong with a file's debrid service or its mount, or "" if other files there can be read.
+func (p *patrol) serviceTrouble(ctx context.Context, f *linked) string {
+	p.mu.Lock()
+	one := p.one[f.serviceID]
+	if one == nil {
+		one = &sync.Mutex{}
+		p.one[f.serviceID] = one
+	}
+	p.mu.Unlock()
+	one.Lock() // the first to ask finds out for all
+	defer one.Unlock()
+	p.mu.Lock()
+	text, known := p.works[f.serviceID+"\n"+f.hash]
+	p.mu.Unlock()
+	if known {
+		return text
+	}
+	text = p.findTrouble(ctx, f)
+	p.mu.Lock()
+	p.works[f.serviceID+"\n"+f.hash] = text
+	p.mu.Unlock()
+	return text
+}
+
+func (p *patrol) findTrouble(ctx context.Context, f *linked) string {
+	all, _ := p.conn.Ready(ctx, adapter.Debrid)
+	for _, d := range all {
+		if d.ID == f.serviceID {
+			if h := d.Service.Check(ctx); h.State == adapter.Failed {
+				return h.Message
+			}
+		}
+	}
+	// Those read longest ago come first, since the mount may still remember recent ones.
+	others := p.all()
+	slices.SortStableFunc(others, func(a, b *linked) int { return int(a.okAt - b.okAt) })
+	seen, failed := map[string]bool{f.hash: true}, 0
+	for _, o := range others {
+		if o.serviceID != f.serviceID || o.health != "" || seen[o.hash] || p.gone(o) {
+			continue
+		}
+		seen[o.hash] = true
+		if files.Prove(ctx, o.target) == nil {
+			return ""
+		}
+		if failed++; failed == 3 {
+			break
+		}
+	}
+	if failed >= 2 {
+		return "Other files on " + f.service + " can't be read either."
+	}
+	return ""
+}
+
+// look reads one file and decides what that says about it. It returns true if the file has now failed
+// often enough to be believed.
+func (p *patrol) look(ctx context.Context, f *linked, now bool) (confirmed bool, _ error) {
+	f.err = p.read(ctx, f)
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	at := p.Now()
+	f.lookedAt = at.Unix()
+	if f.err == nil {
+		was := f.health
+		if was == wrong { // that it plays doesn't make it right
+			f.okAt = f.lookedAt
+			return false, p.mark(ctx, p.db, f)
+		}
+		f.okAt, f.passes = f.lookedAt, f.passes+1
+		next := time.Duration(p.set.Days) * 24 * time.Hour
+		if f.passes == 1 { // new files, and those that failed lately, are looked at sooner
+			next = min(next, 7*24*time.Hour)
+		}
+		if f.spare > 0 && f.passes > 1 {
+			next *= 2
+		}
+		if p.runsOut(ctx, f) {
+			next = min(next, keepAlive)
+		}
+		f.dueAt = at.Add(next).Unix()
+		f.health, f.trouble, f.since, f.repairs = "", "", 0, 0
+		if err := p.mark(ctx, p.db, f); err != nil {
+			return false, err
+		}
+		if was == broken {
+			defer p.tellPages(f)
+			return false, errors.Join(p.record(ctx, p.db, f, events.System, "recovered", ""), forgive(ctx, p.db, p.typeOf(ctx, f), f.hash, at))
+		}
+		return false, nil
+	}
+	if text := p.serviceTrouble(ctx, f); text != "" { // says nothing about this file
+		f.dueAt = at.Add(round).Unix()
+		return false, errors.Join(p.mark(ctx, p.db, f), &remote.Outage{Message: text})
+	}
+	f.passes = 0
+	switch {
+	case f.bad():
+		return false, p.mark(ctx, p.db, f)
+	case f.health == suspect && f.since <= at.Add(-round+time.Minute).Unix() || now:
+		return true, p.mark(ctx, p.db, f)
+	case f.health == "":
+		f.health, f.since, f.trouble = suspect, at.Unix(), "It couldn't be read."
+	}
+	f.dueAt = f.since + int64(round/time.Second)
+	return false, p.mark(ctx, p.db, f)
+}
+
+// runsOut reports whether a file's service drops what isn't used for a while.
+func (p *patrol) runsOut(ctx context.Context, f *linked) bool {
+	all, _ := p.conn.Ready(ctx, adapter.Debrid)
+	return slices.ContainsFunc(all, func(d integrations.Ready) bool {
+		_, ok := d.Service.(adapter.Holder)
+		return ok && d.ID == f.serviceID
+	})
+}
+
+// typeOf is the type of the service a file is on, or "" if that service was removed.
+func (p *patrol) typeOf(ctx context.Context, f *linked) string {
+	all, _ := p.conn.Ready(ctx, adapter.Debrid)
+	for _, d := range all {
+		if d.ID == f.serviceID {
+			return d.Type
+		}
+	}
+	return ""
+}
+
+// confirm records a broken file, with a strike against its release if that's fair.
+func (p *patrol) confirm(ctx context.Context, f *linked) error {
+	at, typ := p.Now(), ""
+	all, err := p.conn.Ready(ctx, adapter.Debrid)
+	if err != nil {
+		return err
+	}
+	why, struck, forever := "It can't be read any more.", true, false
+	for _, d := range all {
+		if d.ID != f.serviceID {
+			continue
+		}
+		typ = d.Type
+		h, ok := d.Service.(adapter.Holder)
+		if !ok {
+			break
+		}
+		has, err := h.Holds(ctx, f.hash)
+		if err != nil { // then nothing is certain yet
+			return err
+		}
+		if has {
+			break
+		}
+		// Every read counts as a download, so an item read lately didn't just run out.
+		if at.Unix()-f.okAt < int64(torboxKeeps/time.Second) {
+			why, forever = f.service+" no longer has it.", true
+		} else {
+			why, struck = f.service+" no longer keeps it, because it wasn't used for a while.", false
+		}
+	}
+	if errors.Is(f.err, files.ErrFile) && !forever {
+		why, typ = "It isn't a playable video.", everywhere
+	}
+	f.health, f.trouble, f.dueAt = broken, why, at.Unix()
+	tx, err := p.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if struck && typ != "" {
+		if err := strike(ctx, tx, typ, f.hash, f.title, why, forever, at); err != nil {
+			return err
+		}
+	}
+	// The rest of the same release is looked at next.
+	for _, o := range p.all() {
+		if o != f && o.hash == f.hash && o.serviceID == f.serviceID && o.health == "" {
+			o.dueAt = 0
+			if err := p.mark(ctx, tx, o); err != nil {
+				return err
+			}
+		}
+	}
+	if f.spare > 0 { // a linked file waits for its replacement, but a broken backup is of no use
+		if err := errors.Join(p.drop(ctx, tx, f.spare, f.id, f.season), p.record(ctx, tx, f, events.System, "backup_lost", f.title+" on "+f.service+". "+why)); err != nil {
+			return err
+		}
+		defer p.tellPages(f)
+		return tx.Commit()
+	}
+	if err := errors.Join(p.mark(ctx, tx, f), p.record(ctx, tx, f, events.System, "broken", f.title+". "+why)); err != nil {
+		return err
+	}
+	defer p.tellPages(f)
+	return tx.Commit()
+}
+
+// inspect does one round: look at what's due, then replace what's broken.
+func (s *Service) inspect(ctx context.Context) error {
+	if !s.round.TryLock() {
+		return nil
+	}
+	defer s.round.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, 6*time.Minute)
+	defer cancel()
+	p, err := s.newPatrol(ctx)
+	if err != nil || !p.set.Check || len(p.list) == 0 {
+		return err
+	}
+	defer s.hub.Publish(HealthTopic)
+	var out *remote.Outage
+	if err := p.open(ctx); errors.As(err, &out) {
+		s.felt(out.Message)
+		return nil
+	} else if err != nil {
+		return err
+	}
+	now, everything := s.Now().Unix(), p.all()
+	for _, f := range everything {
+		if f.health == "" && p.gone(f) {
+			f.health, f.since, f.trouble, f.dueAt = suspect, now, "It's no longer in the mount.", now+int64(round/time.Second)
+			if err := s.mark(ctx, s.db, f); err != nil {
+				return err
+			}
+		}
+	}
+	due, today, most := []*linked{}, 0, max(50, 2*len(everything)/min(p.set.Days, int(keepAlive/(24*time.Hour))))
+	for _, f := range everything {
+		if f.lookedAt > now-24*3600 {
+			today++
+		}
+		if f.dueAt <= now {
+			due = append(due, f)
+		}
+	}
+	slices.SortStableFunc(due, func(a, b *linked) int {
+		if x := strings.Compare(b.health, a.health); x != 0 && (a.health == "" || b.health == "") {
+			return x // files in trouble first
+		}
+		return int(a.dueAt - b.dueAt)
+	})
+	if n := slices.IndexFunc(due, func(f *linked) bool { return f.health == "" }); n >= 0 {
+		due = due[:min(len(due), n+min(perRound, max(0, most-today)))]
+	}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	var sure []*linked
+	var fail error
+	trouble, slots := "", make(chan struct{}, 3)
+	for _, f := range due {
+		wg.Go(func() {
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			if ctx.Err() != nil {
+				return
+			}
+			yes, err := p.look(ctx, f, false)
+			mu.Lock()
+			defer mu.Unlock()
+			var out *remote.Outage
+			if errors.As(err, &out) {
+				trouble = out.Message
+			} else if err != nil && ctx.Err() == nil {
+				fail = errors.Join(fail, err)
+			}
+			if yes {
+				sure = append(sure, f)
+			}
+		})
+	}
+	wg.Wait()
+	s.felt(trouble)
+	if fail != nil || ctx.Err() != nil {
+		return fail
+	}
+	if stopped, err := p.braked(ctx); err != nil || stopped {
+		return err
+	}
+	for _, f := range sure {
+		if err := p.confirm(ctx, f); errors.As(err, &out) {
+			s.felt(out.Message)
+		} else if err != nil {
+			return err
+		}
+	}
+	return p.repair(ctx)
+}
+
+// braked decides whether so much has failed that something bigger must be wrong.
+func (p *patrol) braked(ctx context.Context) (bool, error) {
+	var b brake
+	if err := p.saved(ctx, "brake", &b); err != nil {
+		return false, err
+	}
+	now := p.Now().Unix()
+	everything := p.all()
+	count, ill, releases := 0, 0, map[string]bool{}
+	for _, f := range everything {
+		if f.health != suspect && f.health != broken {
+			continue
+		}
+		ill++
+		if f.since > now-3600 && f.since > b.From {
+			count++
+			releases[f.hash] = true
+		}
+	}
+	switch {
+	case b.On && ill == 0:
+		b = brake{From: b.From}
+		return false, errors.Join(save(ctx, p.db, "brake", b), events.Add(ctx, p.db, events.System, "health.recovered", "", ""))
+	case b.On:
+		return true, nil
+	case len(releases) >= 3 && count >= 5 && (count >= brakeFiles || count*20 > len(everything)):
+		b.On, b.At, b.Text = true, now, fmt.Sprintf("%d of %d files failed within an hour.", count, len(everything))
+		return true, errors.Join(save(ctx, p.db, "brake", b), events.Add(ctx, p.db, events.System, "health.paused", "", b.Text))
+	}
+	return false, nil
+}
+
+// Resume lets repairs go on after a person has had a look.
+func (s *Service) Resume(ctx context.Context, actor string) error {
+	defer s.hub.Publish(HealthTopic)
+	if err := errors.Join(save(ctx, s.db, "brake", brake{From: s.Now().Unix()}), events.Add(ctx, s.db, actor, "health.resumed", "", "")); err != nil {
+		return err
+	}
+	return s.queue.Add(ctx, jobs.Job{Type: jobHealth, Key: jobHealth, Priority: 10})
+}
+
+// repair queues searches for replacements, less and less often for files that can't be replaced.
+func (p *patrol) repair(ctx context.Context) error {
+	now := p.Now()
+	queued := map[string]bool{}
+	for _, f := range p.list {
+		if !f.bad() || f.dueAt > now.Unix() {
+			continue
+		}
+		f.dueAt = now.Add(24 * time.Hour).Unix()
+		if p.set.Repair || f.health == wrong {
+			f.dueAt = now.Add(time.Hour << min(f.repairs, 5)).Unix()
+			f.repairs++
+			key := fmt.Sprint(f.id, " ", f.season)
+			if !queued[key] {
+				queued[key] = true
+				var err error
+				if f.show {
+					err = p.enqueueShow(ctx, showRequest{ID: f.id, Season: f.season, Repair: true}, 10)
+				} else {
+					err = p.enqueue(ctx, request{ID: f.id, Repair: true}, 10)
+				}
+				if err != nil {
+					return err
+				}
+			}
+		}
+		if err := p.mark(ctx, p.db, f); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Fix is for a person who found something wrong with a movie, or an episode of a show.
+// A file that won't play is checked and replaced only if that's true; a wrong one is replaced anyway.
+func (s *Service) Fix(ctx context.Context, actor, id string, season, number int, isWrong bool) error {
+	list, err := s.linkedFiles(ctx)
+	if err != nil {
+		return err
+	}
+	if s.pick(list, id, season, number) == nil {
+		return &Stop{"There's no file to fix yet."}
+	}
+	how := "check"
+	if isWrong {
+		how = wrong
+	}
+	if number > 0 {
+		s.seasonNote(ctx, id, season, number, "Checking the file.")
+		return s.enqueueShow(ctx, showRequest{ID: id, Season: season, Episode: number, Actor: actor, Fix: how}, 20)
+	}
+	s.note(ctx, id, "Checking the file.")
+	return s.enqueue(ctx, request{ID: id, Actor: actor, Manual: true, Fix: how}, 20)
+}
+
+func (s *Service) pick(list []*linked, id string, season, number int) *linked {
+	for _, f := range list {
+		if f.id == id && (!f.show || slices.Contains(f.refs, release.Ref{Season: season, Number: number})) {
+			return f
+		}
+	}
+	return nil
+}
+
+// examine does the first half of a fix. It returns a Stop if the file turns out to be fine.
+func (s *Service) examine(ctx context.Context, actor, id string, season, number int, how string) error {
+	p, err := s.newPatrol(ctx)
+	if err != nil {
+		return err
+	}
+	f := s.pick(p.list, id, season, number)
+	if f == nil {
+		return &Stop{"There's no file to fix any more."}
+	}
+	if how == wrong {
+		now := s.Now()
+		f.health, f.trouble, f.since, f.dueAt, f.repairs = wrong, actor+" reported it as wrong.", now.Unix(), now.Add(time.Hour).Unix(), 0
+		return errors.Join(denounce(ctx, s.db, f, actor, now), s.forget(ctx, f), s.mark(ctx, s.db, f), s.record(ctx, s.db, f, actor, "reported", f.title))
+	}
+	if err := p.open(ctx); err != nil {
+		return err
+	}
+	sure, err := p.look(ctx, f, true)
+	switch {
+	case err != nil:
+		return err
+	case f.err == nil:
+		return &Stop{"The start, middle and end of the file can all be read, so nothing changed. If it's the wrong video or a bad copy, choose that under Fix."}
+	case sure:
+		if err := p.confirm(ctx, f); err != nil {
+			return err
+		}
+	}
+	f.dueAt = s.Now().Add(time.Hour).Unix() // this search is the first attempt
+	return s.mark(ctx, s.db, f)
+}
+
+// forget removes the backups that are the same release as a file reported as wrong.
+func (s *Service) forget(ctx context.Context, f *linked) error {
+	number := 0
+	if f.show {
+		number = f.refs[0].Number
+	}
+	_, err := s.db.ExecContext(ctx, "DELETE FROM backups WHERE title_id=? AND season=? AND number>=? AND number<=? AND hash=?", f.id, f.season, number, number+max(len(f.refs)-1, 0), f.hash)
+	return err
+}
+
+type pulse struct {
+	at      int64
+	trouble string
+}
+
+func (s *Service) felt(trouble string) {
+	s.mu.Lock()
+	s.beat = pulse{s.Now().Unix(), trouble}
+	s.mu.Unlock()
+}
+
+// Problem is a broken file, for the health page.
+type Problem struct {
+	Show    bool   `json:"show"`
+	ID      string `json:"id"`
+	Title   string `json:"title"`
+	Part    string `json:"part"`
+	Release string `json:"release"`
+	Text    string `json:"text"`
+	State   string `json:"state"`
+	Since   int64  `json:"since"`
+}
+
+type Health struct {
+	Settings HealthSettings `json:"settings"`
+	Total    int            `json:"total"`
+	Read     int            `json:"read"` // within the days of one full pass
+	At       int64          `json:"at"`   // of the latest round since the start
+	Trouble  string         `json:"trouble"`
+	Paused   bool           `json:"paused"`
+	PausedAt int64          `json:"pausedAt"`
+	Reason   string         `json:"reason"`
+	Problems []Problem      `json:"problems"`
+	Avoided  []Avoided      `json:"avoided"`
+	Backups  *Cover         `json:"backups"`
+	Upgrades *Upgrades      `json:"upgrades"`
+}
+
+func (s *Service) Health(ctx context.Context) (*Health, error) {
+	h := &Health{Problems: []Problem{}}
+	var b brake
+	var err error
+	if h.Settings, err = s.healthSettings(ctx); err != nil {
+		return nil, err
+	}
+	if err := s.saved(ctx, "brake", &b); err != nil {
+		return nil, err
+	}
+	h.Paused, h.PausedAt, h.Reason = b.On, b.At, b.Text
+	if h.Avoided, err = s.Avoided(ctx); err != nil {
+		return nil, err
+	}
+	list, err := s.linkedFiles(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if h.Backups, err = s.cover(ctx, h.Settings.Backups); err != nil {
+		return nil, err
+	}
+	if h.Upgrades, err = s.upgradeState(ctx, h.Settings.Upgrades == "on"); err != nil {
+		return nil, err
+	}
+	h.Total = len(list)
+	since := s.Now().AddDate(0, 0, -h.Settings.Days).Unix()
+	for _, f := range list {
+		if f.okAt >= since {
+			h.Read++
+		}
+		if f.health != "" {
+			h.Problems = append(h.Problems, Problem{f.show, f.id, f.name, f.label(), f.title, f.trouble, f.health, f.since})
+		}
+	}
+	s.mu.Lock()
+	h.At, h.Trouble = s.beat.at, s.beat.trouble
+	s.mu.Unlock()
+	return h, nil
+}

@@ -1,0 +1,24 @@
+name: Check
+on:
+  push: { branches: [main] }
+  pull_request:
+permissions: { contents: read }
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      - run: test -z "$(gofmt -l cmd internal web/*.go)"
+      - run: go vet ./...
+      - run: go test -race ./...
+  image: # also tests and builds the interface
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t cachearr:check .
+      - run: |
+          docker run -d --name check --read-only --tmpfs /data:uid=1000,gid=1000 cachearr:check
+          for i in $(seq 20); do docker exec check cachearr healthcheck && exit 0; sleep 1; done
+          docker logs check; exit 1

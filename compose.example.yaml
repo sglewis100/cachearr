@@ -1,0 +1,32 @@
+# Cachearr on its own, for people who already run Prowlarr and Decypharr.
+# Starting from nothing? Use compose.stack.example.yaml.
+services:
+  cachearr:
+    image: cachearr:dev
+    build: .
+    container_name: cachearr
+    user: "${PUID:-1000}:${PGID:-1000}"
+    environment:
+      TZ: ${TZ:-Etc/UTC}
+    volumes:
+      - ./data:/data
+      - type: bind
+        source: ${LIBRARY:?Set LIBRARY in .env}
+        target: /library
+        bind: { create_host_path: false }
+      - type: bind
+        source: ${DEBRID:?Set DEBRID in .env}
+        target: /media/decypharr
+        read_only: true
+        bind: { create_host_path: false, propagation: rslave } # follows the mount when it restarts
+    ports:
+      - "8484:8484"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    # To reach Prowlarr, Decypharr and Silo by name, join the Docker network they share:
+    # networks: [media]
+# networks:
+#   media:
+#     external: true

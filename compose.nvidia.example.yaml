@@ -1,0 +1,13 @@
+# Adds an NVIDIA graphics card, for previews. The server needs NVIDIA's driver and its Container Toolkit.
+# docker compose -f compose.example.yaml -f compose.nvidia.example.yaml up -d
+services:
+  cachearr:
+    environment:
+      NVIDIA_DRIVER_CAPABILITIES: compute,video,utility
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]

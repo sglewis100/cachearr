@@ -1,0 +1,30 @@
+# Cachearr with Prowlarr and Decypharr, ready to use together.
+services:
+  cachearr:
+    extends: { file: compose.example.yaml, service: cachearr }
+
+  prowlarr:
+    image: lscr.io/linuxserver/prowlarr:latest
+    environment: { PUID: "${PUID:-1000}", PGID: "${PGID:-1000}", TZ: "${TZ:-Etc/UTC}" }
+    volumes:
+      - ./prowlarr:/config
+    ports:
+      - "9696:9696"
+    restart: unless-stopped
+
+  # In Decypharr's settings, set the mount path to /media/decypharr/torbox.
+  decypharr:
+    image: cy01/blackhole:latest
+    environment: { PUID: "${PUID:-1000}", PGID: "${PGID:-1000}", TZ: "${TZ:-Etc/UTC}" }
+    volumes:
+      - ./decypharr:/app
+      - type: bind
+        source: ${DEBRID:?Set DEBRID in .env}
+        target: /media/decypharr
+        bind: { create_host_path: false, propagation: rshared } # shares the mount with the others
+    ports:
+      - "8282:8282"
+    devices: [/dev/fuse]
+    cap_add: [SYS_ADMIN]
+    security_opt: ["apparmor:unconfined"]
+    restart: unless-stopped
