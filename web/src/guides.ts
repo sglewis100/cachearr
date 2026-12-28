@@ -9,6 +9,7 @@ export type Guide = {
   steps: string[];
   careful?: { text: string; settings: [string, string][] };
   note?: string;
+  also?: string; // another guide that some people need with it
 };
 
 const who = `    environment: { PUID: "\${PUID:-1000}", PGID: "\${PGID:-1000}", TZ: "\${TZ:-Etc/UTC}" }`;
@@ -124,13 +125,13 @@ ${fuse}
     name: "Prowlarr", links: [["Documentation", "https://wiki.servarr.com/prowlarr"]],
     docker: simple("prowlarr", "lscr.io/linuxserver/prowlarr:latest", 9696),
     steps: ["Open Prowlarr at port 9696 and choose a sign-in.", "Open Indexers, choose **Add Indexer**, and add the ones you use.", "Open Settings, then General, and copy the API key."],
-    note: "The best choice for most people. It covers torrent and Usenet indexers.",
+    note: "The best choice for most people. It covers torrent and Usenet indexers.", also: "byparr",
   },
   jackett: {
     name: "Jackett", links: [["Documentation", "https://github.com/Jackett/Jackett"]],
     docker: simple("jackett", "lscr.io/linuxserver/jackett:latest", 9117),
     steps: ["Open Jackett at port 9117.", "Choose **Add indexer** and add the ones you use.", "Copy the API key at the top right."],
-    note: "Torrents only. If the same indexers are already in Prowlarr, adding them here only makes more requests.",
+    note: "Torrents only. If the same indexers are already in Prowlarr, adding them here only makes more requests.", also: "byparr",
   },
   nzbhydra2: {
     name: "NZBHydra2", links: [["Documentation", "https://github.com/theotherp/nzbhydra2"]],
@@ -147,6 +148,22 @@ ${fuse}
     restart: unless-stopped`,
     steps: ["Start it once, so that it creates `rats-search/rats.json`, then stop it.", 'In that file, set `"restApi": true`. To keep its collection to yourself, also set `"databaseSharing": false`.', "Start it again. It needs hours or days to collect enough torrents to be useful."],
     note: "It joins the BitTorrent network itself, so others there see your address. Think about running it behind a VPN. It works best beside another indexer.",
+  },
+  byparr: {
+    name: "Byparr", links: [["Documentation", "https://github.com/ThePhaseless/Byparr"]],
+    docker: `  byparr: # has no sign-in, so its port isn't published
+    image: ghcr.io/thephaseless/byparr:latest
+    environment: { TZ: "\${TZ:-Etc/UTC}" }
+    shm_size: 1gb
+    tmpfs:
+      - /tmp:exec,mode=1777,size=1G # saves wear on the disk
+    restart: unless-stopped`,
+    steps: [
+      "In Prowlarr, open Settings, then Indexers. Under **Indexer Proxies**, add FlareSolverr: Byparr answers in its place. Enter `http://byparr:8191` as the host, and a tag such as `byparr`.",
+      "Give the same tag to each indexer that needs it. The others don't use Byparr.",
+      "In Jackett, enter that address as the **FlareSolverr API URL** in its settings instead.",
+    ],
+    note: "Some indexers are behind Cloudflare, which Prowlarr and Jackett can't get past alone. Byparr opens those pages in a real browser. It doesn't always succeed, and can use about 1 GB of memory.",
   },
   tmdb: {
     name: "TMDB", links: [["Sign up", "https://www.themoviedb.org/signup"], ["Get your API key", "https://www.themoviedb.org/settings/api"]],
@@ -245,7 +262,7 @@ ${writes}
   },
 };
 
-const groups: [string, string[]][] = [["Debrid Services", ["torbox", "realdebrid", "alldebrid"]], ["Mounts", ["decypharr", "rdtclient", "torbox_mount"]], ["Indexers", ["prowlarr", "jackett", "nzbhydra2", "ratssearch"]], ["Titles and Artwork", ["tmdb"]], ["Media Servers", ["plex", "emby", "jellyfin", "silo"]], ["Subtitles and Notifications", ["bazarr", "ntfy", "apprise"]]];
+const groups: [string, string[]][] = [["Debrid Services", ["torbox", "realdebrid", "alldebrid"]], ["Mounts", ["decypharr", "rdtclient", "torbox_mount"]], ["Indexers", ["prowlarr", "jackett", "nzbhydra2", "ratssearch", "byparr"]], ["Titles and Artwork", ["tmdb"]], ["Media Servers", ["plex", "emby", "jellyfin", "silo"]], ["Subtitles and Notifications", ["bazarr", "ntfy", "apprise"]]];
 
 // The same instructions as a page for the repository.
 export function page() {

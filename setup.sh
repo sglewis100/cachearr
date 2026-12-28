@@ -31,6 +31,7 @@ rdtclient|rdt-client|rdtclient|6500|6500|rdtclient|An older way to use a debrid 
 torbox_mount|TorBox WebDAV|torbox-webdav|0|0|rclone|Mounts TorBox with rclone. Slower than Decypharr, but it also shows Usenet.
 prowlarr|Prowlarr|prowlarr|9696|9696|prowlarr|Searches your indexers. The best choice for most people.
 jackett|Jackett|jackett|9117|9117|jackett|Searches torrent indexers.
+byparr|Byparr|byparr|8191|0|byparr|Helps Prowlarr and Jackett with indexers that are behind Cloudflare.
 nzbhydra2|NZBHydra2|nzbhydra2|5076|5076|nzbhydra2|Searches Usenet indexers.
 ratssearch|Rats Search|rats-search|8095|0|rats-search,ratssearch|Finds torrents by joining the BitTorrent network itself.
 plex|Plex|plex|32400|32400|plex,pms-docker|Media server.
@@ -132,6 +133,16 @@ YAML
     build: https://github.com/librats/rats-search.git
     volumes:
       - ./rats-search:/data
+    restart: unless-stopped
+YAML
+    ;;
+  byparr) cat <<'YAML'
+  byparr: # has no sign-in, so its port isn't published
+    image: ghcr.io/thephaseless/byparr:latest
+    environment: { TZ: "${TZ:-Etc/UTC}" }
+    shm_size: 1gb
+    tmpfs:
+      - /tmp:exec,mode=1777,size=1G # saves wear on the disk
     restart: unless-stopped
 YAML
     ;;
@@ -298,7 +309,7 @@ while IFS='|' read -r type name _ _ _ images about <&3; do
   say "  2 - Yes, add it to the compose file"
   say "  3 - No"
   default=3
-  case $type in decypharr | prowlarr) default=2 ;; esac
+  case $type in decypharr | prowlarr) default=2 ;; byparr) case " $new $have" in *" prowlarr"* | *prowlarr"|"* | *" jackett"* | *jackett"|"*) default=2 ;; esac ;; esac
   if [ -n "$found" ]; then default=1; fi
   while :; do ask "Choose" "$default"; case $answer in 1 | 2 | 3) break ;; esac; say "Answer 1, 2 or 3."; done
   case $answer in
@@ -489,9 +500,15 @@ locate() { # locate container port
   if [ -n "$published" ]; then use_host=1; address=http://host.docker.internal:$published; fi
 }
 addresses='' # name|address
+byparr='' # its address
+apart='' # existing Prowlarr or Jackett that a new Byparr can't share a network with
 while IFS='|' read -r type c; do
   [ -n "$type" ] && [ "$type" != torbox_mount ] || continue
   locate "$c" "$(field "$type" 4)"
+  case $type in
+  byparr) byparr=$address; continue ;; # Cachearr itself doesn't use it
+  prowlarr | jackett) if [[ $address != "http://$c:"* ]]; then apart="$apart $c"; fi ;;
+  esac
   addresses="$addresses$(field "$type" 2) ($c)|${address:-not reachable yet: publish its port $(field "$type" 4), or put it on a Docker network with a name}"$'\n'
 done <<<"$have"
 
@@ -550,6 +567,9 @@ YAML
 } >"$out"
 
 pages='' # name|address in a browser
+joins() { # adds the networks of the existing containers to a service
+  if [ -z "$joined" ]; then printf '%s\n' "$1"; else printf '%s\n' "$1" | sed "s#^    restart:#    networks: [default, ${joined// /, }]\\n&#"; fi
+}
 add() { # add type service "Name"
   local type=$1 svc name=$3 text old inside usual
   svc=$(free_name "$2")
@@ -561,8 +581,16 @@ add() { # add type service "Name"
     pages="$pages$name|http://your-server:$port"$'\n'
   fi
   if [ -n "$gpu" ]; then case $type in plex | jellyfin | emby | silo) text=$(printf '%s\n' "$text" | sed 's#^    restart:#    devices: [/dev/dri:/dev/dri]\n&#') ;; esac; fi
+  # Byparr and what uses it need a network in common.
+  case $type in
+  byparr) if [ -n "$(of prowlarr)$(of jackett)" ]; then text=$(joins "$text"); fi ;;
+  prowlarr | jackett)
+    if [ -n "$(of byparr)" ]; then text=$(joins "$text"); fi
+    if [[ $byparr == *host.docker.internal* ]]; then text=$(printf '%s\n' "$text" | sed 's#^    restart:#    extra_hosts: ["host.docker.internal:host-gateway"]\n&#'); fi ;;
+  esac
   printf '\n%s\n' "$text" >>"$out"
   folders="$folders $(printf '%s\n' "$text" | sed -n 's#^ *- \./\([^:]*\):.*#\1#p' | tr '\n' ' ')"
+  if [ "$type" = byparr ]; then byparr=http://$svc:$inside; return; fi
   if [ "$inside" != 0 ]; then addresses="$addresses$name|http://$svc:$inside"$'\n'; fi
 }
 for type in $new; do
@@ -722,6 +750,13 @@ need() {
   if [ -n "$pages" ]; then
     title "Where to open the new services"
     printf '%s' "$pages" | while IFS='|' read -r name to; do printf '   %-34s %s\n' "$name" "$to"; done
+  fi
+
+  if has_new byparr || [ -n "$(of byparr)" ]; then
+    title "Connect Byparr"
+    say "In Prowlarr: Settings, Indexers, Indexer Proxies, then add FlareSolverr with the host ${byparr:-(not reachable yet: put Byparr on a Docker network with a name)} and a tag such as byparr. Give that tag to each indexer that needs it."
+    say "In Jackett: enter that address as the FlareSolverr API URL."
+    if has_new byparr && [ -n "$apart" ]; then say "${y}First$n put these on a Docker network with a name, or they can't reach Byparr:$apart"; fi
   fi
 
   title "What to enter in the setup wizard"

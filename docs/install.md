@@ -14,7 +14,7 @@ The folders on your server can be anywhere. **The paths inside the containers mu
 
 ## 1. Run the setup script
 
-[setup.sh](../setup.sh) asks about each service: Decypharr, rdt-client, Prowlarr, Jackett, NZBHydra2, Rats Search, Plex, Jellyfin, Emby, Silo, Bazarr and more. For each one you choose:
+[setup.sh](../setup.sh) asks about each service: Decypharr, rdt-client, Prowlarr, Jackett, Byparr, NZBHydra2, Rats Search, Plex, Jellyfin, Emby, Silo, Bazarr and more. For each one you choose:
 
 1. **Yes, and it's already installed.** The script looks at its container and says which volumes to add or change. It never changes the container itself.
 2. **Yes, add it to the compose file.** The script writes it with the right paths.

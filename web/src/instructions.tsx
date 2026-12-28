@@ -49,6 +49,7 @@ export function Instructions({ type }: { type: string }) {
         {g.volumes && <><p>{g.docker ? "Already running it?" : ""} Add these to its <code>volumes</code>. Without them, titles show up but don't play.</p><CodeBlock label="volumes" text={g.volumes} /></>}
       </details>}
       <Steps list={g.steps} />
+      {g.also && <details><summary>If an indexer is behind Cloudflare</summary><Instructions type={g.also} /></details>}
       {g.careful && <Careful careful={g.careful} />}
     </div>
   );

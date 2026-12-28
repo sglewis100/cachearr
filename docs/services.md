@@ -204,6 +204,26 @@ It joins the BitTorrent network itself, so others there see your address. Think 
 2. In that file, set `"restApi": true`. To keep its collection to yourself, also set `"databaseSharing": false`.
 3. Start it again. It needs hours or days to collect enough torrents to be useful.
 
+### Byparr
+
+Some indexers are behind Cloudflare, which Prowlarr and Jackett can't get past alone. Byparr opens those pages in a real browser. It doesn't always succeed, and can use about 1 GB of memory.
+
+[Documentation](https://github.com/ThePhaseless/Byparr)
+
+```yaml
+  byparr: # has no sign-in, so its port isn't published
+    image: ghcr.io/thephaseless/byparr:latest
+    environment: { TZ: "${TZ:-Etc/UTC}" }
+    shm_size: 1gb
+    tmpfs:
+      - /tmp:exec,mode=1777,size=1G # saves wear on the disk
+    restart: unless-stopped
+```
+
+1. In Prowlarr, open Settings, then Indexers. Under **Indexer Proxies**, add FlareSolverr: Byparr answers in its place. Enter `http://byparr:8191` as the host, and a tag such as `byparr`.
+2. Give the same tag to each indexer that needs it. The others don't use Byparr.
+3. In Jackett, enter that address as the **FlareSolverr API URL** in its settings instead.
+
 ## Titles and Artwork
 
 ### TMDB
