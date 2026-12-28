@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 export type Permission = string;
-export type User = { id: string; username: string; name: string; email: string; role: string; disabled: boolean; mode: "" | "auto" | "day" | "night"; skin: string; createdAt: number; twoFactor: boolean; recoveryKeysLeft: number; permissions?: Permission[] };
+export type User = { id: string; username: string; name: string; email: string; role: string; disabled: boolean; mode: "" | "auto" | "day" | "night"; skin: string; createdAt: number; twoFactor: boolean; recoveryKeysLeft: number; requestLimit: number; autoApprove: boolean; permissions?: Permission[] };
 export type Role = { id: string; name: string; permissions: Permission[] };
 export type Status = { setupRequired: boolean; appearance: { mode: "auto" | "day" | "night"; skin: string }; version: string };
 export type Field = { key: string; label: string; type: "text" | "secret" | "url" | "number" | "bool" | "select"; required: boolean; help?: string; link?: string; default?: string; options?: { value: string; label: string }[] };
@@ -51,6 +51,7 @@ export function useApi<T>(path: string, topic?: string) {
   const [error, setError] = useState("");
   const latest = useRef(0);
   const reload = useCallback(async () => {
+    if (!path) return; // nothing to ask for
     const n = ++latest.current;
     try {
       const d = await api<T>("GET", path);

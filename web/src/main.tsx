@@ -6,6 +6,7 @@ import { Activity, Entry, Home, Personal } from "./pages";
 import { MoviePage, Movies } from "./movies";
 import { ShowPage, Shows } from "./shows";
 import { FileHealth } from "./health";
+import { Requests, usePending } from "./requests";
 import { Settings } from "./settings";
 import { Services } from "./services";
 import { show, startAppearance } from "./skins";
@@ -18,6 +19,7 @@ const pages = [
   { path: "/", name: "Home", need: "" },
   { path: "/movies", name: "Movies", need: "library.view" },
   { path: "/shows", name: "TV shows", need: "library.view" },
+  { path: "/requests", name: "Requests", need: "requests.create" },
   { path: "/files", name: "File health", need: "library.manage" },
   { path: "/services", name: "Services", need: "integrations.manage" },
   { path: "/users", name: "Users", need: "users.manage" },
@@ -66,13 +68,14 @@ function App() {
 type ShellProps = { me: User; status: Status; setMe: (u: User | null) => void; setStatus: (s: Status) => void; go: (p: string) => void; allowed: typeof pages; page?: (typeof pages)[number]; path: string };
 function Shell({ me, status, setMe, setStatus, go, allowed, page, path }: ShellProps) {
   const act = useAction();
+  const pending = usePending(me);
   useEffect(() => { document.title = page ? `${page.name} · Cachearr` : "Cachearr"; }, [page, path]);
   const link = (p: string) => (e: MouseEvent) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); go(p); };
   return (
     <div className="shell">
       <nav aria-label="Main">
         <a className="brand" href="/" onClick={link("/")}><Logo small />Cachearr</a>
-        <ul>{allowed.map((p) => <li key={p.path}><a href={p.path} aria-current={p === page ? "page" : undefined} onClick={link(p.path)}>{p.name}</a></li>)}</ul>
+        <ul>{allowed.map((p) => <li key={p.path}><a href={p.path} aria-current={p === page ? "page" : undefined} onClick={link(p.path)}>{p.name}{p.path === "/requests" && pending > 0 && <span className="badge"><span aria-hidden="true">{pending}</span><span className="hidden">, {pending} waiting</span></span>}</a></li>)}</ul>
         <div className="who"><span title={me.username}>{me.username}</span><button disabled={act.busy} onClick={() => act.run(async () => { await api("DELETE", "/api/session"); setMe(null); go("/"); })}>Sign out</button>{act.error && <Problem>{act.error}</Problem>}</div>
       </nav>
       <main>
@@ -81,6 +84,7 @@ function Shell({ me, status, setMe, setStatus, go, allowed, page, path }: ShellP
         {page?.path === "/movies" && (path === "/movies" ? <Movies me={me} go={go} /> : <MoviePage key={path} id={path.slice(8)} me={me} go={go} />)}
         {page?.path === "/shows" && (path === "/shows" ? <Shows me={me} go={go} /> : <ShowPage key={path} id={path.slice(7)} me={me} go={go} />)}
         {page?.path === "/files" && <FileHealth me={me} go={go} />}
+        {page?.path === "/requests" && <Requests me={me} go={go} />}
         {page?.path === "/settings" && <Settings />}
         {page?.path === "/services" && <Services />}
         {page?.path === "/users" && <Users me={me} />}

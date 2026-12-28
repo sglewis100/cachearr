@@ -6,6 +6,7 @@ import { type Backup, BackupList, faults, FileState, Fix, type Look, Looking } f
 import { Preview } from "./preview";
 import { Log, orders } from "./log";
 import { can, Copied, date, Face, gb, Name, Points, Poster, Quality, Releases, SetupNote, tongue, type Result } from "./movies";
+import { Ask } from "./requests";
 import { Check, Choice, Confirm, Dialog, Input, moment, Problem, useAction } from "./ui";
 import { outcome, tally, upcoming, counts } from "./words";
 
@@ -33,13 +34,14 @@ export function Shows({ me, go }: { me: User; go: (p: string) => void }) {
   const entries = useMemo(() => data?.map((s): Entry => ({ id: s.id, title: s.info.title, names: [s.info.originalTitle ?? "", ...(s.info.aliases ?? []), ...(s.info.networks ?? []), ...(s.info.creators ?? []), ...(s.info.cast ?? []).map((p) => p.name)], year: s.info.year, minutes: s.info.runtime ?? 0,
     genres: s.info.genres ?? [], rating: s.info.rating ?? "", votes: s.info.score ?? 0, status: s.missing ? "missing" : s.ready ? "ready" : "unreleased", added: s.createdAt, addedBy: s.addedBy, broken: s.broken > 0, better: s.better > 0 })) ?? [], [data]);
   const byId = new Map(data?.map((s) => [s.id, s]));
-  const add = <button className="primary" disabled={!set.data || set.data.missingShows.includes("TMDB")} onClick={() => setAdding(true)}>Add show</button>;
+  const ask = !manage && can(me, "requests.create");
+  const add = <button className="primary" disabled={!set.data || set.data.missingShows.includes("TMDB")} onClick={() => setAdding(true)}>{ask ? "Request a show" : "Add show"}</button>;
   return (
     <>
-      <header className="head"><div><h1>TV shows</h1></div>{manage && !!data?.length && add}</header>
+      <header className="head"><div><h1>TV shows</h1></div>{(manage || ask) && !!data?.length && add}</header>
       {error && <Problem>{error}</Problem>}
       {manage && set.data?.missingShows && <SetupNote me={me} missing={set.data.missingShows} what="shows" go={go} />}
-      {data?.length === 0 && <div className="empty"><h2>No shows yet</h2><p>{manage ? "Add one, and Cachearr will find the best cached copy of each episode, then pick up new ones after they air." : "They'll appear here once they've been added."}</p>{manage && add}</div>}
+      {data?.length === 0 && <div className="empty"><h2>No shows yet</h2><p>{manage ? "Add one, and Cachearr will find the best cached copy of each episode, then pick up new ones after they air." : "They'll appear here once they've been added."}</p>{(manage || ask) && add}</div>}
       {entries.length > 0 && <Browse what="shows" entries={entries} onShown={setShown} />}
       <ul className="posters">
         {shown?.flatMap((id) => byId.get(id) ?? []).map((s) => (
@@ -48,12 +50,12 @@ export function Shows({ me, go }: { me: User; go: (p: string) => void }) {
           </a></li>
         ))}
       </ul>
-      {adding && <AddShow profile={set.data?.profile ?? "best4k"} go={go} onClose={() => setAdding(false)} />}
+      {adding && (ask ? <Ask kind="show" go={go} onClose={() => setAdding(false)} /> : <AddShow profile={set.data?.profile ?? "best4k"} go={go} onClose={() => setAdding(false)} />)}
     </>
   );
 }
 
-const amounts = [
+export const amounts = [
   { value: "all", label: "All episodes, and new ones as they air" }, { value: "latest", label: "The latest season, and new ones as they air" },
   { value: "new", label: "Only new episodes as they air" }, { value: "first", label: "Only the first season" },
 ];
@@ -310,7 +312,7 @@ export function ShowPage({ id, me, go }: { id: string; me: User; go: (p: string)
   const act = useAction();
   useEffect(() => { if (s) document.title = `${s.info.title} · Cachearr`; }, [s?.info.title]);
   if (!s) return error ? <><Problem>{error}</Problem><button onClick={() => go("/shows")}>Back to TV shows</button></> : null;
-  const manage = can(me, "library.manage"), i = s.info;
+  const manage = can(me, "library.manage"), verb = manage ? "Add" : can(me, "requests.create") ? "Request" : "", i = s.info;
   const change = (body: Partial<Pick<Show, "profile" | "kind" | "follow" | "keep">>) => act.run(async () => { await api("PATCH", `/api/shows/${id}`, body); await reload(); });
   const real = s.seasons.filter((x) => x.number > 0), all = real.flatMap((x) => x.episodes);
   const now = Date.now() / 1000;
@@ -354,12 +356,12 @@ export function ShowPage({ id, me, go }: { id: string; me: User; go: (p: string)
       {!!i.cast?.length && <section><h2>Cast</h2><ul className="cast">{i.cast.map((p, n) => <li key={n}><Face photo={p.photo} /><span><strong>{p.name}</strong>{p.role && <span className="muted">{p.role}</span>}</span></li>)}</ul></section>}
       {!!related.data?.length && <section><h2>You might also like</h2><ul className="shelf">{related.data.map((x) => (
         <li key={x.tmdbId}><Poster info={x} size="w185" /><strong>{x.title}</strong><span className="muted">{x.year || "No date yet"}</span>
-          {x.id ? <button aria-label={`Open ${x.title}`} onClick={() => go(`/shows/${x.id}`)}>Open</button> : manage && <button aria-label={`Add ${x.title}`} onClick={() => setAdding(x)}>Add</button>}</li>
+          {x.id ? <button aria-label={`Open ${x.title}`} onClick={() => go(`/shows/${x.id}`)}>Open</button> : verb && <button aria-label={`${verb} ${x.title}`} onClick={() => setAdding(x)}>{verb}</button>}</li>
       ))}</ul></section>}
       {related.error && <p className="muted">Recommendations aren't available right now. {related.error}</p>}
       {!!i.keywords?.length && <section><h2>Keywords</h2><ul className="tags">{i.keywords.map((k) => <li key={k}>{k}</li>)}</ul></section>}
       {history && <Dialog read title={`History of ${i.title}`} onClose={() => setHistory(false)}><History show={id} /></Dialog>}
-      {adding && <AddShow pick={adding} profile={set.data?.profile ?? s.profile} go={go} onClose={() => { setAdding(undefined); void related.reload(); }} />}
+      {adding && (manage ? <AddShow pick={adding} profile={set.data?.profile ?? s.profile} go={go} onClose={() => { setAdding(undefined); void related.reload(); }} /> : <Ask kind="show" pick={adding} go={go} onClose={() => setAdding(undefined)} />)}
       {trimming > 0 && keep !== undefined && <Confirm title={`Keep only the latest ${plural(keep, "episode")}?`} text={`Cachearr will remove ${plural(trimming, "older episode")} of ${i.title} from your library now, and older ones from then on as new ones arrive, watched or not. Nothing is deleted from your debrid account.`} action={`Remove ${plural(trimming, "episode")}`}
         onConfirm={async () => { await api("PATCH", `/api/shows/${id}`, { keep }); setKeep(undefined); await reload(); }} onClose={() => setTrimming(0)} />}
       {removing && <Confirm title={`Remove ${i.title}?`} text="Cachearr will delete its links, details and artwork for every episode, and ask your media server to drop the show, which can take it a while. Nothing is deleted from your debrid account." action="Remove show"

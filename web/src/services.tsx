@@ -1,13 +1,16 @@
 import { useState } from "react";
 import { api, useApi, type Adapter, type Health, type Integration } from "./api";
+import { ChannelDialog, TestButton, type Channels } from "./notices";
 import { AdapterField, Check, Confirm, Dialog, HealthNote, Input, moment, Problem, StatusMark, useAction } from "./ui";
 
-const kinds: { kind: string; title: string; about: string; add: string }[] = [
-  { kind: "debrid", title: "Debrid services", about: "TorBox is asked what it has cached. Real-Debrid and AllDebrid can't say, so Cachearr tries the best few releases there. Each one also has to be named in Decypharr, below.", add: "Add debrid service" },
-  { kind: "metadata", title: "Movie details", about: "Titles, release dates and artwork.", add: "Add TMDB" },
-  { kind: "indexer", title: "Indexers", about: "Where Cachearr searches for releases.", add: "Add Prowlarr" },
-  { kind: "mount", title: "Mount", about: "Shows cached releases as files that your media server can play.", add: "Add Decypharr" },
-  { kind: "media_server", title: "Media servers", about: "Told about each new movie as soon as it's linked.", add: "Add Silo" },
+// Several services of a kind can work side by side, unless there's only one to choose from.
+const kinds: { kind: string; title: string; about: string; add: string; one?: boolean }[] = [
+  { kind: "debrid", title: "Debrid services", about: "TorBox is asked what it has cached. Real-Debrid and AllDebrid can't say, so Cachearr tries the best few releases there. Each one also needs a mount, below.", add: "Add debrid service" },
+  { kind: "metadata", title: "Movie details", about: "Titles, release dates and artwork.", add: "Add TMDB", one: true },
+  { kind: "indexer", title: "Indexers", about: "Where Cachearr searches for releases.", add: "Add Prowlarr", one: true },
+  { kind: "mount", title: "Mounts", about: "Show cached releases as files that your media server can play. TorBox's own WebDAV is needed for Usenet releases.", add: "Add mount" },
+  { kind: "media_server", title: "Media servers", about: "Told about each new title as soon as it's linked, and asked what's playing before a file is replaced.", add: "Add media server" },
+  { kind: "notifier", title: "Notifications", about: "Tell you or your group what happens. Each one can send different events.", add: "Add notification service" },
 ];
 
 export function Services() {
@@ -15,6 +18,8 @@ export function Services() {
   const adapters = useApi<Adapter[]>("/api/adapters");
   const [open, setOpen] = useState<{ adapter: Adapter; saved?: Integration } | { pick: string }>();
   const [removing, setRemoving] = useState<Integration>();
+  const [choosing, setChoosing] = useState<Integration>();
+  const notices = useApi<Channels>("/api/notifications", "integrations");
   const act = useAction();
   const of = (kind: string) => list.data?.filter((i) => i.kind === kind) ?? [];
   const move = (kind: string, n: number, by: number) => act.run(async () => {
@@ -34,11 +39,13 @@ export function Services() {
         <StatusMark state={i.health.state} off={!i.enabled} />
       </div>
       {i.enabled && <HealthNote health={i.health} />}
+      {i.kind === "notifier" && notices.data && <Notices channel={notices.data.channels.find((c) => c.id === i.id)} on={i.enabled} />}
       <div className="service-foot">
         <span className="muted">{i.checkedAt ? `Checked ${moment(i.checkedAt)}` : ""}</span>
         <div className="buttons">
           {i.kind === "debrid" && all.length > 1 && <><button aria-label={`Move ${i.name} up`} disabled={n === 0 || act.busy} onClick={() => move(i.kind, n, -1)}>↑</button><button aria-label={`Move ${i.name} down`} disabled={n === all.length - 1 || act.busy} onClick={() => move(i.kind, n, 1)}>↓</button></>}
           {i.enabled && <button disabled={act.busy} onClick={() => act.run(async () => { await api("POST", `/api/integrations/${i.id}/check`); await list.reload(); })}>Check now</button>}
+          {i.kind === "notifier" && notices.data?.channels.find((c) => c.id === i.id)?.shared && <button aria-haspopup="dialog" onClick={() => setChoosing(i)}>What it sends</button>}
           <button disabled={!find(i.type)} onClick={() => setOpen({ adapter: find(i.type)!, saved: i })}>Edit</button>
           <button onClick={() => setRemoving(i)}>Remove</button>
         </div>
@@ -53,11 +60,11 @@ export function Services() {
         <section key={k.kind}>
           <h2>{k.title}</h2><p className="muted">{k.about}</p>
           {of(k.kind).length > 0 && <ol className="services">{of(k.kind).map(card)}</ol>}
-          {(k.kind === "debrid" || of(k.kind).length === 0) && <button className={of(k.kind).length ? "" : "primary"} onClick={() => add(k.kind)}>{k.add}</button>}
+          {(!k.one || of(k.kind).length === 0) && <button className={of(k.kind).length ? "" : "primary"} onClick={() => add(k.kind)}>{k.add}</button>}
         </section>
       ))}
       {open && "pick" in open && (
-        <Dialog title="Add a debrid service" onClose={() => setOpen(undefined)}>
+        <Dialog title={kinds.find((k) => k.kind === open.pick)!.add} onClose={() => setOpen(undefined)}>
           <div className="picker">
             {choices(open.pick).map((a) => <button key={a.type} onClick={() => setOpen({ adapter: a })}><strong>{a.name}</strong><span>{a.description}</span></button>)}
           </div>
@@ -65,8 +72,22 @@ export function Services() {
         </Dialog>
       )}
       {open && "adapter" in open && <ServiceForm key={open.adapter.type} {...open} onClose={() => setOpen(undefined)} onSaved={() => { setOpen(undefined); void list.reload(); }} />}
+      {choosing && notices.data && <ChannelDialog id={choosing.id} name={choosing.name} page={notices.data} onClose={() => setChoosing(undefined)} onSaved={() => { setChoosing(undefined); void notices.reload(); }} />}
       {removing && <Confirm title={`Remove ${removing.name}?`} text="Cachearr will stop using this service and delete its saved key. Nothing in the service itself changes." action="Remove service"
         onConfirm={async () => { await api("DELETE", `/api/integrations/${removing.id}`); await list.reload(); }} onClose={() => setRemoving(undefined)} />}
+    </>
+  );
+}
+
+// How sending is going, and a way to try it.
+function Notices({ channel: c, on }: { channel?: Channels["channels"][number]; on: boolean }) {
+  if (!c) return null;
+  if (!c.shared) return <p className="muted">Only writes to people at their own address. To try it, send yourself a test from Your settings. To send to a shared address too, add one under Edit.</p>;
+  return (
+    <>
+      {c.trouble ? <div className="note error"><strong>The last message couldn't be sent.</strong><p>{c.trouble}{c.waiting > 0 && " Cachearr will try again."}</p></div>
+        : (c.sentAt > 0 || c.waiting > 0) && <p className="muted">{c.sentAt > 0 && `Last message ${moment(c.sentAt)}. `}{c.waiting > 0 && `${c.waiting} waiting to be sent.`}</p>}
+      {on && <TestButton plain path={`/api/notifications/${c.id}/test`} />}
     </>
   );
 }

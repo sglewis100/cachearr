@@ -44,6 +44,8 @@ nav { min-width: 14rem; max-width: min(26rem, 40vw); position: sticky; top: 0; h
 nav li a { display: block; padding: 0.5rem 0.75rem; border-radius: 6px; color: var(--text); text-decoration: none; }
 nav li a:hover { background: var(--raised); }
 nav li a[aria-current] { background: var(--raised); font-weight: 650; }
+.badge { margin-left: 0.5rem; padding: 0.0625rem 0.5rem; border-radius: 1rem; background: var(--accent); color: var(--on-accent); font-size: 0.8125rem; font-weight: 650; }
+.hidden { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
 .who { margin-top: auto; display: grid; gap: 0.5rem; padding: 0 0.5rem; }
 .who span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 
@@ -61,6 +63,11 @@ section > button { width: auto; }
 .rows li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1rem; padding: 0.75rem 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .rows time { white-space: nowrap; }
 .rows li:has(> time) { flex-wrap: nowrap; align-items: baseline; }
+
+.requests { display: grid; gap: 0.75rem; }
+.requests li { display: grid; grid-template-columns: 3.5rem minmax(0, 1fr) auto; gap: 0.25rem 1rem; align-items: center; padding: 0.75rem; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; overflow-wrap: anywhere; }
+.requests .poster { margin: 0; border-radius: 4px; }
+.requests .poster.blank { font-size: 0; }
 
 .services { display: grid; gap: 1rem; }
 .services > li { display: grid; gap: 0.875rem; padding: 1.125rem 1.25rem; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
@@ -106,6 +113,9 @@ dialog > p { margin-bottom: 1rem; }
 .browse { display: grid; gap: 1rem; margin-bottom: 1.5rem; }
 .browse-main { display: grid; grid-template-columns: minmax(0, 1fr) 12rem 12rem auto; gap: 1rem; align-items: end; }
 .browse-more { display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: 1rem; padding: 1.125rem 1.25rem; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+form.narrow > fieldset { width: 100%; gap: 0.25rem; }
+form.narrow > fieldset legend { position: static; clip-path: none; width: auto; height: auto; overflow: visible; padding: 0; }
+.times { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
 .browse-more fieldset { grid-column: 1 / -1; border: 0; padding: 0; margin: 0; }
 .browse-more legend { position: static; clip-path: none; width: auto; height: auto; overflow: visible; padding: 0; margin-bottom: 0.5rem; }
 .browse-more fieldset > div { display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; }
@@ -231,6 +241,8 @@ legend { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; ove
   nav { position: static; height: auto; min-width: 0; max-width: none; padding: 0.75rem 1rem 0; gap: 0.5rem; border-right: 0; border-bottom: 1px solid var(--line); flex-flow: row wrap; align-items: center; justify-content: space-between; }
   nav ul { order: 3; width: 100%; display: flex; overflow-x: auto; }
   .rows li:has(> time) { flex-wrap: wrap; }
+  .requests li { grid-template-columns: 3.5rem minmax(0, 1fr); }
+  .requests .buttons { grid-column: 1 / -1; }
   .movie { grid-template-columns: 1fr; gap: 1.25rem; }
   .movie .poster { width: 9rem; }
   .browse-main { grid-template-columns: 1fr 1fr; }

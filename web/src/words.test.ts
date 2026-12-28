@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { outcome, tally, upcoming, pace, clock, language, lengthNote, listed, counts, brightness } from "./words";
+import { outcome, tally, upcoming, pace, clock, language, lengthNote, listed, counts, brightness, requestState } from "./words";
 
 const some = (n: number, season: number, status: string, airAt = 1) => Array.from({ length: n }, () => ({ season, status, airAt }));
 
@@ -60,4 +60,12 @@ test("tells whether a logo needs a backing, ignoring what can't be seen", () => 
   expect(brightness([0, 0, 0, 255, 255, 255, 255, 0])).toBe("dark");
   expect(brightness([255, 160, 0, 255])).toBe("");
   expect(brightness([0, 0, 0, 0])).toBe("");
+});
+
+test("request states", () => {
+  const r = (status: string, state = "", kind = "movie") => requestState({ status, state, kind, decidedBy: "fay" })[0];
+  expect(r("pending")).toBe("Waiting for approval");
+  expect(r("declined")).toBe("Declined by fay.");
+  expect(r("approved", "looking")).toBe("Approved, looking for it");
+  expect(r("approved", "ready", "show")).toBe("Episodes are ready to watch");
 });

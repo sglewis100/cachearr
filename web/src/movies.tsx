@@ -7,8 +7,9 @@ import { anyRelease, pick, providers, type Entry } from "./filter";
 import { type Backup, BackupList, FileState, Fix, type Look, Looking } from "./health";
 import { Preview } from "./preview";
 import { Log } from "./log";
+import { Ask } from "./requests";
 
-type Info = { tmdbId: number; title: string; originalTitle?: string; aliases?: string[]; year: number; overview?: string; runtime?: number; genres?: string[]; poster?: string; backdrop?: string; logo?: string; cinema?: string; language?: string;
+export type Info = { tmdbId: number; title: string; originalTitle?: string; aliases?: string[]; year: number; overview?: string; runtime?: number; genres?: string[]; poster?: string; backdrop?: string; logo?: string; cinema?: string; language?: string;
   tagline?: string; rating?: string; score?: number; votes?: number; stage?: string; budget?: number; directors?: string[]; writers?: string[]; producers?: string[]; keywords?: string[];
   cast?: { name: string; role?: string; photo?: string }[]; collection?: { id: number; name: string } };
 type Found = Info & { id?: string };
@@ -53,13 +54,14 @@ export function Movies({ me, go }: { me: User; go: (p: string) => void }) {
   const entries = useMemo(() => data?.map((m): Entry => ({ id: m.id, title: m.info.title, names: [m.info.originalTitle ?? "", ...(m.info.aliases ?? []), m.info.collection?.name ?? "", ...(m.info.directors ?? []), ...(m.info.cast ?? []).map((p) => p.name)], year: m.info.year, minutes: m.info.runtime ?? 0,
     genres: m.info.genres ?? [], rating: m.info.rating ?? "", votes: m.info.score ?? 0, status: m.status === "available" ? "ready" : m.status === "waiting" ? "unreleased" : "missing", file: m.file ?? undefined, broken: m.file?.broken, better: m.file?.better, added: m.createdAt, addedBy: m.addedBy ?? "" })) ?? [], [data]);
   const byId = new Map(data?.map((m) => [m.id, m]));
-  const add = <button className="primary" disabled={!set.data || set.data.missing.includes("TMDB")} onClick={() => setAdding(true)}>Add movie</button>;
+  const ask = !manage && can(me, "requests.create");
+  const add = <button className="primary" disabled={!set.data || set.data.missing.includes("TMDB")} onClick={() => setAdding(true)}>{ask ? "Request a movie" : "Add movie"}</button>;
   return (
     <>
-      <header className="head"><div><h1>Movies</h1></div>{manage && !!data?.length && add}</header>
+      <header className="head"><div><h1>Movies</h1></div>{(manage || ask) && !!data?.length && add}</header>
       {error && <Problem>{error}</Problem>}
       {manage && set.data?.missing && <SetupNote me={me} missing={set.data.missing} go={go} />}
-      {data?.length === 0 && <div className="empty"><h2>No movies yet</h2><p>{manage ? "Add one, and Cachearr will find the best copy that's already cached." : "They'll appear here once they've been added."}</p>{manage && add}</div>}
+      {data?.length === 0 && <div className="empty"><h2>No movies yet</h2><p>{manage ? "Add one, and Cachearr will find the best copy that's already cached." : "They'll appear here once they've been added."}</p>{(manage || ask) && add}</div>}
       {entries.length > 0 && <Browse what="movies" entries={entries} onShown={setShown} />}
       <ul className="posters">
         {shown?.flatMap((id) => byId.get(id) ?? []).map((m) => (
@@ -68,7 +70,7 @@ export function Movies({ me, go }: { me: User; go: (p: string) => void }) {
           </a></li>
         ))}
       </ul>
-      {adding && <AddMovie profile={set.data?.profile ?? "best4k"} go={go} onClose={() => setAdding(false)} />}
+      {adding && (ask ? <Ask kind="movie" go={go} onClose={() => setAdding(false)} /> : <AddMovie profile={set.data?.profile ?? "best4k"} go={go} onClose={() => setAdding(false)} />)}
     </>
   );
 }
@@ -108,12 +110,12 @@ function AddAll({ name, movies, profile: start, onClose }: { name: string; movie
 }
 
 // Movies that go with the one on screen. Those already in the library open, and others can be added.
-function Shelf({ movies, here, manage, go, onAdd }: { movies: Found[]; here: string; manage: boolean; go: (p: string) => void; onAdd: (m: Info) => void }) {
+function Shelf({ movies, here, verb, go, onAdd }: { movies: Found[]; here: string; verb: "Add" | "Request" | ""; go: (p: string) => void; onAdd: (m: Info) => void }) {
   return (
     <ul className="shelf">{movies.map((m) => (
       <li key={m.tmdbId}>
         <Poster info={m} size="w185" /><strong>{m.title}</strong><span className="muted">{m.year || "No date yet"}</span>
-        {m.id === here ? <span className="muted">This movie</span> : m.id ? <button aria-label={`Open ${m.title}`} onClick={() => go(`/movies/${m.id}`)}>Open</button> : manage && <button aria-label={`Add ${m.title}`} onClick={() => onAdd(m)}>Add</button>}
+        {m.id === here ? <span className="muted">This movie</span> : m.id ? <button aria-label={`Open ${m.title}`} onClick={() => go(`/movies/${m.id}`)}>Open</button> : verb && <button aria-label={`${verb} ${m.title}`} onClick={() => onAdd(m)}>{verb}</button>}
       </li>
     ))}</ul>
   );
@@ -273,10 +275,10 @@ export function MoviePage({ id, me, go }: { id: string; me: User; go: (p: string
       </div>
       {!!i.cast?.length && <section><h2>Cast</h2><ul className="cast">{i.cast.map((p, n) => <li key={n}><Face photo={p.photo} /><span><strong>{p.name}</strong>{p.role && <span className="muted">{p.role}</span>}</span></li>)}</ul></section>}
       {more?.collection && <section><h2>{more.collection}</h2><p className="muted">{lacking.length ? `You have ${more.parts.length - lacking.length} of ${more.parts.length}.` : `You have all ${more.parts.length}.`}</p>
-        <Shelf movies={more.parts} here={id} manage={manage} go={go} onAdd={setAdding} />
+        <Shelf movies={more.parts} here={id} verb={manage ? "Add" : can(me, "requests.create") ? "Request" : ""} go={go} onAdd={setAdding} />
         {manage && lacking.length > 1 && <button onClick={() => setCompleting(true)}>Add the {lacking.length} missing</button>}</section>}
       {m.copy && <section><h2>Current file</h2><p className="release">{m.copy.title}</p><p className="muted">{gb(m.copy.size)} on {m.copy.service}, linked {moment(m.copy.linkedAt)}{m.copy.manual ? ", chosen by hand" : ", the best match when it was linked"}</p><FileState copy={m.copy} /><BackupList backups={m.backups} /><Points points={m.copy.points} score={m.copy.score} />{m.better && <p className="muted">Good enough is {m.target} points, so a better release may replace this one.</p>}</section>}
-      {!!more?.recommended.length && <section><h2>You might also like</h2><Shelf movies={more.recommended} here={id} manage={manage} go={go} onAdd={setAdding} /></section>}
+      {!!more?.recommended.length && <section><h2>You might also like</h2><Shelf movies={more.recommended} here={id} verb={manage ? "Add" : can(me, "requests.create") ? "Request" : ""} go={go} onAdd={setAdding} /></section>}
       {related.error && <p className="muted">Collections and recommendations aren't available right now. {related.error}</p>}
       {!!i.keywords?.length && <section><h2>Keywords</h2><ul className="tags">{i.keywords.map((k) => <li key={k}>{k}</li>)}</ul></section>}
       {open === "results" && <Dialog read title={`Search results for ${i.title}`} onClose={() => setOpen(undefined)}>
@@ -286,7 +288,7 @@ export function MoviePage({ id, me, go }: { id: string; me: User; go: (p: string
       {open === "preview" && <Preview what={i.title} path={`/api/movies/${id}`} busy={act.busy || starting || working} onWrong={() => fix(true)} onClose={() => setOpen(undefined)} />}
       {open === "fix" && <Fix what={i.title} onFix={fix} onClose={() => setOpen(undefined)} />}
       {open === "history" && <Dialog read title={`History of ${i.title}`} onClose={() => setOpen(undefined)}><Log entries={m.history} /></Dialog>}
-      {adding && <AddMovie pick={adding} profile={set.data?.profile ?? m.profile} go={go} onClose={() => { setAdding(undefined); void related.reload(); }} />}
+      {adding && (manage ? <AddMovie pick={adding} profile={set.data?.profile ?? m.profile} go={go} onClose={() => { setAdding(undefined); void related.reload(); }} /> : <Ask kind="movie" pick={adding} go={go} onClose={() => setAdding(undefined)} />)}
       {completing && <AddAll name={more!.collection} movies={lacking} profile={set.data?.profile ?? m.profile} onClose={() => { setCompleting(false); void related.reload(); }} />}
       {use && <Confirm title={use.service ? "Use this release?" : "Try this release?"} text={`${use.service ? "" : `Cachearr will add it to ${use.untried} to find out whether it's cached. `}${use.title}${use.reason ? `. Cachearr turned it down: ${use.reason}` : ""} The current file stays until the new one has been read successfully.`} action={use.service ? "Use this release" : "Try this release"} plain
         onConfirm={() => search(use.hash)} onClose={() => setUse(undefined)} />}

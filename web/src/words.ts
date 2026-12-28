@@ -134,9 +134,33 @@ export const words: Record<string, (e: Activity) => string> = {
   "health.recovered": () => "started automatic repairs again, because the files can be read",
   "health.resumed": () => "started automatic repairs again",
   "release.allowed": (e) => `allowed a release again: ${e.subject}`,
+  "movie.not_found": (e) => `found nothing for ${e.subject} after several searches. ${e.detail}`,
+  "show.not_found": (e) => `found nothing for ${e.detail} of ${e.subject} after several searches`,
+  "movie.repair_failed": (e) => `found no replacement for the broken file of ${e.subject} yet. ${e.detail}`,
+  "show.repair_failed": (e) => `found no replacement for ${e.detail} of ${e.subject} yet`,
+  "release.blocked": (e) => `blocked the release ${e.subject}: ${e.detail}`,
+  "request.created": (e) => `requested ${e.subject}`,
+  "request.approved": (e) => `approved a request for ${e.subject}`,
+  "request.declined": (e) => `declined a request for ${e.subject}${e.detail && `: ${e.detail}`}`,
+  "request.withdrawn": (e) => `took back a request for ${e.subject}`,
+  "user.requests_changed": (e) => `changed the request settings of ${person(e.subject, e.subjectName)}`,
+  "integration.expiring": (e) => `found that the plan for ${e.subject} ends soon. ${e.detail}`,
+  "integration.notices_changed": (e) => `changed what ${e.subject} sends`,
+  "settings.requests_changed": () => "changed the request settings",
+  "settings.address_changed": (e) => (e.detail ? `set Cachearr's address to ${e.detail}` : "removed Cachearr's address"),
   "settings.health_changed": () => "changed the file check settings",
   "settings.appearance_changed": () => "changed the default appearance",
 };
+
+// How a request is getting on, and the color for it.
+export function requestState(r: { status: string; state: string; kind: string; decidedBy: string }): [string, string] {
+  if (r.status === "pending") return ["Waiting for approval", "warning"];
+  if (r.status === "declined") return [`Declined by ${r.decidedBy}.`, "error"];
+  if (r.state === "ready") return [r.kind === "show" ? "Episodes are ready to watch" : "Ready to watch", "ok"];
+  if (r.state === "waiting") return ["Approved, not released yet", "unknown"];
+  if (r.state === "removed") return ["Approved, but no longer in the library", "unknown"];
+  return ["Approved, looking for it", "accent"];
+}
 
 // What a show has and lacks, for its card in the list: a line for the episodes, and one for the specials if any are wanted.
 export function counts(s: { working: boolean; ready: number; missing: number; specialsReady: number; specialsMissing: number; broken: number; next: unknown }): [string, string][] {

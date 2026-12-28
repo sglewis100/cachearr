@@ -132,7 +132,7 @@ func (o *Options) allowed(t time.Time) time.Time {
 
 func (o *Options) due(now time.Time) time.Time {
 	if o.Digest {
-		return next(now, o.At)
+		return next(now.Add(time.Second), o.At) // what misses today's goes in tomorrow's
 	}
 	return o.allowed(now.Add(gather))
 }

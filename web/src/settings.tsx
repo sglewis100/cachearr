@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, useApi, type LibrarySettings } from "./api";
+import { RequestSettings } from "./requests";
 import { Quality } from "./movies";
 import { Profiles } from "./profiles";
 import { Choice, Input, Problem, useAction } from "./ui";
@@ -33,6 +34,29 @@ export function Settings() {
         </form>
       </section>
       <Profiles />
+      <RequestSettings />
+      <Address />
     </>
+  );
+}
+
+// Where people open Cachearr, so messages can link to it.
+function Address() {
+  const { data, error } = useApi<{ address: string }>("/api/settings/address");
+  const [address, setAddress] = useState<string>();
+  const [saved, setSaved] = useState(false);
+  const act = useAction();
+  const value = address ?? data?.address;
+  return (
+    <section>
+      <h2>Links in notifications</h2>
+      {error && <Problem>{error}</Problem>}
+      {value !== undefined && <form className="narrow" noValidate onSubmit={act.submit(async () => { setAddress((await api<{ address: string }>("PUT", "/api/settings/address", { address: value })).address); setSaved(true); })}>
+        <Input label="Cachearr's address" value={value} onChange={(v) => { setAddress(v); setSaved(false); }} error={act.fields.address} help={<>What people type to open Cachearr, such as https://cachearr.example.com. Leave it empty for messages without links.{!value && <> This page is open at {location.origin}.</>}</>} />
+        {act.error && <Problem>{act.error}</Problem>}
+        <button type="submit" className="primary" disabled={act.busy}>Save</button>
+        <p role="status" className="muted">{saved && "Saved."}</p>
+      </form>}
+    </section>
   );
 }

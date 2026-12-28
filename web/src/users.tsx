@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { api, useApi, type Role, type User } from "./api";
+import { api, ApiError, useApi, type Role, type User } from "./api";
 import { person } from "./words";
 import { Check, Choice, Confirm, Dialog, Input, Problem, useAction } from "./ui";
 
@@ -43,10 +43,18 @@ function UserForm({ user, self, roles, onClose, onSaved }: { user?: User; self: 
   const [role, setRole] = useState(user?.role ?? "limited");
   const [active, setActive] = useState(!user?.disabled);
   const [reset, setReset] = useState(false);
+  const start = user?.requestLimit ?? -1;
+  const [allowed, setAllowed] = useState(start < 0 ? "usual" : start ? "own" : "any");
+  const [limit, setLimit] = useState(start > 0 ? String(start) : "");
+  const [auto, setAuto] = useState(user?.autoApprove ?? false);
+  const asks = roles.find((r) => r.id === role)?.permissions, limited = !!asks?.includes("requests.create") && !asks.includes("requests.auto_approve");
+  const own = Math.trunc(Number(limit));
   const act = useAction();
   const save = async () => {
-    if (user) await api("PATCH", `/api/users/${user.id}`, { name, email, role, disabled: !active, ...(password ? { password } : {}), ...(reset ? { resetTwoFactor: true } : {}) });
-    else await api("POST", "/api/users", { username, name, email, password, role });
+    if (limited && allowed === "own" && !(own >= 1 && own <= 1000)) throw new ApiError("", 422, { requestLimit: "Enter a number from 1 to 1000." });
+    const requests = limited ? { requestLimit: allowed === "usual" ? -1 : allowed === "any" ? 0 : own, autoApprove: auto } : {};
+    if (user) await api("PATCH", `/api/users/${user.id}`, { ...requests, name, email, role, disabled: !active, ...(password ? { password } : {}), ...(reset ? { resetTwoFactor: true } : {}) });
+    else await api("POST", "/api/users", { ...requests, username, name, email, password, role });
     onSaved();
   };
   return (
@@ -54,11 +62,16 @@ function UserForm({ user, self, roles, onClose, onSaved }: { user?: User; self: 
       <form noValidate onSubmit={act.submit(save)}>
         {!user && <Input label="Username" value={username} onChange={setUsername} error={act.fields.username} autoFocus />}
         <Input label="Name" value={name} onChange={setName} error={act.fields.name} help="Optional. Shown with the username in the activity log." />
-        <Input label="Email address" type="email" value={email} onChange={setEmail} error={act.fields.email} help="Optional. For notifications, once Cachearr can send them." />
+        <Input label="Email address" type="email" value={email} onChange={setEmail} error={act.fields.email} help="Optional. For notifications about their requests." />
         {!self && <Input label={user ? "New password" : "Password"} type="password" autoComplete="new-password" value={password} onChange={setPassword} error={act.fields.password}
           help={user ? "Leave blank to keep the current one. A new password signs them out everywhere." : "At least 10 characters."} />}
         <Choice label="Role" value={role} onChange={setRole} error={act.fields.role} options={roles.map((r) => ({ value: r.id, label: r.name }))} />
         <p className="help">{about[role]}</p>
+        {limited && <>
+          <Choice label="Requests a week" value={allowed} onChange={setAllowed} options={[{ value: "usual", label: "The usual number, from Settings" }, { value: "own", label: "A number of their own" }, { value: "any", label: "Any number" }]} />
+          {allowed === "own" && <Input label="How many a week" type="number" value={limit} onChange={setLimit} error={act.fields.requestLimit} />}
+          <Check label="Approve their requests automatically" checked={auto} onChange={setAuto} />
+        </>}
         {user && !self && <Check label="Can sign in" checked={active} onChange={setActive} />}
         {user?.twoFactor && !self && <><Check label="Turn off two-step sign-in" checked={reset} onChange={setReset} /><p className="help">For someone who has lost their app and recovery keys. They'll be signed out, and can turn it on again.</p></>}
         {act.error && <Problem>{act.error}</Problem>}

@@ -2,10 +2,13 @@
 package main
 
 import (
+	"encoding/json"
+	"io"
 	"log"
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 
 	"cachearr/internal/fake"
 )
@@ -26,5 +29,18 @@ func main() {
 		{Title: "Open.Show.S01.720p.WEB-DL.H264-SPARE", Hash: strings.Repeat("5", 40), Size: 3e9, RD: true, Files: []string{"Open.Show.S01E01.mkv", "Open.Show.S01E02.mkv", "Open.Show.S01E03.mkv"}},
 		{Title: "Open.Show.S02E01.720p.HDTV.x264-FAST", Hash: strings.Repeat("9", 40), Size: 5e8, Cached: true},
 	}}
-	log.Fatal(http.ListenAndServe(":9000", w.Handler()))
+	// A place to send webhook notifications: POST to /caught, and GET it to read them back.
+	var mu sync.Mutex
+	caught := []json.RawMessage{}
+	mux := http.NewServeMux()
+	mux.Handle("/", w.Handler())
+	mux.HandleFunc("/caught", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if b, err := io.ReadAll(io.LimitReader(r.Body, 1<<20)); err == nil && r.Method == http.MethodPost && json.Valid(b) {
+			caught = append(caught, b)
+		}
+		json.NewEncoder(w).Encode(caught)
+	})
+	log.Fatal(http.ListenAndServe(":9000", mux))
 }

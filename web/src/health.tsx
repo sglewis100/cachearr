@@ -73,7 +73,7 @@ function Copies({ files, me, reload }: { files: Files; me: User; reload: () => P
     <section>
       <h2>Backup copies</h2>
       <p className="muted">A backup is a second copy on another debrid service. Your media server doesn't see it. When a file breaks, its backup takes over without a search.</p>
-      {off ? <p>Backups are off. Copies that exist are still used.</p> : !b.possible ? <p>Backups need at least two debrid services that Decypharr can add to. Connect another one under Services.</p> : null}
+      {off ? <p>Backups are off. Copies that exist are still used.</p> : !b.possible ? <p>Backups need at least two debrid services that a mount can add to. Connect another one under Services.</p> : null}
       {(b.possible || b.covered > 0) && <ul className="rows">
         <li>Movies and episodes with a backup<strong>{b.covered} of {b.files}</strong></li>
         {b.services.map((s) => <li key={s.name}>Backups on {s.name}<strong>{s.count}</strong></li>)}
@@ -86,7 +86,7 @@ function Copies({ files, me, reload }: { files: Files; me: User; reload: () => P
         </div>
         {act.error && <Problem>{act.error}</Problem>}
         {b.trouble.length > 0 && <p className="muted">From the latest searches: {b.trouble.join(" ")}</p>}
-        {b.shared.length > 1 && <p className="muted">{listed(b.shared)} share one Decypharr, which can hold a release only once. So backups there are different releases, and their quality or subtitles can differ. With one Decypharr per service, a backup can be the same release.</p>}
+        {b.shared.length > 1 && <p className="muted">{listed(b.shared)} share one mount, which can hold a release only once. So backups there are different releases, and their quality or subtitles can differ. With one mount for each service, a backup can be the same release.</p>}
       </>}
     </section>
   );

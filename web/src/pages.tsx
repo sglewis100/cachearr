@@ -2,6 +2,8 @@ import { useState } from "react";
 import { api, message, useApi, type Activity as Item, type LibrarySettings, type Integration, type Status, type User } from "./api";
 import { skins, type Appearance, type Colors, type Mode } from "./skins";
 import { TwoFactor } from "./twofactor";
+import { MyNotices } from "./notices";
+import { usePending } from "./requests";
 import { can, date, SetupNote } from "./movies";
 import { code, type Listed } from "./shows";
 import { Paused, type Files } from "./health";
@@ -61,12 +63,13 @@ export function Home({ me, go }: { me: User; go: (p: string) => void }) {
   const sum = (f: (s: Listed) => number) => shows.data?.reduce((n, s) => n + f(s), 0) ?? 0;
   const coming = shows.data?.flatMap((s) => (s.next ? [{ ...s.next, id: s.id, show: s.info.title }] : [])).sort((a, b) => a.airAt - b.airAt).slice(0, 8) ?? [];
   const n = (s: string[]) => movies.data?.filter((m) => s.includes(m.status)).length ?? 0;
-  const admin = can(me, "integrations.manage");
+  const admin = can(me, "integrations.manage"), pending = usePending(me);
   return (
     <>
       <header className="head"><div><h1>Home</h1></div></header>
       {admin && set.data?.missing && <SetupNote me={me} missing={set.data.missing} go={go} />}
       {can(me, "library.manage") && <FileAlert me={me} go={go} />}
+      {pending > 0 && <section className="setup"><h2>{pending === 1 ? "1 request is waiting" : `${pending} requests are waiting`}</h2><button onClick={() => go("/requests")}>Open requests</button></section>}
       {movies.error && <Problem>{movies.error}</Problem>}
       {movies.data && (movies.data.length > 0 || !admin) && (
         <section>
@@ -198,7 +201,7 @@ export function Personal({ me, status, onMe, onStatus }: { me: User; status: Sta
         <h2>About you</h2>
         <form className="narrow" noValidate onSubmit={about.submit(async () => { setKept(false); const u = await api<User>("PUT", "/api/me/details", { name, email }); onMe(u); setName(u.name); setEmail(u.email); setKept(true); })}>
           <Input label="Name" value={name} onChange={(v) => { setName(v); setKept(false); }} autoComplete="name" error={about.fields.name} help={`Optional. Shown with your username, ${me.username}, in the activity log.`} />
-          <Input label="Email address" type="email" value={email} onChange={(v) => { setEmail(v); setKept(false); }} autoComplete="email" error={about.fields.email} help="Optional. For notifications, once Cachearr can send them. Only you and admins can see it." />
+          <Input label="Email address" type="email" value={email} onChange={(v) => { setEmail(v); setKept(false); }} autoComplete="email" error={about.fields.email} help="Optional. For the notifications below. Only you and admins can see it." />
           {about.error && <Problem>{about.error}</Problem>}
           <button type="submit" disabled={about.busy}>Save</button>
           <p role="status">{kept && "Saved."}</p>
@@ -211,6 +214,7 @@ export function Personal({ me, status, onMe, onStatus }: { me: User; status: Sta
         {(me.mode || me.skin) && <button onClick={() => pick({ mode: "", skin: "" })}>Use the default</button>}
       </section>
       {me.permissions?.includes("system.manage") && <section><h2>Default for everyone</h2><p className="muted">Used on the sign-in page, and for people who haven't chosen their own.</p><AppearancePicker legend="Default appearance" value={status.appearance} onChange={pickDefault} /></section>}
+      <MyNotices me={me} />
       <TwoFactor me={me} onMe={onMe} />
       <section>
         <h2>Password</h2>
