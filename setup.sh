@@ -651,7 +651,8 @@ for type in $new; do
   if [ "$type" = decypharr ]; then
     first=1
     for d in $debrid; do
-      if [ -n "$first" ]; then add decypharr decypharr Decypharr; first=''; else add decypharr "decypharr-$d" "Decypharr for $(label "$d")"; fi
+      if [ "$d" = "$debrid" ]; then add decypharr decypharr Decypharr # the only one
+      elif [ -n "$first" ]; then add decypharr decypharr "Decypharr for $(label "$d")"; first=''; else add decypharr "decypharr-$d" "Decypharr for $(label "$d")"; fi
     done
   else
     add "$type" "$(field "$type" 3)" "$(field "$type" 2)"
