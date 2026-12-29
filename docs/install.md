@@ -1,8 +1,183 @@
 # Install Cachearr
 
-These steps start from nothing and end with a movie playing. You need a Linux server with Docker and Docker Compose, and an account with TorBox, Real-Debrid or AllDebrid. Real-Debrid and AllDebrid are for personal use and don't allow dedicated, VPS or cloud servers.
+These steps start from nothing and end with a movie playing. You don't need to know Docker. Whenever something should appear on your screen, this page says what.
 
-## The four folders
+1. [Get ready](#1-get-ready)
+2. [Open a terminal on your server](#2-open-a-terminal-on-your-server)
+3. [Run the setup script](#3-run-the-setup-script)
+4. [Start it and create your account](#4-start-it-and-create-your-account)
+5. [Follow the setup wizard](#5-follow-the-setup-wizard)
+6. [Try it](#6-try-it)
+
+Stuck? See [If something doesn't work](#if-something-doesnt-work).
+
+## 1. Get ready
+
+| You need | Where to get it |
+|---|---|
+| A Linux server that stays on, such as a mini PC with Ubuntu or Debian | At home. Real-Debrid and AllDebrid are for personal use and don't allow dedicated, VPS or cloud servers |
+| Docker, which runs Cachearr and the programs around it | [Install Docker](https://docs.docker.com/engine/install/), and choose your Linux version there. Docker Compose comes with it |
+| A debrid account. One is enough | [TorBox](https://torbox.app), [Real-Debrid](https://real-debrid.com) or [AllDebrid](https://alldebrid.com) |
+| A TMDB account, for titles and posters. It's free | [Sign up at TMDB](https://www.themoviedb.org/signup) |
+| At least one indexer, which is a site that lists releases | You choose from Prowlarr's list in step 5 |
+| A media server. You can add one now or use yours | Plex, Jellyfin, Emby or Silo |
+
+**Some words you'll see:**
+
+- A **container** is a program that Docker runs, kept apart from the rest of your server. Cachearr is one, and so is Prowlarr.
+- A **mount** is a folder that shows the files in your debrid account as if they were on your server. Decypharr makes it.
+- A **port** is the number after the colon in an address, such as `8484` in `http://192.168.1.50:8484`. It says which program you want.
+- An **API key** is a long password that lets one program use another. You copy it from one page and paste it into another.
+
+## 2. Open a terminal on your server
+
+A terminal is a window where you type commands. If your server has a screen, open the Terminal app there. From another computer, open Terminal (Mac or Linux) or PowerShell (Windows), and type this with your own username and your server's address:
+
+```bash
+ssh you@192.168.1.50
+```
+
+Enter your password when it asks. Nothing shows while you type it, which is normal.
+
+Now check that Docker is ready:
+
+```bash
+docker ps
+```
+
+You should see a line that starts with `CONTAINER ID`. If you see something else:
+
+| You see | Do this |
+|---|---|
+| `command not found` | [Install Docker](https://docs.docker.com/engine/install/) first |
+| `permission denied` | Run `sudo usermod -aG docker $USER`, then sign out of the server and back in |
+
+## 3. Run the setup script
+
+Paste this line and press Enter. It downloads the script, and shows nothing if it worked:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/sglewis100/cachearr/main/setup.sh -o setup.sh
+```
+
+Then start it, as the user who should own the files:
+
+```bash
+bash setup.sh
+```
+
+It asks one question at a time. **If you're not sure, press Enter.** That picks the answer in [brackets], which suits most people. Nothing is written until you say yes at the end.
+
+### What it asks
+
+| Question | What to answer |
+|---|---|
+| Where should the compose file go? | Press Enter for `/srv/cachearr`. The folder holds the file that tells Docker what to run |
+| Will you be using Decypharr, Prowlarr, and so on? | One question for each program. See below |
+| Which debrid services do you have? | The numbers of yours, such as `1` for TorBox, or `1 2` for two of them |
+| One Decypharr or one for each? | It asks this only if you chose several. One is simpler. One for each makes better backup copies. You can [change it later](guide.md#one-decypharr-or-several) |
+| Folders on this server | Press Enter for each. If you have a second disk, put the backup folder there |
+| User, group and time zone | Press Enter. They're already filled in for you |
+| Graphics chip | Press Enter. It asks only if your server has one |
+| Ports | Press Enter. It has already looked for free ones |
+| Write them? | Press Enter to say yes, or `n` to stop without changing anything |
+
+For each program you can choose:
+
+1. **Yes, and it's already installed.** The script looks at its container and says which lines to add or change. It never changes the container itself.
+2. **Yes, add it to the compose file.** The script adds it with the right settings.
+3. **No.**
+
+It knows Decypharr, rdt-client, TorBox WebDAV, Prowlarr, Jackett, Byparr, NZBHydra2, Rats Search, Plex, Jellyfin, Emby, Silo, Bazarr, ntfy and Apprise. **Starting from nothing?** Enter gives you Decypharr, Prowlarr and Byparr, which is a good start. Answer `2` for the media server you want.
+
+At the end it may ask for your password, because it creates folders that need it.
+
+You now have three files in `/srv/cachearr`: `compose.yaml`, `.env` with your answers, and `next-steps.txt` with every address you need in step 5. To change your answers, run the script again. It keeps a copy of the old files.
+
+Prefer to do it by hand? See [Install by hand](#install-by-hand).
+
+### While this repository is private
+
+Two things need a sign-in for now, and only people with access to the repository can do them:
+
+1. **The script.** The `curl` line above gives a 404 error. Open [setup.sh](../setup.sh) on GitHub, choose **Download raw file**, and copy it to your server. From a Mac or Linux computer, for example: `scp setup.sh you@192.168.1.50:`
+2. **Cachearr's image.** Create a [personal access token (classic)](https://github.com/settings/tokens/new?scopes=read:packages&description=Cachearr%20image) with only `read:packages`. Then run this on the server **before** you start Cachearr. Enter your GitHub username, and paste the token when it asks for a password:
+
+```bash
+docker login ghcr.io
+```
+
+You should see `Login Succeeded`.
+
+## 4. Start it and create your account
+
+Read what the script printed. **If it lists something to do first,** such as lines to add to a container you already have, do that. It's also saved in `next-steps.txt`.
+
+If nothing has to be done first, the script asks **Start it now**. Press Enter. Otherwise, start it yourself:
+
+```bash
+cd /srv/cachearr
+```
+
+```bash
+docker compose up -d
+```
+
+The first start downloads a few programs, so it can take some minutes. At the end, each one says `Started`.
+
+Now open Cachearr in a browser. The script shows the address, such as `http://192.168.1.50:8484`. **Create the admin account right away.** Until then, anyone who can reach the page can create it.
+
+## 5. Follow the setup wizard
+
+After you create the account, the wizard opens by itself. It has a step for each part, tells you where to click and which key to copy, and checks every connection.
+
+<img src="images/wizard.webp" alt="The setup wizard: steps on the left, and two debrid services marked Working">
+
+| Step | What you do |
+|---|---|
+| Debrid services | Paste the API key from your debrid account |
+| Mounts | Open Decypharr in another tab, go through its short setup, and copy its API token to Cachearr |
+| Indexers | Open Prowlarr in another tab, add the indexers you want, and copy its API key to Cachearr |
+| Titles and artwork | Paste your TMDB API key |
+| Library folders | Press **Save and continue**. The folders are already filled in |
+| Media servers | Connect Plex, Jellyfin, Emby or Silo. Cachearr also warns you about settings that use up your bandwidth |
+| Quality | Choose what you want for new titles, such as 1080p or 4K |
+| Test title | Add a movie to see that it all works |
+
+> [!TIP]
+> **Two kinds of addresses.** In your browser, you open Prowlarr at `http://192.168.1.50:9696`. But programs find each other by name, so in Cachearr you enter `http://prowlarr:9696`. `next-steps.txt` lists both.
+
+You can leave the wizard and continue later, or open it again from Settings. [Set up each service](services.md) has the same instructions on one page.
+
+> [!WARNING]
+> **Before you add a library to a media server, turn off everything that reads whole files:** preview thumbnails, chapter images, and intro and credits detection. Your debrid service has to send every one of those files. For a whole library that's terabytes, and it can get your account limited.
+
+In your media server, add `/library/movies` as a movie library and `/library/shows` as a TV library. Don't add `/mounts`: it would show everything in your account.
+
+## 6. Try it
+
+In Cachearr, choose **Movies**, then **Add movie**, and pick one that's out to stream or buy. It should go from searching to **Ready to watch** in under a minute if it's cached. Then play it in your media server.
+
+That's it. Next, you may want to [bring your titles over from Sonarr and Radarr](guide.md#moving-from-sonarr-and-radarr), [turn on backups](guide.md#backups-of-cachearr), or [invite people to request titles](guide.md#requests).
+
+## If something doesn't work
+
+Run commands that start with `docker compose` in Cachearr's folder: type `cd /srv/cachearr` first.
+
+| What you see | What to check |
+|---|---|
+| Cachearr's page doesn't open | Wait half a minute and reload. Then run `docker compose ps`: each line should say `Up`. If Cachearr's doesn't, `docker compose logs cachearr` says why |
+| `denied` or `unauthorized` when it starts | The image is private for now. See [While this repository is private](#while-this-repository-is-private) |
+| `curl` shows `404` | The same: the repository is private for now |
+| Decypharr's mount folder is empty | `docker compose logs decypharr`, and that `/dev/fuse` exists on the server. `mount failed: Permission denied` usually means its mount path isn't under `/mnt`: use `/mnt/mounts/torbox` in Decypharr and `/mounts/torbox` everywhere else |
+| Cachearr can't write to a folder | The folder's owner, and `PUID` and `PGID` in `.env` |
+| It's ready in Cachearr but doesn't play | The two `volumes` lines on your media server, including `rslave`. See [the folders](#how-the-folders-work) |
+| Prowlarr or Bazarr doesn't accept the name in the address | Add its container name, such as `prowlarr`, to the allowed hosts in its Settings, General, then restart it |
+| Names like `decypharr` can't be found | Both containers must be on the same Docker network |
+
+## How the folders work
+
+The setup script takes care of this. It's good to know if you change something later, or already run a media server.
 
 | On your server | In the containers | What it holds | Who needs it |
 |---|---|---|---|
@@ -13,64 +188,9 @@ These steps start from nothing and end with a movie playing. You need a Linux se
 
 The folders on your server can be anywhere. **The `/library` and `/mounts` paths inside the containers must be the same everywhere.** Only what creates a mount, such as Decypharr, sees the mounts folder as `/mnt/mounts`, because Ubuntu doesn't allow new mounts outside `/mnt`. Each link in `/library` holds the full path of its file in `/mounts`, and your media server follows that path by itself. If its paths differ, titles show up but don't play.
 
-## 1. Run the setup script
-
-[setup.sh](../setup.sh) asks about each service: Decypharr, rdt-client, Prowlarr, Jackett, Byparr, NZBHydra2, Rats Search, Plex, Jellyfin, Emby, Silo, Bazarr and more. For each one you choose:
-
-1. **Yes, and it's already installed.** The script looks at its container and says which volumes to add or change. It never changes the container itself.
-2. **Yes, add it to the compose file.** The script writes it with the right paths.
-3. **No.**
-
-Copy `setup.sh` to your server and run it as the user who should own the files:
-
-```bash
-bash setup.sh
-```
-
-It suggests free ports and folders, and writes nothing until you confirm at the end. You get `compose.yaml`, `.env`, and `next-steps.txt` with what's left to do and the addresses to enter in Cachearr. If Cachearr's folder has a compose file made by the script, run it again to change your choices. It keeps a copy of the old files.
-
-Prefer to do it by hand? See [Install by hand](#install-by-hand).
-
-### While this repository is private
-
-GitHub asks for a sign-in before it gives out the image. Create a [personal access token (classic)](https://github.com/settings/tokens/new?scopes=read:packages&description=Cachearr%20image) with only `read:packages`, then sign in on the server with your GitHub username. Paste the token when it asks for a password.
-
-```bash
-docker login ghcr.io
-```
-
-## 2. Start it
-
-Follow `next-steps.txt`. Then run this in Cachearr's folder:
-
-```bash
-docker compose up -d
-```
-
-Open Cachearr at `http://your-server:8484` and **create the admin account right away**. Until then, anyone who can reach the page can create it.
-
-## 3. Follow the setup wizard
-
-It goes through your debrid services, mounts, indexers, TMDB, library folders and media servers, with instructions for each. It checks every connection, and reads your media servers' settings to warn about the ones that use up your bandwidth. You can leave and continue later, or open it again from Settings.
-
-[Set up each service](services.md) has the same instructions.
-
-> [!WARNING]
-> **Before you add a library to a media server, turn off everything that reads whole files:** preview thumbnails, chapter images, and intro and credits detection. Your debrid service has to send every one of those files. For a whole library that's terabytes, and it can get your account limited.
-
-## 4. Try it
-
-Add a movie in Cachearr. It should go from searching to ready in under a minute if it's cached, then play in your media server.
-
-| What you see | What to check |
-|---|---|
-| Decypharr's mount folder is empty | `docker compose logs decypharr`, and that `/dev/fuse` exists on the server. `mount failed: Permission denied` usually means its mount path isn't under `/mnt`: use `/mnt/mounts/torbox` in Decypharr and `/mounts/torbox` everywhere else |
-| Cachearr can't write to a folder | The folder's owner, and `PUID` and `PGID` in `.env` |
-| It's ready in Cachearr but doesn't play | The two `volumes` lines on your media server, including `rslave` |
-| Prowlarr or Bazarr doesn't accept the name in the address | Add its container name, such as `prowlarr`, to the allowed hosts in its Settings, General, then restart it |
-| Names like `decypharr` can't be found | Both containers must be on the same Docker network |
-
 ## Install by hand
+
+This does what the setup script does, for people who prefer to write the files themselves.
 
 1. Create the four folders, and `cachearr`, `prowlarr` and `decypharr` in `/srv/config`. They must belong to the user in `.env`. If Docker has to create them, they belong to root and Cachearr can't write there. Create `/srv/cachearr` for the next two files.
 2. Save [compose.stack.example.yaml](../compose.stack.example.yaml) as `compose.yaml` and [.env.example](../.env.example) as `.env`. If you already run Prowlarr and Decypharr, use [compose.example.yaml](../compose.example.yaml) instead, and set `MOUNTS` to the folder one level above your mounts.
@@ -91,9 +211,17 @@ See [Reverse proxy](reverse-proxy.md). Don't open port 8484 to the internet dire
 
 ## Update
 
+Go to Cachearr's folder, then get the new version and restart:
+
+```bash
+cd /srv/cachearr
+```
+
 ```bash
 docker compose pull && docker compose up -d
 ```
+
+Your library, users and settings stay as they are. The version is shown at the bottom of the menu.
 
 Everything is kept in `/srv/config/cachearr`. Back up the whole folder, or use App Backups in Cachearr with `/backup`. `secret.key` unlocks your saved API keys, and without it they have to be entered again.
 
@@ -109,7 +237,11 @@ services:
 
 ## Start over
 
-This removes the containers. Your debrid account isn't changed.
+This removes the containers in Cachearr's folder. Your debrid account isn't changed.
+
+```bash
+cd /srv/cachearr
+```
 
 ```bash
 docker compose down

@@ -286,8 +286,14 @@ matching() {
       for (j = 1; j <= k; j++) if ($1 != "" && ($5 == dir) == (mine != "") && (i == w[j] || $1 == w[j])) { print $1; next } }'
 }
 
+# The address other devices at home use for this server.
+host=$( (ip -4 route get 1.1.1.1 2>/dev/null || true) | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -1)
+host=${host:-your-server}
+
 title "Set up Cachearr"
-say "This asks about each service, then writes a compose.yaml. Press Enter for the answer in [brackets]."
+say "This asks which services you use, then writes the file that tells Docker what to run."
+say "Not sure about a question? Press Enter: that picks the answer in [brackets], which suits most people."
+say "Nothing is written until you say yes at the end, and you can run this again to change your answers."
 say "Containers you already have are only looked at. Nothing about them is changed."
 
 title "Where should the compose file go?"
@@ -634,7 +640,7 @@ add() { # add type service "Name"
   if [ "$usual" != 0 ]; then
     choose_port "$name" "$usual"
     text=$(printf '%s\n' "$text" | sed "s#- \"$usual:#- \"$port:#")
-    pages="$pages$name|http://your-server:$port"$'\n'
+    pages="$pages$name|http://$host:$port"$'\n'
   fi
   if [ -n "$gpu" ]; then case $type in plex | jellyfin | emby | silo) text=$(printf '%s\n' "$text" | sed 's#^    restart:#    devices: [/dev/dri:/dev/dri]\n&#') ;; esac; fi
   # Byparr and what uses it need a network in common.
@@ -803,7 +809,8 @@ need() {
   title "Start it"
   say "While Cachearr's image is private, sign in to GitHub first: docker login ghcr.io"
   say "   cd $dir && docker compose up -d"
-  say "Then open http://your-server:$CACHEARR_PORT and create the admin account right away. The setup wizard takes it from there."
+  say "Then open http://$host:$CACHEARR_PORT in a browser and create the admin account right away. The setup wizard takes it from there."
+  if [ "$host" = your-server ]; then say "In place of your-server, use this server's name or IP address."; fi
 
   if [ -n "$pages" ]; then
     title "Where to open the new services"
@@ -834,3 +841,19 @@ sleep 0.2 # for the copy to finish
 if [ "$(id -u)" = 0 ]; then chown "$PUID:$PGID" "$notes"; fi
 say
 say "This is also saved in $notes"
+
+# Only if nothing has to be done first.
+if ! has_new torbox_mount && ! { has_new plex && [ -z "$claim" ]; }; then
+  say
+  if yes_no "Start it now" y; then
+    if (cd "$dir" && docker compose up -d); then
+      say
+      say "${g}It's running.$n Open http://$host:$CACHEARR_PORT in a browser and create the admin account. If the page doesn't open yet, wait a few seconds and reload it."
+    else
+      say
+      say "${y}It didn't start.$n Your answers are saved, so there's no need to run this script again."
+      say "If it says denied or unauthorized, sign in to GitHub: docker login ghcr.io"
+      say "Then try again: cd $dir && docker compose up -d"
+    fi
+  fi
+fi

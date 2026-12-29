@@ -1,47 +1,144 @@
-# Cachearr
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/logo-dark.svg">
+    <img src="docs/images/logo-light.svg" alt="" width="72">
+  </picture>
+</p>
 
-Finds, links and looks after movies and TV that are already cached on your debrid services.
+<h1 align="center">Cachearr</h1>
 
-**Status: early development.** Today it handles movies and TV shows that are cached on TorBox, Real-Debrid or AllDebrid: it searches your indexers, scores the results, links the best one through your mount and tells your media server. It checks files regularly, replaces broken ones and keeps backup copies. People can request titles, and you can be notified by email, chat or push. It never starts a download on purpose: only releases that are already cached are used.
+<p align="center">Your movies and TV shows, ready to play from your debrid service.<br>Cachearr finds them, links them and keeps them working.</p>
 
-Real-Debrid and AllDebrid can't say what they have cached, so Cachearr tries the best few releases there and leaves the rest for later searches. A mount does the adding (see [Services](#services)). With Decypharr, each debrid service must also be set up there, and its name entered in Cachearr's Decypharr settings. Both are for personal use and don't allow dedicated, VPS or cloud servers.
+<p align="center">
+  <a href="#install"><b>Install</b></a> ·
+  <a href="#a-look-around">Screenshots</a> ·
+  <a href="docs/guide.md">User guide</a> ·
+  <a href="docs/install.md#if-something-doesnt-work">Help</a>
+</p>
 
-## Run it
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/movies-dark.webp">
+  <img src="docs/images/movies-light.webp" alt="The Movies page: posters of the movies in the library, each marked Ready to watch">
+</picture>
 
-**[Install Cachearr](docs/install.md)** goes from nothing to a movie playing: Cachearr, Decypharr, Prowlarr and your media server, with every folder and setting.
+**Status: early development.** It's used every day on a real server, but [some services have been tested less than others](#what-it-works-with).
 
-| Guide or file | For |
-|---|---|
-| [setup.sh](setup.sh) | Asks which services you use and writes the compose file |
-| [docs/install.md](docs/install.md) | Every step, starting from nothing |
-| [docs/services.md](docs/services.md) | How to set up each service, and what to turn off in media servers |
-| [docs/reverse-proxy.md](docs/reverse-proxy.md) | nginx, SWAG, Nginx Proxy Manager, Traefik and Caddy |
-| [compose.stack.example.yaml](compose.stack.example.yaml) | Cachearr with Prowlarr and Decypharr |
-| [compose.example.yaml](compose.example.yaml) | Cachearr alone, if you already run the others |
+## What it does
 
-Every container uses the same paths, whatever the folders are called on your server. Links won't play if they differ, because each link stores the full path of its file.
+You choose a movie or show. Cachearr searches for a copy that TorBox, Real-Debrid or AllDebrid **already has**, so there's nothing to download and no disk to fill. It's usually ready to play in under a minute, in Plex, Jellyfin, Emby or Silo.
 
-| Inside the containers | What it holds |
-|---|---|
-| `/library/movies` | Cachearr's movie links, which your media server reads |
-| `/library/shows` | The same for TV shows |
-| `/mounts/torbox` | Decypharr's TorBox mount. Others go beside it, such as `/mounts/alldebrid` |
-| `/backup` | Backups of Cachearr itself |
+- **Picks a good release.** Each one gets a score for quality, size, sound and more, and you can see why.
+- **Follows your shows.** New episodes are added after they air.
+- **Keeps files working.** It checks them regularly and replaces broken ones. With two debrid services, a backup copy can take over.
+- **Finds better versions** later, without interrupting what you're watching.
+- **Takes requests** from family and friends, with your approval.
+- **Tells you what's new** by email or push, or in Discord, Slack, Telegram and many others.
+- **Moves you over** from Sonarr and Radarr, without touching your current files.
 
-| Setting | Default | |
-|---|---|---|
-| `CACHEARR_ADDR` | `:8484` | Address and port to listen on |
-| `CACHEARR_DATA` | `/data` | Folder for the database and key |
+It never starts a download on purpose, and it collects no usage data.
 
-Each user can turn on two-step sign-in under **My Profile**. If the only admin loses both their app and their recovery keys, turn it off from the server:
+### How it fits together
 
-```bash
-docker compose exec cachearr cachearr reset-two-factor <username>
+```mermaid
+flowchart LR
+  You([You choose a title]) --> C[Cachearr]
+  C -- searches --> P[Prowlarr]
+  C -- "what's cached?" --> D[(Debrid service)]
+  D -- files --> M[Decypharr]
+  C -- adds a link --> L[Library folder]
+  M --> S[Media server]
+  L --> S
+  S --> W([You press play])
 ```
 
-To reach Cachearr from outside, put it behind a [reverse proxy](docs/reverse-proxy.md).
+| Word | What it means |
+|---|---|
+| **Debrid service** | A paid account, such as TorBox, that stores files online and streams them to you |
+| **Cached** | The debrid service already has the file, so it plays right away |
+| **Indexer** | A site that lists releases. Prowlarr searches yours for Cachearr |
+| **Mount** | A folder on your server that shows the files in your debrid account. Decypharr makes it |
+| **Media server** | The app you watch with, such as Plex or Jellyfin |
 
-## Services
+## Install
+
+You don't need to know Docker or edit any files. A script asks what you use and does the rest.
+
+### 1. Get these ready
+
+- **A Linux server** that stays on, with [Docker](https://docs.docker.com/engine/install/) installed. It should be at home: Real-Debrid and AllDebrid don't allow rented servers.
+- **An account with [TorBox](https://torbox.app), [Real-Debrid](https://real-debrid.com) or [AllDebrid](https://alldebrid.com).** One is enough.
+- **A free [TMDB](https://www.themoviedb.org/signup) account**, which Cachearr uses for titles and posters.
+- **At least one indexer** to search. Prowlarr has a list to choose from.
+
+### 2. Run the setup script
+
+Open a terminal on your server, for example with `ssh you@your-server`. Paste this line and press Enter. It downloads the script:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/sglewis100/cachearr/main/setup.sh -o setup.sh
+```
+
+Then start it:
+
+```bash
+bash setup.sh
+```
+
+It asks one question at a time. **Not sure? Press Enter.** That picks the usual answer. Nothing is written until you say yes at the end, and it never changes containers you already have.
+
+> [!NOTE]
+> **While this repository is private,** the first line gives an error (404) and the image needs a sign-in. [Here's what to do instead](docs/install.md#while-this-repository-is-private).
+
+### 3. Open Cachearr
+
+When the script asks **Start it now**, press Enter. It then shows Cachearr's address, such as `http://192.168.1.50:8484`. Open it in a browser and create your account **right away**, because the first person to open the page becomes the admin.
+
+### 4. Follow the setup wizard
+
+It goes through your debrid service, Decypharr, Prowlarr, TMDB and media server one by one. Each step tells you what to click and where to find the key it needs, then checks that it works. You can stop and continue later.
+
+<img src="docs/images/wizard.webp" alt="The setup wizard: steps on the left, and two debrid services marked Working">
+
+> [!WARNING]
+> **Before you add a library to Plex, Jellyfin, Emby or Silo**, turn off preview thumbnails, chapter images, and intro and credits detection. They read every file from start to end, which can be terabytes and get your debrid account limited. The wizard shows where each setting is.
+
+### 5. Add a movie
+
+Choose **Movies**, then **Add movie**. When it says **Ready to watch**, press play in your media server.
+
+**Want more detail?** The [install guide](docs/install.md) explains every question the script asks, shows what you should see at each step, and helps [if something doesn't work](docs/install.md#if-something-doesnt-work). It also covers [installing by hand](docs/install.md#install-by-hand) and [updating](docs/install.md#update).
+
+## A look around
+
+**Every movie shows which file is in use, and why.** Score Facts lists where the points come from.
+
+<img src="docs/images/movie.webp" alt="A movie's page, with its details, the file in use, its backup copy and the Score Facts label">
+
+**Prefer another release?** Choose it yourself. Only ones that can play now are offered first.
+
+<img src="docs/images/results.webp" alt="Search results for a movie, each with its points, size and the service that has it cached">
+
+**Whole shows at once.** Get every season, only new episodes, or just the latest few.
+
+<img src="docs/images/show.webp" alt="A show's page, with 97 episodes ready across three seasons">
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/file-health.webp" alt="File Health: 266 linked files, all read successfully, each with a backup"><br><b>File Health</b> finds broken files before you do.</td>
+    <td width="50%"><img src="docs/images/requests.webp" alt="Requests: two movies and a show waiting for approval"><br><b>Requests</b> from people you share with.</td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src="docs/images/phone-movies.webp" alt="The Movies page on a phone" width="260">
+  &nbsp;&nbsp;
+  <img src="docs/images/phone-movie.webp" alt="A movie's page on a phone" width="260">
+  <br>It works on a phone too, in light or dark.
+</p>
+
+<sub>The screenshots show a demo library of freely licensed and public domain titles, with made-up releases. Titles and artwork are from TMDB, and episode lists from TVmaze.</sub>
+
+## What it works with
 
 | Kind | Choices |
 |---|---|
@@ -52,93 +149,33 @@ To reach Cachearr from outside, put it behind a [reverse proxy](docs/reverse-pro
 | Subtitles | Bazarr |
 | Notifications | Email, ntfy, webhooks, and Apprise for more than a hundred others such as Discord, Slack and Telegram |
 
-- **Indexers:** one is enough. If you add several, Cachearr searches them all at the same time and lists each torrent once. One that's down doesn't stop the rest. If Prowlarr already has your indexers, adding Jackett or NZBHydra2 with the same ones only makes more requests.
-- **[Rats Search](https://github.com/librats/rats-search)** collects torrents by joining the BitTorrent network itself, so others there see the address it runs from. Think about running it behind a VPN. It has no sign-in, and anyone who can reach its port can change or delete what it holds, so don't publish the port. It also shares its collection with others unless you turn off `databaseSharing`.
-- **Mounts** must be visible to Cachearr and your media server at the same path. Keep them all under `/mounts`, each in a folder of its own, and one volume covers them.
-- **Limits:** each debrid service can have a number of GB that Cachearr may add in 30 days (no limit unless you set one). TorBox also has a largest download, 200 GB unless you change it. A release over one service's limit can still come from another.
-- **Usenet** is off until you turn it on in the TorBox settings. It needs TorBox Pro, the TorBox WebDAV mount and a Usenet indexer in Prowlarr or NZBHydra2. Only releases TorBox already has are used.
-- **Your own Usenet provider** can be used too, through Decypharr, which streams releases instead of downloading them. Enter the provider in Decypharr, then add "Usenet via Decypharr" under Services. Cachearr uses it only when nothing suitable is cached, or by score alone if you choose that.
-- **Plex** should have "Empty trash automatically after every scan" turned off, or Plex can drop titles while a mount is briefly down and add them again later as new, without your collections and custom posters. With it off, titles you remove keep a trash can in Plex until you choose Empty Trash for that library.
-- **Bazarr** reads a library only from Radarr and Sonarr, so Cachearr answers in their place, read-only, at `/radarr` and `/sonarr`. Add Bazarr in Services, and the Subtitles page shows what to enter. Bazarr needs to see the library folders at the same paths and be able to write there. It follows one Radarr and one Sonarr, so if yours follows real ones, run a second Bazarr. When a video is replaced by another release or removed, its subtitles go too, so that Bazarr finds matching ones. Turn that off in the Bazarr settings if you add your own.
+One of each is enough, and notifications and subtitles are optional.
 
-So far, only Silo, Decypharr, Bazarr and the indexers have been used fully with real servers. Plex, Emby and Jellyfin have picked up new titles and removals for real, and Cachearr has noticed what's playing on all four media servers. Emby shows new titles after about 90 seconds, which is its own default delay. Email and ntfy notifications work for real. TorBox WebDAV works for real with cached torrents, but slowly: new releases take several minutes to show up, and files read several times slower than through Decypharr, so use Decypharr if you can. rdt-client works for real with TorBox, with the same delay, since it needs that mount too. So do webhooks and Apprise. Usenet, through TorBox or your own provider, is tested against stand-ins only.
+**How well tested is it?** So far, only Silo, Decypharr, Bazarr and the indexers have been used fully with real servers. Plex, Emby and Jellyfin have picked up new titles and removals for real, and Cachearr has noticed what's playing on all four media servers. Emby shows new titles after about 90 seconds, which is its own default delay. Email and ntfy notifications work for real. TorBox WebDAV works for real with cached torrents, but slowly: new releases take several minutes to show up, and files read several times slower than through Decypharr, so use Decypharr if you can. rdt-client works for real with TorBox, with the same delay, since it needs that mount too. So do webhooks and Apprise. Usenet, through TorBox or your own provider, is tested against stand-ins only.
 
-## Requests
+## Guides
 
-People with the Limited role can search for titles and request them. Admins and people with the Full role approve or decline requests, with a reason if they like. Under Settings you can limit how many each person makes in a week, or approve everything automatically, and under Users you can choose differently for one person. "Approve all" on the Requests page answers everything that's waiting, or one person's requests.
-
-## Moving from Sonarr and Radarr
-
-Connect them under Services in Settings, then choose titles under Import. You can filter the list, import a few titles or all of them, and copy which episodes Sonarr monitors. Cachearr only reads from Sonarr and Radarr. It finds its own release for each title, one title at a time and up to 30 an hour unless you change that, and prefers a release that's already in your account when it scores about as well as the best one. Cachearr uses its own library folders, so nothing you have now is moved. Once a title is imported, stop Sonarr or Radarr from managing it: they may delete a release that Cachearr also uses.
-
-## Names and folders
-
-Under Naming in Settings you choose how folders and files are called, for movies and for shows. The usual names work in Plex, Emby, Jellyfin and Silo. You can pick another profile, build your own with a live preview, or copy the names your Sonarr and Radarr use. New files get the chosen names. For files you already have, Cachearr shows every old and new name and renames them only when you confirm. Only links are renamed, never what's in your debrid account.
-
-**Check folder**, on the page of a movie or show, compares its folder with what Cachearr has on record. It can add files that something else put there, and put back or let go of ones that were removed. It changes nothing until you confirm, and it never deletes a file that isn't a link.
-
-## Notifications
-
-Services and Users are tabs in Settings. Add a notification service under Services, then choose which events it sends, quiet hours or one message a day. Cachearr waits two minutes before sending, so things that happen close together arrive as one message; the Notifications page shows what is still waiting, and when it goes out. Each one says who did it or asked for it. People can also be told about sign-ins, account changes, added and removed titles, and changed settings; those start turned off, except removed titles. Each person can also get news about their own requests: by email, if an email service is connected, or through ntfy, which they add in My Profile. That only reaches ntfy.sh or an ntfy server an admin connected, so nobody can use it to reach other machines on your network. Times follow the container's `TZ`. For links in messages, enter Cachearr's address under Services, then Notifications.
-
-The Notifications page keeps news for 90 days. Each person chooses what they see there in My Profile, separately from what's sent to them. Admins set what everyone sees until they choose, also under Services, then Notifications.
-
-## Backups of Cachearr
-
-Cachearr can back up its own data: the library list, users, settings, history and saved keys. The videos and links aren't included.
-
-1. Under Services, then Backup Storage, add a folder or S3 storage (Amazon S3, or anything that speaks the same language). You can add several, such as a local folder and S3. The example Docker files give Cachearr `/backup` for this. For another folder, add a volume that its container can write to. Keep it on another disk or machine than Cachearr's own data.
-2. Under App Backups in Settings, choose a backup password. Then give each place its own schedule and number of backups to keep, such as daily keeping 7 in a local folder and weekly keeping 12 on S3. For two schedules in the same storage, add it twice with different folders.
-
-Backups are encrypted with AES-256-GCM, with a key made from the backup password by Argon2id. **Don't lose that password.** Without it nobody can open the backups. Keep a copy outside Cachearr. If you change it, older backups still need the old one.
-
-Restore from the App Backups page, or on a new install from its welcome screen, with a backup file and the password. A backup can be restored by the same version of Cachearr or a newer one. What it replaces stays in the data folder as `cachearr.db.before-restore.bak` and `secret.key.before-restore.bak`; those hold your data unencrypted or the key to it, so delete them when you don't need them.
-
-## Backup Copies
-
-With two or more debrid services, Cachearr can keep a second copy of each movie and episode on the others. The media server sees only the linked file. When that breaks, a backup takes over without a search. Choose how many under File Health.
-
-A mount can hold each release only once. If your services share one, a backup is a different release, so its quality or subtitles can differ. With one mount for each service, a backup can be the same release. Backups count toward your accounts' limits, and Cachearr doesn't delete anything from them.
-
-### One Decypharr or several
-
-| | One for all services | One for each service |
-|---|---|---|
-| Containers | One | One per service |
-| A backup is | Always a different release | The same release where it's cached, otherwise a different one |
-| When a file breaks | Quality or subtitles can change | The same release plays on from another service |
-| When a Decypharr stops | Nothing plays | Files on the other services still play |
-
-You can start with one and split later. [compose.decypharr.example.yaml](compose.decypharr.example.yaml) runs one more for Real-Debrid and one for AllDebrid:
-
-1. Start it, and add one debrid service in each new Decypharr. Leave its repair and Hearsay off.
-2. In Cachearr, open Services, then Mounts, and choose **Give it its own** beside the service.
-3. Wait until everything has moved. Cachearr finds the same files in the new mount and changes their paths. Nothing is added or downloaded again.
-4. Remove the service from the first Decypharr. Until then both of them ask your debrid account for its list, which uses more of its request limit.
-
-Afterwards Cachearr tries, once for each title, to get the linked release itself as the backup. To go back to one Decypharr, add the service there first, then remove the extra one from Cachearr.
-
-## Upgrades
-
-Cachearr comes with four quality profiles: 4K - Best, 4K - Moderate, 1080p - Balanced and Low Bandwidth - Smallest Files. Each has a largest file size and a highest and lowest resolution, which are never crossed. You can change them, or add your own.
-
-Each quality profile says how many points are good enough (80 to start with). Until a file scores that much, Cachearr looks for a better release now and then, and uses one if it's cached and at least 10 points better. Backups are upgraded the same way. The old copy stays until the new one has been read.
-
-- A file that's playing isn't swapped unless you choose a release by hand and tell Cachearr to replace it anyway, so upgrades of linked files need a media server that can say what's playing. Silo, Plex, Emby and Jellyfin all can, with an administrator's key.
-- A file you chose by hand stays.
-- A release you report as wrong is never used for that movie or episode again, unless you allow it under File Health.
-- Under File Health, you can turn upgrades off, or stop them some days after a title's release.
-
-## Graphics cards
-
-Previews convert short clips so a browser can play them. Cachearr uses a graphics card if it can, and the processor if not, so this part is optional.
-
-| Card | What to add |
+| Guide | For |
 |---|---|
-| Intel or AMD | `compose.gpu.example.yaml`, with `RENDER_GID` set in `.env` |
-| NVIDIA | `compose.nvidia.example.yaml`, after installing NVIDIA's Container Toolkit |
+| [Install Cachearr](docs/install.md) | Every step in plain words, starting from nothing, and what to check when something doesn't work |
+| [Set up each service](docs/services.md) | Decypharr, Prowlarr, Plex, Jellyfin and all the others |
+| [Using Cachearr](docs/guide.md) | Requests, imports, names, notifications, backups, upgrades and graphics cards |
+| [Reverse proxy](docs/reverse-proxy.md) | Reaching Cachearr from outside, with nginx, SWAG, Nginx Proxy Manager, Traefik or Caddy |
 
-Intel is tested. AMD and NVIDIA aren't yet: if yours doesn't work, previews still do, and the preview window says what converted the clip.
+If you'd rather write the Docker files yourself:
+
+| File | For |
+|---|---|
+| [compose.stack.example.yaml](compose.stack.example.yaml) | Cachearr with Prowlarr and Decypharr |
+| [compose.example.yaml](compose.example.yaml) | Cachearr alone, if you already run the others |
+| [compose.decypharr.example.yaml](compose.decypharr.example.yaml) | One Decypharr for each debrid service |
+| [compose.gpu.example.yaml](compose.gpu.example.yaml), [compose.nvidia.example.yaml](compose.nvidia.example.yaml) | Previews with a graphics card |
+
+## Good to know about debrid services
+
+- Real-Debrid and AllDebrid are for personal use, and don't allow dedicated, VPS or cloud servers.
+- They also can't say what they have cached, so Cachearr tries the best few releases there and leaves the rest for later searches. TorBox can be asked, so it's quicker.
+- A mount does the adding. With Decypharr, each debrid service must also be set up there, and its name entered in Cachearr's Decypharr settings.
 
 ## Privacy
 
