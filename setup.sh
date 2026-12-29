@@ -383,9 +383,11 @@ if has_new decypharr; then
   say "  1 - TorBox"
   say "  2 - Real-Debrid"
   say "  3 - AllDebrid"
-  before=1 each=1 # what the compose file being replaced has
+  before='' each=1 # what the compose file being replaced has
+  if ours decypharr-torbox; then before=1 each=2; fi
   if ours decypharr-realdebrid; then before="$before 2" each=2; fi
   if ours decypharr-alldebrid; then before="$before 3" each=2; fi
+  before=${before# } before=${before:-1}
   while :; do
     ask "Choose one or more, such as: 1 2" "$before"
     debrid='' ok=1
@@ -649,10 +651,8 @@ add() { # add type service "Name"
 }
 for type in $new; do
   if [ "$type" = decypharr ]; then
-    first=1
     for d in $debrid; do
-      if [ "$d" = "$debrid" ]; then add decypharr decypharr Decypharr # the only one
-      elif [ -n "$first" ]; then add decypharr decypharr "Decypharr for $(label "$d")"; first=''; else add decypharr "decypharr-$d" "Decypharr for $(label "$d")"; fi
+      if [ "$d" = "$debrid" ]; then add decypharr decypharr Decypharr; else add decypharr "decypharr-$d" "Decypharr for $(label "$d")"; fi
     done
   else
     add "$type" "$(field "$type" 3)" "$(field "$type" 2)"
