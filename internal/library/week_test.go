@@ -2,6 +2,7 @@ package library
 
 import (
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -22,6 +23,9 @@ func TestWeek(t *testing.T) {
 	}
 	now := time.Date(2026, 11, 3, 0, 30, 0, 0, place) // two days after the clocks went back
 	s := &Service{db: d, Now: func() time.Time { return now }}
+	if err := save(t.Context(), d, "health", HealthSettings{Backups: noBackups}); err != nil {
+		t.Fatal(err)
+	}
 	on := func(day, hour int) int64 { return time.Date(2026, 11, day, hour, 0, 0, 0, place).Unix() }
 	came := func(at int64, show bool, id string, n int, backup bool, size int64) {
 		t.Helper()
@@ -54,7 +58,7 @@ func TestWeek(t *testing.T) {
 	for _, x := range got {
 		w := want[x.Date]
 		w.Date = x.Date
-		if x != w {
+		if !reflect.DeepEqual(x, w) {
 			t.Errorf("got %+v, want %+v", x, w)
 		}
 	}

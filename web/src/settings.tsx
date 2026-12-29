@@ -3,6 +3,7 @@ import { api, message, useApi, type HomeBlock, type LibrarySettings, type Status
 import { AppearancePicker } from "./pages";
 import { RequestSettings } from "./requests";
 import { Quality } from "./movies";
+import { Naming } from "./naming";
 import { Profiles } from "./profiles";
 import { AppBackups } from "./appbackups";
 import { Import } from "./imports";
@@ -12,7 +13,7 @@ import { same, SaveLine, useUnsaved } from "./unsaved";
 
 const tabs = [
   { path: "/settings", name: "Library" }, { path: "/settings/services", name: "Services" }, { path: "/settings/users", name: "Users" },
-  { path: "/settings/profiles", name: "Quality Profiles" }, { path: "/settings/requests", name: "Requests" },
+  { path: "/settings/profiles", name: "Quality Profiles" }, { path: "/settings/naming", name: "Naming" }, { path: "/settings/requests", name: "Requests" },
   { path: "/settings/import", name: "Import" }, { path: "/settings/backups", name: "App Backups" }, { path: "/settings/home", name: "Home" }, { path: "/settings/theme", name: "Theme" },
 ];
 
@@ -32,6 +33,7 @@ export function Settings({ path, status, onStatus, go }: { path: string; status:
     <>
       {now === "/settings" && <><Library /><section><h2>Setup Wizard</h2><p className="muted">Goes through every service again, with instructions for each. What you have now stays.</p><button onClick={() => go("/wizard")}>Open the setup wizard</button></section></>}
       {now === "/settings/profiles" && <Profiles />}
+      {now === "/settings/naming" && <Naming />}
       {now === "/settings/requests" && <RequestSettings />}
       {now === "/settings/import" && <Import go={go} />}
       {now === "/settings/backups" && <AppBackups go={go} />}

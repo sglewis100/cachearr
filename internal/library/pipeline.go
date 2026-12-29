@@ -18,6 +18,7 @@ import (
 	"cachearr/internal/events"
 	"cachearr/internal/files"
 	"cachearr/internal/integrations"
+	"cachearr/internal/naming"
 	"cachearr/internal/release"
 	"cachearr/internal/remote"
 )
@@ -45,6 +46,7 @@ type candidate struct {
 	unasked bool                   // a Usenet release that wasn't looked up
 	looked  bool                   // whether a mount was asked if it has it
 	have    bool                   // it does
+	last    bool                   // only for when nothing cached will do
 }
 
 // tools are the services one search needs.
@@ -58,6 +60,7 @@ type tools struct {
 	failure  error                // why none of the first kind could be asked
 	pick     string               // the hash of the one release a person asked for
 	grabbed  int                  // NZB files downloaded so far
+	own      *integrations.Ready  // the person's own Usenet provider
 }
 
 func (s *Service) tools(ctx context.Context) (*tools, error) {
@@ -92,6 +95,7 @@ func (s *Service) toolsFor(ctx context.Context, lacking func(context.Context) (s
 		}
 	}
 	all, err := s.conn.Ready(ctx, adapter.Debrid)
+	t.addOwn(all)
 	for _, d := range all {
 		if t.mountFor(d.Type) == nil && t.usenetFor(&d) == nil {
 			continue
@@ -102,7 +106,7 @@ func (s *Service) toolsFor(ctx context.Context, lacking func(context.Context) (s
 			t.blind = append(t.blind, d)
 		}
 	}
-	if len(t.debrids)+len(t.blind) == 0 || len(t.indexers) == 0 {
+	if len(t.debrids)+len(t.blind) == 0 && t.own == nil || len(t.indexers) == 0 {
 		return nil, &Stop{"Some services aren't set up. Check the Services page."}
 	}
 	return t, err
@@ -196,6 +200,8 @@ func (s *Service) ended(ctx context.Context, m *Movie, err error) error {
 	switch {
 	case err == nil:
 		return nil
+	case errors.Is(ctx.Err(), context.Canceled): // Cachearr is stopping, and picks this up at the next start
+		return ctx.Err()
 	case errors.As(err, &stop):
 		return s.settle(ctx, m, stop.Message, time.Hour, false)
 	case errors.As(err, &out): // nobody's fault, so it isn't counted as a miss
@@ -277,7 +283,7 @@ func (s *Service) run(ctx context.Context, m *Movie, q request) error {
 		return &remote.Outage{Message: "The current file can't be read right now."} // the health checks see to that
 	} else if works {
 		had, enough := len(usable), worth(current, &m.Info, profile, s.held(current))+betterBy
-		usable = slices.DeleteFunc(usable, func(c *candidate) bool { return c.r.Hash == current.Hash || c.hope() < enough })
+		usable = slices.DeleteFunc(usable, func(c *candidate) bool { return c.r.Hash == current.Hash || c.last || c.hope() < enough })
 		if len(usable) == 0 {
 			note := "Nothing found is clearly better than the current file."
 			if had == 0 && !current.Manual && release.Judge(adapter.Release{Title: current.Title, Size: current.Size}, &m.Info, profile, []string{"en"}).Blocked {
@@ -391,6 +397,16 @@ func (s *Service) run(ctx context.Context, m *Movie, q request) error {
 	return s.settle(ctx, m, note+" Cachearr will keep looking.", pause, true)
 }
 
+// mountTrouble says why a file that can't be read isn't its release's fault, or "" if it may well be.
+func (s *Service) mountTrouble(ctx context.Context, c *candidate) (string, error) {
+	p, err := s.newPatrol(ctx)
+	if err != nil {
+		return "", err
+	}
+	text := p.findTrouble(ctx, &linked{serviceID: c.service.ID, service: c.service.Name, hash: c.r.Hash})
+	return text, ctx.Err()
+}
+
 // severalMisses is when a search that finds nothing becomes worth telling someone about.
 const severalMisses = 3
 
@@ -406,12 +422,21 @@ func (s *Service) failed(ctx context.Context, c *candidate, err error, id, title
 		return nil
 	}
 	if no.Broken {
+		// A full cache or a mount in trouble makes good releases look bad, so other files are tried first.
+		if text, err := s.mountTrouble(ctx, c); err != nil {
+			return err
+		} else if text != "" {
+			return &remote.Outage{Message: text}
+		}
 		if err := strike(ctx, s.db, c.service.Type, c.r.Hash, c.r.Title, no.Message, false, s.Now()); err != nil {
 			return err
 		}
 		return events.AddFor(ctx, s.db, id, events.System, "movie.release_failed", title, c.r.Title+": "+no.Message)
 	}
 	until := s.Now().Add(24 * time.Hour).Unix()
+	if no.Soon {
+		until = s.Now().Add(time.Hour).Unix()
+	}
 	if no.Forever {
 		until = 0
 	}
@@ -617,7 +642,7 @@ func (s *Service) checkCache(ctx context.Context, t *tools, list []*candidate, f
 		return err
 	}
 	if checked == 0 && failure != nil {
-		if len(t.blind) == 0 {
+		if len(t.blind) == 0 && t.own == nil {
 			return failure
 		}
 		t.failure = failure
@@ -647,8 +672,12 @@ func (s *Service) checkCache(ctx context.Context, t *tools, list []*candidate, f
 			}
 		}
 	}
+	if err := s.offerOwn(ctx, t, list, func(c *candidate) bool { return count[c] > 0 }); err != nil {
+		return err
+	}
 	for c, no := range why {
 		switch {
+		case c.service != nil && c.service == t.own:
 		case count[c] > 0:
 		case len(c.untried) > 0: // it failed on one service, but another may do
 			c.service = nil
@@ -766,7 +795,7 @@ func (s *Service) saveResults(ctx context.Context, id string, list []*candidate)
 	for n, c := range list[:min(len(list), keepListed)] {
 		points, _ := json.Marshal(append([]release.Point{}, c.v.Points...))
 		service := ""
-		if c.service != nil {
+		if c.service != nil && c.r.Hash != "" {
 			service = c.service.Name
 		}
 		if _, err := tx.ExecContext(ctx, "INSERT INTO results(movie_id,place,hash,title,indexer,size,score,points,service,reason,untried) SELECT ?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM movies WHERE id=?)",
@@ -826,7 +855,7 @@ func (s *Service) place(ctx context.Context, t *tools, m *Movie, c *candidate, t
 	if err != nil {
 		return err
 	}
-	if err := s.link(t.set, m, target); err != nil {
+	if err := s.link(ctx, t.set, m, target, &fileFacts{c.r.Title, target, c.service.Name}, before.facts()); err != nil {
 		return err
 	}
 	points, _ := json.Marshal(c.v.Points)
@@ -866,13 +895,14 @@ func (s *Service) place(ctx context.Context, t *tools, m *Movie, c *candidate, t
 		return err
 	}
 	s.recounted(ctx, m.ID)
-	if old != "" && old != m.link { // the file format changed, so the name did too
+	if old != "" && old != m.link { // the file format changed, or something else its name says
+		follow(old, m.link)
 		if err := files.Unlink(old); err != nil {
 			s.log.Error("could not remove the old link", "path", old, "error", err)
 		}
 	}
 	if before != nil && before.Title != c.r.Title {
-		s.dropSubtitles(ctx, old)
+		s.dropSubtitles(ctx, m.link)
 	}
 	s.hub.Publish(Topic)
 	s.hub.Publish(HealthTopic)
@@ -884,12 +914,15 @@ func (s *Service) place(ctx context.Context, t *tools, m *Movie, c *candidate, t
 // obtain adds a release if it isn't there yet, and lists its files once they show up.
 func (s *Service) obtain(ctx context.Context, t *tools, c *candidate) (dir string, list []adapter.File, added bool, err error) {
 	mount := t.reach(c.service.Type, c.r.Hash)
+	if m := t.usenetOn(c.service.Type); c.r.Usenet && m != nil { // its hash may not be known yet
+		mount = m
+	}
 	if mount == nil {
 		err = &remote.Outage{Message: "No mount can add this release to " + c.service.Name + " any more."}
 		return
 	}
-	if m, ok := mount.(adapter.UsenetMount); ok && release.IsNZB(c.r.Hash) {
-		return s.obtainUsenet(ctx, m, c)
+	if m, ok := mount.(adapter.UsenetMount); ok && (release.IsNZB(c.r.Hash) || c.r.Usenet) {
+		return s.obtainUsenet(ctx, t, m, c)
 	}
 	if dir, err = mount.Find(ctx, c.r.Hash, c.r.Title, true); err != nil {
 		return
@@ -928,7 +961,12 @@ func (s *Service) obtain(ctx context.Context, t *tools, c *candidate) (dir strin
 	return
 }
 
-func (s *Service) obtainUsenet(ctx context.Context, mount adapter.UsenetMount, c *candidate) (dir string, list []adapter.File, added bool, err error) {
+func (s *Service) obtainUsenet(ctx context.Context, t *tools, mount adapter.UsenetMount, c *candidate) (dir string, list []adapter.File, added bool, err error) {
+	if c.r.Hash == "" {
+		if err = s.fetchOwn(ctx, t, mount, c); err != nil {
+			return
+		}
+	}
 	hash, err := s.theirs(ctx, c.r.Hash)
 	if err != nil {
 		return
@@ -1019,18 +1057,17 @@ func (s *Service) appear(ctx context.Context, mount adapter.Mounter, c *candidat
 	}
 }
 
-func baseName(m adapter.Movie) string {
-	if m.Year == 0 {
-		return files.Name(m.Title)
+// link puts the movie in the library, keeping its folder, and its name where possible.
+func (s *Service) link(ctx context.Context, set Settings, m *Movie, target string, new, old *fileFacts) error {
+	p, err := s.naming(ctx, naming.Movies)
+	if err != nil {
+		return err
 	}
-	return fmt.Sprintf("%s (%d)", files.Name(m.Title), m.Year)
-}
-
-// link puts the movie in the library, keeping its folder and name when only the release changes.
-func (s *Service) link(set Settings, m *Movie, target string) error {
-	folder := m.folder
+	folder, facts := m.folder, movieFacts(&m.Info)
 	if folder == "" {
-		folder = filepath.Join(set.Folder, fmt.Sprintf("%s {tmdb-%d}", baseName(m.Info), m.Info.TMDB))
+		if folder, err = s.newFolder(ctx, set.Folder, p, facts, m.ID); err != nil {
+			return err
+		}
 	}
 	if _, err := os.Stat(filepath.Dir(folder)); err != nil {
 		return &Stop{"The movies folder can't be reached. Check it in Settings."}
@@ -1039,16 +1076,23 @@ func (s *Service) link(set Settings, m *Movie, target string) error {
 		s.log.Error("could not create a movie's folder", "error", err)
 		return &Stop{"Cachearr can't write to the movies folder. Check its permissions."}
 	}
-	path := filepath.Join(folder, baseName(m.Info)+strings.ToLower(filepath.Ext(target)))
-	if m.link != "" && strings.EqualFold(filepath.Ext(m.link), filepath.Ext(target)) {
-		path = m.link // the title may have been corrected since; the name must stay the same
-	}
+	path := nameFor(p, folder, new.into(facts), old.into(facts), m.link, filepath.Ext(target))
 	if err := files.Link(target, path); err != nil {
 		s.log.Error("could not link a movie", "error", err)
 		return &Stop{"Cachearr couldn't create the link. A real file may already be there, or the folder may be read-only."}
 	}
 	m.folder, m.link = folder, path
 	return nil
+}
+
+// newFolder names a title's folder. One that another title has gets the ID as well.
+func (s *Service) newFolder(ctx context.Context, root string, p naming.Profile, f naming.Facts, id string) (string, error) {
+	folder := filepath.Join(root, p.FolderName(f))
+	used, err := s.folderTaken(ctx, &titled{id: id}, folder)
+	if used {
+		folder += fmt.Sprintf(" {tmdb-%d}", f.TMDB)
+	}
+	return folder, err
 }
 
 // extras are the files Cachearr writes beside a movie.

@@ -111,9 +111,9 @@ type unit struct {
 func (s *Service) units(ctx context.Context) ([]*unit, error) {
 	const c = "c.service_id,c.hash,c.title,c.size,c.points"
 	rows, err := s.db.QueryContext(ctx, `SELECT x.*,COALESCE(b.next_at,0),COALESCE(b.misses,0),COALESCE(b.note,'') FROM (
-		SELECT 0 AS show,m.id AS id,m.title AS name,0 AS season,0 AS number,`+c+` FROM movies m JOIN copies c ON c.movie_id=m.id AND c.current=1 WHERE m.link<>'' AND c.health IN ('','suspect')
+		SELECT 0 AS show,m.id AS id,m.title AS name,0 AS season,0 AS number,`+c+` FROM movies m JOIN copies c ON c.movie_id=m.id AND c.current=1 WHERE m.link<>'' AND c.service_id<>'' AND c.health IN ('','suspect')
 		UNION ALL SELECT 1,h.id,h.title,e.season,e.number,`+c+` FROM episodes e JOIN shows h ON h.id=e.show_id
-		JOIN episode_copies c ON c.show_id=e.show_id AND c.season=e.season AND c.number=e.number AND c.current=1 WHERE e.link<>'' AND c.health IN ('','suspect')) x
+		JOIN episode_copies c ON c.show_id=e.show_id AND c.season=e.season AND c.number=e.number AND c.current=1 WHERE e.link<>'' AND c.service_id<>'' AND c.health IN ('','suspect')) x
 		LEFT JOIN backup_searches b ON b.title_id=x.id AND b.season=x.season ORDER BY COALESCE(b.next_at,0),x.id,x.season,x.number`)
 	if err != nil {
 		return nil, err
@@ -1036,7 +1036,7 @@ func (s *Service) demote(ctx context.Context, tx execer, table, owner, id string
 	var err error
 	if keep {
 		_, err = tx.ExecContext(ctx, fmt.Sprintf(`INSERT INTO backups(title_id,season,number,service_id,service,hash,title,target,size,score,points,added,ok_at,looked_at,check_at,passes)
-			SELECT %s,%d,%d,service_id,service,hash,title,target,size,score,points,added,ok_at,looked_at,check_at,passes FROM %s WHERE %s AND current=1 AND health='' AND service_id<>?
+			SELECT %s,%d,%d,service_id,service,hash,title,target,size,score,points,added,ok_at,looked_at,check_at,passes FROM %s WHERE %s AND current=1 AND health='' AND service_id<>'' AND service_id NOT IN (SELECT id FROM integrations WHERE type='usenet') AND service_id<>?
 			ON CONFLICT(title_id,season,number,service_id) DO NOTHING`, owner, ref.Season, ref.Number, table, where), append(slices.Clone(args), service)...)
 	}
 	_, err1 := tx.ExecContext(ctx, "UPDATE "+table+" SET current=0 WHERE "+where, args...)
@@ -1079,21 +1079,10 @@ type Covered struct {
 
 func (s *Service) cover(ctx context.Context, mode string) (*Cover, error) {
 	c := &Cover{Services: []Covered{}, Shared: []string{}, Trouble: []string{}}
-	t := &tools{}
-	mounts, err := s.conn.Ready(ctx, adapter.Mount)
+	t, services, err := s.backupPlaces(ctx)
 	if err != nil {
 		return nil, err
 	}
-	for _, m := range mounts {
-		if x, ok := m.Service.(adapter.Mounter); ok {
-			t.mounts = append(t.mounts, x)
-		}
-	}
-	services, err := s.places(ctx, t)
-	if err != nil {
-		return nil, err
-	}
-	t.blind = services
 	c.Possible = len(services) > 1
 	for _, d := range services {
 		if len(t.shares(d.Type)) > 0 {

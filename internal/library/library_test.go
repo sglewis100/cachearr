@@ -138,7 +138,7 @@ func TestFirstMovie(t *testing.T) {
 	if d.Status != "available" || d.Copy == nil || d.Copy.Hash != hash("b") || d.Copy.Service != "TorBox" || len(d.Copy.Points) != 7 {
 		t.Fatalf("%+v %+v", d.Movie, d.Copy)
 	}
-	link := filepath.Join(h.library, folder, "Big Buck Bunny (2008).mkv")
+	link := filepath.Join(h.library, folder, "Big Buck Bunny (2008) {tmdb-10378}.mkv")
 	b, err := os.ReadFile(link)
 	if err != nil || !strings.Contains(string(b), hash("b")) {
 		t.Fatal("the link doesn't lead to the film", err)
@@ -430,7 +430,7 @@ func TestReleaseDates(t *testing.T) {
 
 func TestRealFilesAreSafe(t *testing.T) {
 	h := newHome(t, three()...)
-	mine := filepath.Join(h.library, folder, "Big Buck Bunny (2008).mkv")
+	mine := filepath.Join(h.library, folder, "Big Buck Bunny (2008) {tmdb-10378}.mkv")
 	os.MkdirAll(filepath.Dir(mine), 0o755)
 	os.WriteFile(mine, []byte("mine"), 0o644)
 	d := h.look(h.add(bunny).ID, "", false)

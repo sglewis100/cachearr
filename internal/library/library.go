@@ -81,6 +81,7 @@ type Service struct {
 	round     sync.Mutex       // held during one
 	services  atomic.Int32     // debrid services that can hold a release
 	moving    sync.Mutex       // held while a link moves to another mount
+	renaming  sync.Mutex       // one round of renaming at a time
 	strays    map[string]stray // releases that aren't in their service's mount, guarded by round
 	seek      string           // the title backups are being looked for, guarded by mu
 	stills    map[string]still // where each playback was, guarded by mu
@@ -141,6 +142,10 @@ func New(db *sql.DB, conn *integrations.Service, q *jobs.Queue, hub *live.Hub, l
 		return s.fillBackups(ctx)
 	})
 	q.Every(round, jobs.Job{Type: jobBackups, Key: jobBackups})
+	q.Handle(jobRename, func(ctx context.Context, _ json.RawMessage) error { return s.renameWaiting(ctx) })
+	q.Every(5*time.Minute, jobs.Job{Type: jobRename, Key: jobRename}) // also goes on after a restart
+	q.Handle(jobGaps, func(ctx context.Context, _ json.RawMessage) error { return s.noteGaps(ctx) })
+	q.Every(round, jobs.Job{Type: jobGaps, Key: jobGaps})
 	q.Every(time.Minute, jobs.Job{Type: jobDue, Key: jobDue})
 	q.Every(6*time.Hour, jobs.Job{Type: jobRefresh, Key: jobRefresh})
 	return s
@@ -359,6 +364,13 @@ func (s *Service) lacking(ctx context.Context, shows bool) (string, error) {
 			return "", err
 		}
 		got[k] = len(list)
+		if k == adapter.Debrid {
+			mounts.addOwn(list)
+			if mounts.own != nil { // it brings its own mount
+				got[adapter.Mount]++
+				served = true
+			}
+		}
 		for _, r := range list {
 			if m, ok := r.Service.(adapter.Mounter); ok {
 				mounts.mounts = append(mounts.mounts, m)

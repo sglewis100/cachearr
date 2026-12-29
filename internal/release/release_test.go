@@ -255,3 +255,22 @@ func TestBuiltInChoices(t *testing.T) {
 		}
 	}
 }
+
+func TestUpscaled(t *testing.T) {
+	p := BuiltIn()[0]
+	score := func(name string) int {
+		s := series(adapter.Show{Title: "Show", Language: "en"}, "standard", 12)
+		v, _ := s.Judge(adapter.Release{Title: name, Size: 80e9}, p, []string{"en"})
+		if v.Rejected != "" {
+			t.Error(name, v.Rejected)
+		}
+		return v.Score()
+	}
+	up, real, four := score("Show S01 (2013) - 2160p HDR Ai Upscale 5.1 MKV -Mesc"), score("Show S01 1080p BluRay REMUX TrueHD 5.1 AVC-GOOD"), score("Show S01 2160p WEB-DL HDR DDP5.1 H.265-GOOD")
+	if up+15 > real || real >= four {
+		t.Error(up, real, four)
+	}
+	if i, _ := ParseShow("Upscaled.S01E01.1080p.WEB-DL"); i.Upscaled {
+		t.Error("a title isn't an upscale")
+	}
+}

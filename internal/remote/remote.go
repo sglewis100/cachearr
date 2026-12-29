@@ -55,9 +55,10 @@ type Form map[string]string
 
 // Upload is a form with a file.
 type Upload struct {
-	Form Form
-	Name string
-	File []byte
+	Form  Form
+	Name  string
+	File  []byte
+	Field string // what the file is called in the form, "file" if empty
 }
 
 // Raw sends a request and returns the reply, up to limit bytes.

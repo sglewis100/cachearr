@@ -103,7 +103,7 @@ func TestShowSeason(t *testing.T) {
 		t.Error(h.w.Asked)
 	}
 	folder := filepath.Join(h.w.ShowRoot, "Open Show (2020) {tmdb-777}")
-	for _, f := range []string{"tvshow.nfo", "poster.jpg", "fanart.jpg", "Season 01/Open Show - S01E01 - Pilot.mkv", "Season 01/Open Show - S01E01 - Pilot.nfo", "Season 01/Open Show - S01E02 - Second - Part - Two.mkv"} {
+	for _, f := range []string{"tvshow.nfo", "poster.jpg", "fanart.jpg", "Season 01/Open Show (2020) - S01E01 - Pilot.mkv", "Season 01/Open Show (2020) - S01E01 - Pilot.nfo", "Season 01/Open Show (2020) - S01E02 - Second - Part - Two.mkv"} {
 		if _, err := os.Stat(filepath.Join(folder, f)); err != nil {
 			t.Error(err)
 		}
@@ -163,7 +163,7 @@ func TestShowAirs(t *testing.T) {
 		t.Error(d.states(2), h.w.Asked)
 	}
 	// "TBA" isn't put in a file name.
-	if e := d.season(2).Episodes[1]; filepath.Base(e.link) != "Open Show - S02E02.mkv" {
+	if e := d.season(2).Episodes[1]; filepath.Base(e.link) != "Open Show (2020) - S02E02.mkv" {
 		t.Error(e.link)
 	}
 	if err := h.SearchShow(t.Context(), "sam", d.ID, 2, 3, "", false); err == nil || !strings.Contains(err.Error(), "aired") {

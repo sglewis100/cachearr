@@ -333,7 +333,7 @@ func TestDeletedLinkIsPutBack(t *testing.T) {
 	m := h.add(bunny)
 	h.look(m.ID, "", false)
 	os.WriteFile(filepath.Join(h.library, "something"), nil, 0o644)
-	link := filepath.Join(h.library, folder, "Big Buck Bunny (2008).mkv")
+	link := filepath.Join(h.library, folder, "Big Buck Bunny (2008) {tmdb-10378}.mkv")
 	os.Remove(link)
 	h.db.Exec("UPDATE copies SET check_at=0")
 	h.round()

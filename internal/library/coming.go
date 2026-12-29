@@ -81,6 +81,12 @@ func (s *Service) here(ctx context.Context, c *Coming) (bool, error) {
 		return false, err
 	}
 	dir, err := mount.Find(ctx, hash, c.Release, true)
+	var no *adapter.Refused
+	if errors.As(err, &no) { // it won't come, so something else is needed
+		_, err := s.db.ExecContext(ctx, "INSERT INTO avoid(service,hash,until,reason,title) VALUES(?,?,?,?,?) ON CONFLICT DO UPDATE SET until=CASE WHEN until=0 THEN 0 ELSE excluded.until END, reason=excluded.reason, title=excluded.title",
+			c.kind, c.hash, s.Now().Add(24*time.Hour).Unix(), no.Message, c.Release)
+		return true, err
+	}
 	if err != nil || dir == "" {
 		return false, err
 	}
@@ -112,7 +118,7 @@ func (s *Service) stillComing(ctx context.Context, m *Movie) (bool, error) {
 }
 
 func slowNote(service string) string {
-	return service + " has the release, but its mount takes up to 15 minutes to show new ones."
+	return service + " is getting the release ready, which takes up to 15 minutes."
 }
 
 const checksOften = " Cachearr checks for it every couple of minutes."

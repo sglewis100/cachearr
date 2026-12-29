@@ -130,12 +130,21 @@ func (v *Verdict) grade(bytes int64, runtime int, p Profile) {
 	if i.Resolution > 0 {
 		res = fmt.Sprintf("%dp", i.Resolution)
 	}
-	size, shape := sizePoints(bytes, i.Resolution, runtime, w)
+	real := i.Resolution
+	if i.Upscaled { // software adds pixels, not detail, and any HDR is made up too
+		real = map[int]int{2160: 1080, 1080: 720, 720: 480}[i.Resolution]
+		res += ", upscaled"
+	}
+	size, shape := sizePoints(bytes, real, runtime, w)
+	light := Point{"HDR", or(i.HDR, "None stated"), w.hdr[i.HDR], best(w.hdr)}
+	if i.Upscaled && i.HDR != "" {
+		light.Value, light.Got = i.HDR+", not original", 0
+	}
 	v.Points = []Point{
-		{"Resolution", res, w.resolution[i.Resolution], best(w.resolution)},
+		{"Resolution", res, w.resolution[real], best(w.resolution)},
 		{"Source", or(i.Source, "Not stated"), w.source[i.Source], best(w.source)},
 		{"Size", shape, size, 10},
-		{"HDR", or(i.HDR, "None stated"), w.hdr[i.HDR], best(w.hdr)},
+		light,
 		{"Audio", or(i.Audio, "Not stated"), map[string]int{"Atmos": 6, "Lossless": 6, "Surround": 4, "Stereo": 1, "": 2}[i.Audio], 6},
 		{"Video format", or(i.Codec, "Not stated"), w.codec[i.Codec], best(w.codec)},
 	}
@@ -290,4 +299,19 @@ func MainVideo(files []adapter.File, m *adapter.Movie) (adapter.File, string) {
 		return ours[0], ""
 	}
 	return adapter.File{}, "It has several large videos, and it isn't clear which is the movie."
+}
+
+// IsVideo goes by the file's name.
+func IsVideo(name string) bool { return isVideo(name) }
+
+// Rate scores a file someone else chose, whatever the profile would rule out.
+func Rate(name string, size int64, runtime int, p Profile, show bool) (Info, []Point, int) {
+	v := Verdict{Info: Parse(name)}
+	if show {
+		v.Info, _ = ParseShow(name)
+	}
+	p.Highest, p.Lowest = 0, 0
+	p.Rules = slices.DeleteFunc(slices.Clone(p.Rules), func(r Rule) bool { return r.Block })
+	v.grade(size, runtime, p)
+	return v.Info, v.Points, v.Score()
 }

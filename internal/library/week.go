@@ -19,6 +19,8 @@ type Day struct {
 	Date   string `json:"date"`
 	Movies Tally  `json:"movies"`
 	Shows  Tally  `json:"shows"`
+	// Missing is how many files were short of backups at the end of the day.
+	Missing Gaps `json:"missing"`
 }
 
 // arrive counts a file that came in. size is what was downloaded for it.
@@ -70,5 +72,8 @@ func (s *Service) Week(ctx context.Context) ([]Day, error) {
 			t.Bytes += size
 		}
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, s.addGaps(ctx, out)
 }

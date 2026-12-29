@@ -14,7 +14,7 @@ export type Backup = { service: string; title: string; size: number; score: numb
 export type Files = { settings: Choices; total: number; read: number; at: number; trouble: string; paused: boolean; pausedAt: number; reason: string; problems: Bad[]; avoided: Avoided[]; backups: Cover; upgrades: Upgrades };
 
 export const faults: Record<Bad["state"], [string, string]> = { suspect: ["Checking again", "warning"], broken: ["Broken", "error"], wrong: ["Reported wrong", "error"] };
-const services: Record<string, string> = { "*": "every service", torbox: "TorBox", realdebrid: "Real-Debrid", alldebrid: "AllDebrid" };
+const services: Record<string, string> = { "*": "every service", torbox: "TorBox", realdebrid: "Real-Debrid", alldebrid: "AllDebrid", usenet: "your Usenet provider" };
 
 // Shown on this page and on the home page while repairs are stopped.
 export function Paused({ files, me, reload }: { files: Files; me: User; reload: () => Promise<unknown> }) {

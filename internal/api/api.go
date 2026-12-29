@@ -27,6 +27,7 @@ import (
 	"cachearr/internal/integrations"
 	"cachearr/internal/library"
 	"cachearr/internal/live"
+	"cachearr/internal/naming"
 	"cachearr/internal/notify"
 	"cachearr/internal/release"
 	"cachearr/internal/requests"
@@ -235,6 +236,40 @@ func (s *Server) routes() []route {
 		}},
 		{"POST", "/api/shows/{id}/refresh", auth.ManageLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
 			return s.Library.RefreshShow(r.Context(), r.user.Username, r.PathValue("id"))
+		}},
+		{"GET", "/api/movies/{id}/folder", auth.ManageLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
+			return s.Library.CheckFolder(r.Context(), "movies", r.PathValue("id"))
+		}},
+		{"POST", "/api/movies/{id}/folder/add", auth.ManageLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
+			b, err := read[library.AddFile](r)
+			if err != nil {
+				return nil, err
+			}
+			return done{true}, s.Library.AddFound(r.Context(), r.user.Username, "movies", r.PathValue("id"), b)
+		}},
+		{"POST", "/api/movies/{id}/folder/gone", auth.ManageLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
+			b, err := read[library.Gone](r)
+			if err != nil {
+				return nil, err
+			}
+			return done{true}, s.Library.SettleGone(r.Context(), r.user.Username, "movies", r.PathValue("id"), b)
+		}},
+		{"GET", "/api/shows/{id}/folder", auth.ManageLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
+			return s.Library.CheckFolder(r.Context(), "shows", r.PathValue("id"))
+		}},
+		{"POST", "/api/shows/{id}/folder/add", auth.ManageLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
+			b, err := read[library.AddFile](r)
+			if err != nil {
+				return nil, err
+			}
+			return done{true}, s.Library.AddFound(r.Context(), r.user.Username, "shows", r.PathValue("id"), b)
+		}},
+		{"POST", "/api/shows/{id}/folder/gone", auth.ManageLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
+			b, err := read[library.Gone](r)
+			if err != nil {
+				return nil, err
+			}
+			return done{true}, s.Library.SettleGone(r.Context(), r.user.Username, "shows", r.PathValue("id"), b)
 		}},
 		{"POST", "/api/movies/{id}/fix", auth.ManageLibrary, s.fix},
 		{"POST", "/api/shows/{id}/fix", auth.ManageLibrary, s.fix},
@@ -456,6 +491,37 @@ func (s *Server) routes() []route {
 		}},
 		{"POST", "/api/profiles/{id}/reset", auth.ManageSystem, func(_ http.ResponseWriter, r *request) (any, error) {
 			return done{true}, s.Library.RestoreProfiles(r.Context(), r.user.Username, r.PathValue("id"))
+		}},
+		{"GET", "/api/naming", auth.ManageSystem, func(_ http.ResponseWriter, r *request) (any, error) { return s.Library.Naming(r.Context()) }},
+		{"POST", "/api/naming/preview", auth.ManageSystem, func(_ http.ResponseWriter, r *request) (any, error) {
+			p, err := read[naming.Profile](r)
+			if err != nil {
+				return nil, err
+			}
+			return s.Library.PreviewNaming(r.Context(), p)
+		}},
+		{"GET", "/api/naming/import", auth.ManageSystem, func(_ http.ResponseWriter, r *request) (any, error) { return s.Library.ForeignNaming(r.Context()) }},
+		{"PUT", "/api/naming/{kind}", auth.ManageSystem, s.saveNaming},
+		{"DELETE", "/api/naming/{kind}/{id}", auth.ManageSystem, func(_ http.ResponseWriter, r *request) (any, error) {
+			return done{true}, s.Library.DeleteNaming(r.Context(), r.user.Username, r.PathValue("kind"), r.PathValue("id"))
+		}},
+		{"POST", "/api/naming/{kind}/use", auth.ManageSystem, func(_ http.ResponseWriter, r *request) (any, error) {
+			b, err := read[struct {
+				ID string `json:"id"`
+			}](r)
+			if err != nil {
+				return nil, err
+			}
+			return done{true}, s.Library.UseNaming(r.Context(), r.user.Username, r.PathValue("kind"), b.ID)
+		}},
+		{"GET", "/api/naming/{kind}/changes", auth.ManageSystem, func(_ http.ResponseWriter, r *request) (any, error) {
+			return s.Library.Renames(r.Context(), r.PathValue("kind"))
+		}},
+		{"POST", "/api/naming/{kind}/rename", auth.ManageSystem, func(_ http.ResponseWriter, r *request) (any, error) {
+			return done{true}, s.Library.StartRename(r.Context(), r.user.Username, r.PathValue("kind"))
+		}},
+		{"POST", "/api/naming/{kind}/undo", auth.ManageSystem, func(_ http.ResponseWriter, r *request) (any, error) {
+			return done{true}, s.Library.UndoRename(r.Context(), r.user.Username, r.PathValue("kind"))
 		}},
 		{"GET", "/api/art/{size}/{file}", auth.ViewLibrary, s.art},
 		{"GET", "/api/settings/library", auth.ViewLibrary, s.librarySettings},
@@ -1052,6 +1118,15 @@ func (s *Server) saveProfile(_ http.ResponseWriter, r *request) (any, error) {
 		return nil, err
 	}
 	return s.Library.SaveProfile(r.Context(), r.user.Username, r.PathValue("id"), p)
+}
+
+func (s *Server) saveNaming(_ http.ResponseWriter, r *request) (any, error) {
+	p, err := read[naming.Profile](r)
+	if err != nil {
+		return nil, err
+	}
+	p.Kind = r.PathValue("kind")
+	return s.Library.SaveNaming(r.Context(), r.user.Username, p)
 }
 
 func (s *Server) searchMovie(_ http.ResponseWriter, r *request) (any, error) {

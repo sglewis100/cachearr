@@ -105,7 +105,7 @@ func TestBackupTakesOver(t *testing.T) {
 	if d.Copy.Hash != hash("b") || d.Copy.Health != "" || d.Status != "available" || len(d.Backups) != 0 || !slices.ContainsFunc(d.History, func(e events.Event) bool { return e.Action == "movie.switched" }) {
 		t.Fatalf("%+v %+v", d.Copy, d.History[0])
 	}
-	if target, _ := os.Readlink(filepath.Join(h.library, folder, "Big Buck Bunny (2008).mkv")); !strings.Contains(target, "SPARE") {
+	if target, _ := os.Readlink(filepath.Join(h.library, folder, "Big Buck Bunny (2008) {tmdb-10378}.mkv")); !strings.Contains(target, "SPARE") {
 		t.Error(target)
 	}
 	// The charts count the backup's size once, when it came in, and not again now that it's in use.

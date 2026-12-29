@@ -6,6 +6,7 @@ import { Browse } from "./browse";
 import { anyRelease, pick, providers, type Entry } from "./filter";
 import { type Backup, BackupList, FileState, Fix, type Coming, type Look, Looking, NextLook, OnItsWay, backupsFound } from "./health";
 import { Preview } from "./preview";
+import { CheckFolder } from "./folder";
 import { useRefresh } from "./refresh";
 import { Log } from "./log";
 import { Ask } from "./requests";
@@ -256,6 +257,15 @@ export function MoviePage({ id, me, go }: { id: string; me: User; go: (p: string
   const progress = starting || working ? <p><span className="spinner" aria-hidden="true" />{(working && m.note) || "Starting the search."}</p>
     : finished ? (m.searchedAt !== asked.before?.searchedAt ? <p><strong className="status ok">Search finished.</strong> {found} {m.note || (m.copy ? "The chosen release is linked." : "")}{backupsFound(m.look)}</p> : <p className={asked.fix ? undefined : "problem"}>{m.note || (asked.fix ? "The file works." : "The search didn't finish.")}{backupsFound(m.look)}</p>)
     : m.searchedAt > 0 && <p className="muted">Last searched {moment(m.searchedAt)}. {found}</p>;
+  const others = (
+    <>
+      {total > 0 && <button aria-haspopup="dialog" onClick={() => setOpen("results")}>Search results</button>}
+      <button aria-haspopup="dialog" onClick={() => setOpen("history")}>History</button>
+      {manage && m.copy && <button aria-haspopup="dialog" onClick={() => setOpen("preview")}>Preview</button>}
+      {manage && m.copy && <button aria-haspopup="dialog" disabled={act.busy || starting || working} onClick={() => setOpen("fix")}>Fix</button>}
+      {manage && <button onClick={() => setRemoving(true)}>Remove</button>}
+    </>
+  );
   return (
     <>
       {i.backdrop && <img className="backdrop" src={`/api/art/w1280/${i.backdrop}`} alt="" onError={(e) => { e.currentTarget.hidden = true; }} />}
@@ -271,17 +281,11 @@ export function MoviePage({ id, me, go }: { id: string; me: User; go: (p: string
           <Facts i={i} />
           {manage && <div className="controls">
             <Quality value={m.profile} onChange={(profile) => act.run(async () => { await api("PATCH", `/api/movies/${id}`, { profile }); await reload(); })} />
-            <div className="buttons"><button disabled={act.busy || meta.busy || starting || working || !!m.coming} onClick={() => act.run(() => search())}>{starting || working ? "Searching…" : "Search now"}</button>{meta.button(act.busy || starting || working)}</div>
+            <div className="buttons"><button disabled={act.busy || meta.busy || starting || working || !!m.coming} onClick={() => act.run(() => search())}>{starting || working ? "Searching…" : "Search now"}</button>{meta.button(act.busy || starting || working)}<CheckFolder kind="movies" id={id} title={i.title} disabled={act.busy || starting || working} reload={reload} />{others}</div>
             <div role="status" className="progress">{meta.note}{progress}{!starting && !working && (!finished || m.look?.working) && <Looking look={m.look} />}</div>
             {(act.error || meta.error) && <Problem>{act.error || meta.error}</Problem>}
           </div>}
-          <div className="buttons after">
-            {total > 0 && <button aria-haspopup="dialog" onClick={() => setOpen("results")}>Search results</button>}
-            <button aria-haspopup="dialog" onClick={() => setOpen("history")}>History</button>
-            {manage && m.copy && <button aria-haspopup="dialog" onClick={() => setOpen("preview")}>Preview</button>}
-            {manage && m.copy && <button aria-haspopup="dialog" disabled={act.busy || starting || working} onClick={() => setOpen("fix")}>Fix</button>}
-            {manage && <button onClick={() => setRemoving(true)}>Remove</button>}
-          </div>
+          {!manage && <div className="buttons after">{others}</div>}
         </div>
       </div>
       {!!i.cast?.length && <section><h2>Cast</h2><ul className="cast">{i.cast.map((p, n) => <li key={n}><Face photo={p.photo} /><span><strong>{p.name}</strong>{p.role && <span className="muted">{p.role}</span>}</span></li>)}</ul></section>}

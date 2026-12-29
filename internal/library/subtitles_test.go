@@ -16,19 +16,19 @@ func TestSubtitlesFollowTheirVideo(t *testing.T) {
 	m := h.look(h.add(bunny).ID, "", false)
 	dir := filepath.Join(h.library, folder)
 	write := func() {
-		for _, f := range []string{"Big Buck Bunny (2008).en.srt", "Big Buck Bunny (2008).fr.forced.ass", "Big Buck Bunny (2008).txt", "Other.en.srt"} {
+		for _, f := range []string{"Big Buck Bunny (2008) {tmdb-10378}.en.srt", "Big Buck Bunny (2008) {tmdb-10378}.fr.forced.ass", "Big Buck Bunny (2008) {tmdb-10378}.txt", "Other.en.srt"} {
 			if err := os.WriteFile(filepath.Join(dir, f), nil, 0o644); err != nil {
 				t.Fatal(err)
 			}
 		}
 	}
 	left := func() (n int) {
-		for _, f := range []string{"Big Buck Bunny (2008).en.srt", "Big Buck Bunny (2008).fr.forced.ass"} {
+		for _, f := range []string{"Big Buck Bunny (2008) {tmdb-10378}.en.srt", "Big Buck Bunny (2008) {tmdb-10378}.fr.forced.ass"} {
 			if _, err := os.Stat(filepath.Join(dir, f)); err == nil {
 				n++
 			}
 		}
-		for _, f := range []string{"Big Buck Bunny (2008).txt", "Other.en.srt"} {
+		for _, f := range []string{"Big Buck Bunny (2008) {tmdb-10378}.txt", "Other.en.srt"} {
 			if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
 				t.Error("removed a file that isn't the movie's subtitles", f)
 			}
@@ -90,7 +90,7 @@ func TestNumbersStay(t *testing.T) {
 	a := movies()[0]
 	h.look(id, hash("c"), true)
 	b := movies()[0]
-	if a.ID < 1 || a.ID != b.ID || a.Video.ID == b.Video.ID || !strings.Contains(b.Video.Release, "OKAY") || !strings.HasSuffix(b.Video.Path, "(2008).mkv") {
+	if a.ID < 1 || a.ID != b.ID || a.Video.ID == b.Video.ID || !strings.Contains(b.Video.Release, "OKAY") || !strings.HasSuffix(b.Video.Path, "(2008) {tmdb-10378}.mkv") {
 		t.Errorf("%+v %+v", a, b)
 	}
 	h.Remove(t.Context(), "sam", id)

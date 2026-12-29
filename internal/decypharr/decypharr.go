@@ -21,6 +21,7 @@ import (
 const all = "__all__" // Decypharr's folder of everything
 
 func Register(r *adapter.Registry) {
+	registerUsenet(r)
 	r.Register(adapter.Definition{Kind: adapter.Mount, Type: "decypharr", Name: "Decypharr", Description: "Adds cached releases to your debrid account and shows them as files.",
 		Fields: []adapter.Field{
 			{Key: "url", Label: "Address", Type: adapter.URL, Required: true, Default: "http://decypharr:8282"},
@@ -34,7 +35,7 @@ func Register(r *adapter.Registry) {
 			c := remote.New("Decypharr", v["url"], true, remote.Bearer(v["token"]))
 			slow := *c
 			slow.HTTP = &http.Client{Timeout: 2 * time.Minute, CheckRedirect: c.HTTP.CheckRedirect} // adding waits for the debrid service
-			return &client{c, &slow, filepath.Clean(v["mount_path"]), map[string]string{"torbox": v["torbox"], "realdebrid": v["realdebrid"], "alldebrid": v["alldebrid"]}}, nil
+			return &client{c, &slow, filepath.Clean(v["mount_path"]), map[string]string{"torbox": v["torbox"], "realdebrid": v["realdebrid"], "alldebrid": v["alldebrid"]}, 4 * time.Second}, nil
 		}})
 }
 
@@ -43,6 +44,7 @@ type client struct {
 	slow  *remote.Client
 	mount string
 	names map[string]string // what Decypharr calls each service
+	pause time.Duration     // before asking again for something just added
 }
 
 func (d *client) Serves(service string) bool { return d.names[service] != "" }
@@ -109,6 +111,24 @@ func (d *client) Locate(ctx context.Context, hash, title string) (string, string
 		}
 	}
 	return dir, "", err
+}
+
+// Identify looks up what's in a folder of the mount.
+func (d *client) Identify(ctx context.Context, folder string) (string, string, error) {
+	l, err := d.list(ctx, folder, 1)
+	if err != nil {
+		return "", "", err
+	}
+	for _, e := range l.Entries {
+		if e.Dir && e.Name == folder && e.Hash != "" {
+			for typ, name := range d.names {
+				if name != "" && strings.EqualFold(name, e.On) {
+					return strings.ToLower(e.Hash), typ, nil
+				}
+			}
+		}
+	}
+	return "", "", nil
 }
 
 // leftover reports whether an item belongs to a debrid service that was taken out of Decypharr. It goes on
@@ -179,6 +199,7 @@ var (
 	trouble = regexp.MustCompile(`(?i)\b(429|401|403|5\d\d|rate|limit|slots?|timeout|timed out|deadline|connection|unauthori[sz]ed|token|too many|no debrid|not found in config)\b`)
 	policy  = regexp.MustCompile(`(?i)\b(dmca|copyright\w*|infring\w*|takedown|blacklisted|policy|prohibited|legal reasons)\b`)
 	absent  = regexp.MustCompile(`(?i)(torrent not cached|torrent not found|recently proven not cached)`)
+	early   = regexp.MustCompile(`(?i)\bAPI error: Status: 404\b`)
 	unknown = regexp.MustCompile(`(?i)no debrid clients available`)
 )
 
@@ -191,13 +212,25 @@ func (d *client) Add(ctx context.Context, service, hash, title string) error {
 		return &adapter.Refused{Message: "The release has no valid hash."}
 	}
 	magnet := "magnet:?xt=urn:btih:" + hash + "&dn=" + url.QueryEscape(title)
-	var out []struct {
+	type answer struct {
 		Error string `json:"error"`
 	}
+	var out []answer
 	// No downloadUncached field: Decypharr then refuses anything that isn't cached.
-	err := d.c.Need(d.slow.JSON(ctx, "POST", "/api/add", remote.Form{"arr": "cachearr", "action": "none", "debrid": name, "urls": magnet}, &out))
-	if err != nil {
-		return err
+	for try := 0; ; try++ {
+		out = nil
+		if err := d.c.Need(d.slow.JSON(ctx, "POST", "/api/add", remote.Form{"arr": "cachearr", "action": "none", "debrid": name, "urls": magnet}, &out)); err != nil {
+			return err
+		}
+		// TorBox can accept a release and not know it yet a moment later. By then it has it, so asking again adds no second copy.
+		if try > 0 || !slices.ContainsFunc(out, func(r answer) bool { return early.MatchString(r.Error) }) {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(d.pause):
+		}
 	}
 	for _, r := range out {
 		switch {
@@ -211,7 +244,7 @@ func (d *client) Add(ctx context.Context, service, hash, title string) error {
 		case trouble.MatchString(r.Error):
 			return &remote.Outage{Message: "Decypharr couldn't add it because of a problem with the debrid service."}
 		default:
-			return &adapter.Refused{Message: "Decypharr couldn't add it. It may no longer be cached."}
+			return &adapter.Refused{Message: "Decypharr couldn't add it. It may no longer be cached.", Soon: early.MatchString(r.Error)}
 		}
 	}
 	return nil

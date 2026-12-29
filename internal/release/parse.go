@@ -25,6 +25,7 @@ type Info struct {
 	Multi      bool     // several audio languages
 	TV, Pack   bool
 	ThreeD     bool
+	Upscaled   bool   // enlarged by software, so it's no better than the next lower resolution
 	Disc       bool   // a disc image or folder, not one video file
 	tags       string // everything after the title
 	since      int    // for a show, the year it started, where a first season gives it
@@ -197,6 +198,7 @@ func (i *Info) read(rest, more, raw string) {
 	case h:
 		i.HDR = "HDR"
 	}
+	i.Upscaled = upscaled.MatchString(rest)
 	i.ThreeD, i.Disc = threeD.MatchString(rest), disc.MatchString(rest)
 	spoken := subs.ReplaceAllString(rest, " ") + " " + more
 	i.Multi = multi.MatchString(spoken)
@@ -209,6 +211,8 @@ func (i *Info) read(rest, more, raw string) {
 		i.Group = m[1]
 	}
 }
+
+var upscaled = re(`\b(up-?scaled?|up ?scal(e|ed|ing)|up ?rez|ai ?enhanced|enhanced ai)\b`)
 
 var re2160, re1080, re720, re480 = re(`\b(2160p?|4k|uhd|3840 ?x ?\d+)\b`), re(`\b(1080[pi]?|1920 ?x ?\d+|fhd)\b`), re(`\b(720p?|1280 ?x ?\d+)\b`), re(`\b(480p?|576p?|sd|dvd ?rip|xvid)\b`)
 

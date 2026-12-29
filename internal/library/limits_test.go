@@ -91,7 +91,7 @@ func TestDownloadLimit(t *testing.T) {
 		t.Error(shown)
 	}
 	// It's full now, but what's already there can be used again.
-	os.Remove(filepath.Join(h.library, folder, "Big Buck Bunny (2008).mkv"))
+	os.Remove(filepath.Join(h.library, folder, "Big Buck Bunny (2008) {tmdb-10378}.mkv"))
 	if d := h.look(m.ID, hash("a"), true); d.Copy == nil || d.Copy.Hash != hash("a") {
 		t.Errorf("%s %+v", d.Note, d.Copy)
 	}

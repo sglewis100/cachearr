@@ -166,3 +166,30 @@ func (a *client) Episodes(ctx context.Context, id int) ([]adapter.ManagedEpisode
 	}
 	return out, nil
 }
+
+// Naming reads how files are named there.
+func (a *client) Naming(ctx context.Context) (*adapter.ManagedNames, error) {
+	var x struct {
+		MovieFolder string `json:"movieFolderFormat"`
+		Movie       string `json:"standardMovieFormat"`
+		ShowFolder  string `json:"seriesFolderFormat"`
+		Season      string `json:"seasonFolderFormat"`
+		Episode     string `json:"standardEpisodeFormat"`
+		Several     int    `json:"multiEpisodeStyle"`
+		Colon       any    `json:"colonReplacementFormat"` // a word in Radarr, a number in Sonarr
+	}
+	if err := a.get(ctx, "/api/v3/config/naming", &x); err != nil {
+		return nil, err
+	}
+	n := &adapter.ManagedNames{Folder: x.MovieFolder, File: x.Movie, Colon: "smart"}
+	if a.shows {
+		n = &adapter.ManagedNames{Folder: x.ShowFolder, Season: x.Season, File: x.Episode, Repeat: x.Several == 1 || x.Several == 2, Colon: "smart"}
+	}
+	switch strings.ToLower(fmt.Sprint(x.Colon)) {
+	case "delete", "0":
+		n.Colon = "delete"
+	case "dash", "1":
+		n.Colon = "dash"
+	}
+	return n, nil
+}

@@ -180,6 +180,15 @@ type UsenetMount interface {
 	Daily() int // how many files may be downloaded from indexers in a day
 }
 
+// OwnUsenet is the type of the service that streams from a person's own Usenet provider.
+const OwnUsenet = "usenet"
+
+// UsenetProvider is a source of its own: nothing has to be cached there, so only trying a release tells.
+type UsenetProvider interface {
+	UsenetMount
+	Equal() bool // whether it's as good as a cached release, or only used when there's none
+}
+
 // Patient is a mount where new items can take this long to show up, or 0 if they show up at once.
 type Patient interface{ Patience() time.Duration }
 
@@ -234,6 +243,13 @@ type Locator interface {
 	Locate(ctx context.Context, hash, title string) (dir, service string, err error)
 }
 
+// Identifier can tell which release a folder in its mount belongs to.
+type Identifier interface {
+	Mounter
+	// Identify returns a release's hash and the type of its service. Both are "" if it isn't known.
+	Identify(ctx context.Context, folder string) (hash, service string, err error)
+}
+
 // Managed is a title in another app that looks after movies or shows.
 type Managed struct {
 	ID         int      `json:"id"`
@@ -266,6 +282,20 @@ type Library interface {
 	Shows() bool
 	Titles(ctx context.Context) ([]Managed, error)
 	Episodes(ctx context.Context, id int) ([]ManagedEpisode, error)
+}
+
+// Namer is a manager that names files by patterns.
+type Namer interface {
+	Service
+	Shows() bool
+	Naming(ctx context.Context) (*ManagedNames, error)
+}
+
+// ManagedNames are patterns as Sonarr and Radarr write them.
+type ManagedNames struct {
+	Folder, Season, File string
+	Repeat               bool // S01E01E02, not S01E01-E02
+	Colon                string
 }
 
 // SubtitleFinder is an app that puts subtitles beside the videos it reads about in Cachearr.
@@ -320,6 +350,7 @@ type Refused struct {
 	Forever  bool
 	Uncached bool // it only isn't there yet
 	Broken   bool // it was added, but its file can't be read
+	Soon     bool // it may well work in an hour
 	Limit    bool // it would break a limit set in Cachearr, so nothing is wrong with it
 }
 

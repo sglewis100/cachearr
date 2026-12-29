@@ -195,3 +195,15 @@ func Write(path string, b []byte) error {
 	}
 	return nil
 }
+
+// Size is a file's size, or 0 if it can't be told.
+func Size(ctx context.Context, path string) int64 {
+	n, _ := try(ctx, 15*time.Second, func() (int64, error) {
+		st, err := os.Stat(path)
+		if err != nil {
+			return 0, err
+		}
+		return st.Size(), nil
+	})
+	return n
+}

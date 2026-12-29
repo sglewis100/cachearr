@@ -71,6 +71,9 @@ func (s *Service) mounts(ctx context.Context) (*tools, []integrations.Ready, err
 			t.mounts = append(t.mounts, x)
 		}
 	}
+	if all, err := s.conn.Ready(ctx, adapter.Debrid); err == nil {
+		t.addOwn(all)
+	}
 	return t, list, err
 }
 
@@ -85,9 +88,9 @@ type moved struct {
 }
 
 func (s *Service) everyFile(ctx context.Context) ([]*moved, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT 0,0,m.id,m.link,c.target,c.size,c.service_id,c.hash,c.title FROM movies m JOIN copies c ON c.movie_id=m.id AND c.current=1 WHERE m.link<>''
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT 0,0,m.id,m.link,c.target,c.size,c.service_id,c.hash,c.title FROM movies m JOIN copies c ON c.movie_id=m.id AND c.current=1 WHERE m.link<>'' AND c.service_id<>''
 		UNION ALL SELECT DISTINCT 1,0,e.show_id,e.link,c.target,c.size,c.service_id,c.hash,c.title FROM episodes e
-			JOIN episode_copies c ON c.show_id=e.show_id AND c.season=e.season AND c.number=e.number AND c.current=1 WHERE e.link<>''
+			JOIN episode_copies c ON c.show_id=e.show_id AND c.season=e.season AND c.number=e.number AND c.current=1 WHERE e.link<>'' AND c.service_id<>''
 		UNION ALL SELECT 0,id,title_id,'',target,size,service_id,hash,title FROM backups`)
 	if err != nil {
 		return nil, err
@@ -367,6 +370,9 @@ func (s *Service) Spread(ctx context.Context) ([]Spread, error) {
 	}
 	out := []Spread{}
 	for _, d := range all {
+		if ownUsenet(&d) { // it brings its own mount
+			continue
+		}
 		x := Spread{Type: d.Type, Service: d.Name, With: []string{}, Also: []string{}}
 		mine := t.mountFor(d.Type)
 		for _, m := range list {

@@ -174,7 +174,7 @@ func TestLinkedFilesFollow(t *testing.T) {
 			t.Error(n, got)
 		}
 	}
-	if got, _ := os.Readlink(filepath.Join(h.library, folder, "Big Buck Bunny (2008).mkv")); !strings.HasPrefix(got, w.Mount) {
+	if got, _ := os.Readlink(filepath.Join(h.library, folder, "Big Buck Bunny (2008) {tmdb-10378}.mkv")); !strings.HasPrefix(got, w.Mount) {
 		t.Error(got)
 	}
 	if h.see(d.ID).states(1) != "rrrr" || h.details(id).Copy.Health != "" || len(w.Tried) != 0 {

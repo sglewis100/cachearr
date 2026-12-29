@@ -84,6 +84,7 @@ const size = (n: number) => (n ? gb(n) : "0 GB");
 
 function Charts({ page, files, days, go }: { page: string; files: InFile[]; days?: Day[]; go: (p: string) => void }) {
   const kind = page === "/movies" ? "movies" : "shows";
+  const gaps = days?.at(-1)?.missing[kind]; // one line for each number of backups a file can be short of
   const sum = (f: (x: InFile) => boolean) => files.reduce((n, x) => n + (f(x) ? x.count : 0), 0);
   const bar = (key: string, value: string, label: string, f: (x: InFile) => boolean) => ({ label, n: sum(f), to: `${page}?${new URLSearchParams({ [key]: value })}` });
   const inBand = (k: string) => (x: InFile) => x.score >= scores[k]![0] && x.score < scores[k]![1];
@@ -96,6 +97,7 @@ function Charts({ page, files, days, go }: { page: string; files: InFile[]; days
         <Lines title={kind === "movies" ? "Movies added" : "Episodes added"} days={days} say={count} lines={[{ value: (d) => d[kind].added }]} />
         <Lines title="Fixes and redownloads" days={days} say={count} lines={[{ value: (d) => d[kind].replaced }]} />
         <Lines title="GB downloaded" days={days} say={size} lines={[{ name: "In use", value: (d) => d[kind].bytes }, { name: "Backups", value: (d) => d[kind].backups }]} />
+        {gaps && gaps.length > 0 && <Lines title="Backups missing" running days={days} say={count} lines={gaps.map((_, n) => ({ name: gaps.length > 1 ? `${n + 1} missing` : undefined, value: (d) => d.missing[kind]?.[n] }))} />}
       </>}
     </div>
   );

@@ -40,15 +40,93 @@ func (t *tools) usenetOn(service string) adapter.UsenetMount {
 
 // usenetFor is the same, if Usenet is turned on for the service. What was added before keeps working without.
 func (t *tools) usenetFor(d *integrations.Ready) adapter.UsenetMount {
+	if ownUsenet(d) {
+		return nil
+	}
 	if x, ok := d.Service.(adapter.UsenetChecker); !ok || !x.UsesUsenet() {
 		return nil
 	}
 	return t.usenetOn(d.Type)
 }
 
+func ownUsenet(d *integrations.Ready) bool { return d.Type == adapter.OwnUsenet }
+
+// addOwn takes note of the person's own Usenet provider, which has its own mount.
+func (t *tools) addOwn(all []integrations.Ready) {
+	for n := range all {
+		if p, ok := all[n].Service.(adapter.UsenetProvider); ok && t.own == nil && p.ServesUsenet(all[n].Type) {
+			t.own = &all[n]
+			t.mounts = append(t.mounts, p)
+		}
+	}
+}
+
+// offerOwn gives the Usenet releases that no debrid service has cached to the person's own provider.
+// Their files are downloaded only when it's their turn.
+func (s *Service) offerOwn(ctx context.Context, t *tools, list []*candidate, cached func(*candidate) bool) error {
+	if t.own == nil {
+		return nil
+	}
+	avoid, err := s.avoided(ctx, t, t.own.Type)
+	if err != nil {
+		return err
+	}
+	equal := t.own.Service.(adapter.UsenetProvider).Equal()
+	for _, c := range list {
+		if !c.r.Usenet && !release.IsNZB(c.r.Hash) || cached(c) {
+			continue
+		}
+		if c.capped { // by a limit that's for another service
+			c.v.Rejected, c.capped = "", false
+		}
+		if c.v.Rejected != "" {
+			continue
+		}
+		if err := s.known(ctx, c); err != nil {
+			return err
+		}
+		if c.v.Rejected != "" {
+			continue
+		}
+		if no, bad := avoid[c.r.Hash]; bad && c.r.Hash != "" {
+			c.v.Rejected = no.why
+			continue
+		}
+		c.service, c.last, c.unasked = t.own, !equal, false
+		p := release.Point{Label: availability, Value: "From your own Usenet provider", Got: 0, Max: cachedGain}
+		if equal {
+			p.Got = cachedGain
+		}
+		c.available(p)
+	}
+	return nil
+}
+
+// fetchOwn downloads the file of a release whose turn has come.
+func (s *Service) fetchOwn(ctx context.Context, t *tools, mount adapter.UsenetMount, c *candidate) error {
+	if err := s.grab(ctx, t, mount.Daily(), c); err != nil {
+		return err
+	}
+	if c.r.Hash == "" {
+		no := &adapter.Refused{Message: "Its NZB file couldn't be downloaded, or the day's limit is reached.", Limit: true}
+		if c.v.Rejected != "" {
+			no.Message = c.v.Rejected
+		}
+		return no
+	}
+	avoid, err := s.avoided(ctx, t, c.service.Type)
+	if err != nil {
+		return err
+	}
+	if no, bad := avoid[c.r.Hash]; bad { // another indexer has the same one
+		return &adapter.Refused{Message: no.why, Limit: true}
+	}
+	return nil
+}
+
 // usenet reports whether Usenet releases are of any use.
 func (t *tools) usenet() bool {
-	return slices.ContainsFunc(t.debrids, func(d integrations.Ready) bool { return t.usenetFor(&d) != nil })
+	return t.own != nil || slices.ContainsFunc(t.debrids, func(d integrations.Ready) bool { return t.usenetFor(&d) != nil })
 }
 
 // reach returns the mount for one release on a service.

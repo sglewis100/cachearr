@@ -19,6 +19,7 @@ import (
 	"cachearr/internal/events"
 	"cachearr/internal/files"
 	"cachearr/internal/jobs"
+	"cachearr/internal/naming"
 	"cachearr/internal/release"
 	"cachearr/internal/remote"
 )
@@ -166,6 +167,7 @@ type hunt struct {
 	coming  map[release.Ref]*candidate      // those in a release that was added but takes a while to show up
 	trouble *remote.Outage                  // with a service that has to be tried, while others still work
 	started time.Time
+	final   bool // everything cached had its turn
 }
 
 func (s *Service) searchShow(ctx context.Context, q showRequest) error {
@@ -321,6 +323,9 @@ func (s *Service) series(x *Show, all []*Season) *release.Series {
 
 // settle records how a search ended, for every episode it was about.
 func (h *hunt) settle(ctx context.Context, err error) (again bool, _ error) {
+	if err != nil && errors.Is(ctx.Err(), context.Canceled) { // Cachearr is stopping, and picks this up at the next start
+		return false, ctx.Err()
+	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 	defer cancel()
 	var stop *Stop
@@ -581,9 +586,15 @@ func (h *hunt) run(ctx context.Context) error {
 		h.asked[e.ref()] = true
 	}
 	if !pack && len(h.left) > 0 && finished && aired > 1 && h.x.Kind != "daily" && time.Since(h.started) < searchTime {
-		return packs()
+		if err := packs(); err != nil {
+			return err
+		}
 	}
-	return nil
+	h.final = true // nothing cached will do for the rest, so their own Usenet provider gets its turn
+	if len(h.left) == 0 || h.t.own == nil {
+		return nil
+	}
+	return h.assign(ctx)
 }
 
 // names are what indexers may call a show.
@@ -702,12 +713,15 @@ func (h *hunt) assign(ctx context.Context) error {
 		var best *candidate
 		top := 0
 		for _, c := range h.list {
+			if c.last && !h.final && h.q.Hash == "" {
+				continue
+			}
 			if c.tried || !c.ready() || c.service == nil && (misses >= h.t.budget() || time.Since(h.started) > searchTime) || h.q.Hash == "" && c.v.Rejected != "" || h.q.Hash != "" && c.r.Hash != h.q.Hash {
 				continue
 			}
 			n, slow := 0, len(h.coming) > 0 && h.t.slow(c)
 			for _, r := range c.refs {
-				if e := h.left[r]; e != nil && !(slow && h.coming[r] != nil) && h.improves(ctx, c, e) {
+				if e := h.left[r]; e != nil && (!c.last || h.asked[r] || h.q.Hash != "") && !(slow && h.coming[r] != nil) && h.improves(ctx, c, e) {
 					n++
 				}
 			}
@@ -792,7 +806,7 @@ func (h *hunt) improves(ctx context.Context, c *candidate, e *Episode) bool {
 	if v.Rejected != "" && e.Copy.Manual {
 		now = 100
 	}
-	return c.hope() >= now+betterBy && !h.hold(ctx, e)
+	return !c.last && c.hope() >= now+betterBy && !h.hold(ctx, e)
 }
 
 // missing lists the episodes still being looked for.
@@ -875,21 +889,22 @@ func (h *hunt) place(ctx context.Context, c *candidate, dir string, names []stri
 	ctx, stop := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 	defer stop()
 	var linked []*Episode
-	stale, changed := map[string]bool{}, map[string]bool{}
+	stale, changed, moved := map[string]bool{}, map[string]bool{}, map[string]string{}
 	links := map[*Episode]string{}
 	for _, name := range names {
 		es := groups[name]
 		slices.SortFunc(es, func(a, b *Episode) int { return a.Number - b.Number })
-		path, err := h.link(es, filepath.Join(dir, name))
+		path, err := h.link(ctx, es, filepath.Join(dir, name), c)
 		if err != nil {
 			return err
 		}
 		for _, e := range es {
 			if e.link != "" && e.link != path {
 				stale[e.link] = true
+				moved[e.link] = path
 			}
 			if e.link != "" && e.Copy != nil && e.Copy.Title != c.r.Title {
-				changed[e.link] = true
+				changed[path] = true
 			}
 			links[e] = path
 			linked = append(linked, e)
@@ -952,6 +967,7 @@ func (h *hunt) place(ctx context.Context, c *candidate, dir string, names []stri
 		if err := h.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM episodes WHERE show_id=? AND link=?)", h.x.ID, old).Scan(&used); err != nil || used {
 			continue
 		}
+		follow(old, moved[old])
 		if err := unlinkEpisode(old); err != nil {
 			h.log.Error("could not remove the old link", "path", old, "error", err)
 		}
@@ -971,46 +987,54 @@ func (h *hunt) place(ctx context.Context, c *candidate, dir string, names []stri
 
 var plainTitle = regexp.MustCompile(`(?i)^(tba|tbd|episode \d+)?$`)
 
-func clip(s string, n int) string {
-	for len(s) > n {
-		r := []rune(s)
-		s = string(r[:len(r)-1])
+// link puts the file in the library, keeping its name where possible. Titles get corrected after
+// airing, and a new name could cost people what they've watched.
+func (h *hunt) link(ctx context.Context, es []*Episode, target string, c *candidate) (string, error) {
+	p, err := h.naming(ctx, naming.Shows)
+	if err != nil {
+		return "", err
 	}
-	return strings.TrimRight(s, " .")
-}
-
-// link puts the file in the library, keeping its name when only the release changes.
-func (h *hunt) link(es []*Episode, target string) (string, error) {
+	list, err := h.episodes(ctx, h.x.ID)
+	if err != nil {
+		return "", err
+	}
+	facts := episodeFacts(&h.x.Info, es, earlier(list, es[0].Season))
 	folder := h.x.folder
-	title := files.Name(h.x.Info.Title)
 	if folder == "" {
-		name := title
-		if h.x.Info.Year > 0 {
-			name = fmt.Sprintf("%s (%d)", title, h.x.Info.Year)
+		if folder, err = h.newFolder(ctx, h.t.set.Shows, p, facts, h.x.ID); err != nil {
+			return "", err
 		}
-		folder = filepath.Join(h.t.set.Shows, fmt.Sprintf("%s {tmdb-%d}", name, h.x.Info.TMDB))
 	}
 	if _, err := os.Stat(filepath.Dir(folder)); err != nil {
 		return "", &Stop{"The shows folder can't be reached. Check it in Settings."}
 	}
-	dir := filepath.Join(folder, fmt.Sprintf("Season %02d", es[0].Season))
+	dir := filepath.Join(folder, p.SeasonName(facts))
+	was, used := facts, map[string]bool{}
+	was.Episodes = nil
+	for _, season := range list {
+		for _, e := range season.Episodes {
+			if e.link == "" {
+				continue
+			}
+			if e.Season == es[0].Season { // a season stays in one folder, whatever new ones are called
+				dir = filepath.Dir(e.link)
+			}
+			switch {
+			case e.link == es[0].link && es[0].link != "":
+				was.Episodes = append(was.Episodes, e.Number)
+			case !slices.ContainsFunc(es, func(o *Episode) bool { return o.ref() == e.ref() }):
+				used[e.link] = true
+			}
+		}
+	}
 	if err := os.MkdirAll(dir, 0o775); err != nil {
 		h.log.Error("could not create a show's folder", "error", err)
 		return "", &Stop{"Cachearr can't write to the shows folder. Check its permissions."}
 	}
-	code := fmt.Sprintf("S%02dE%02d", es[0].Season, es[0].Number)
-	if last := es[len(es)-1]; last != es[0] {
-		code += fmt.Sprintf("-E%02d", last.Number)
-	}
-	name := clip(title, 110) + " - " + code
-	if t := es[0].Title; !plainTitle.MatchString(t) {
-		name += " - " + clip(files.Name(t), 80)
-	}
-	path := filepath.Join(dir, name+strings.ToLower(filepath.Ext(target)))
-	// Titles get corrected after airing. The name stays, to protect what people have watched.
-	old := es[0].link
-	if base := filepath.Base(old); strings.EqualFold(filepath.Ext(old), filepath.Ext(target)) && (strings.Contains(base, " "+code+" ") || strings.Contains(base, " "+code+".")) {
-		path = old
+	new := &fileFacts{c.r.Title, target, c.service.Name}
+	path := nameFor(p, dir, new.into(facts), es[0].Copy.facts().into(was), es[0].link, filepath.Ext(target))
+	if used[path] {
+		path = strings.TrimSuffix(path, filepath.Ext(path)) + " - " + naming.Code(facts.Season, facts.Episodes) + filepath.Ext(path)
 	}
 	if err := files.Link(target, path); err != nil {
 		h.log.Error("could not link an episode", "error", err)
@@ -1033,7 +1057,7 @@ func (h *hunt) save(ctx context.Context) error {
 	for n, c := range h.list[:min(len(h.list), keepListed)] {
 		points, _ := json.Marshal(append([]release.Point{}, c.v.Points...))
 		service := ""
-		if c.service != nil {
+		if c.service != nil && c.r.Hash != "" {
 			service = c.service.Name
 		}
 		if _, err := tx.ExecContext(ctx, "INSERT INTO episode_results(show_id,season,number,place,hash,title,indexer,size,score,points,service,reason,covers,untried) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM shows WHERE id=?)",

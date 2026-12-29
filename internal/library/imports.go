@@ -94,6 +94,9 @@ func (s *Service) there(ctx context.Context, t *tools, list []*candidate) {
 
 // order is rank, with ties going to what's there already.
 func (c *candidate) order() int {
+	if c.last {
+		return c.rank() - 1000
+	}
 	if c.have {
 		return c.rank() + alike
 	}

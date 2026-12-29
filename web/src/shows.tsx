@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { api, useApi, type Activity, type LibrarySettings, type User } from "./api";
 import { Browse } from "./browse";
 import { inOrder, type Entry } from "./filter";
 import { type Backup, BackupList, faults, FileState, Fix, type Coming, type Look, Looking, NextLook, OnItsWay, backupsFound } from "./health";
 import { Preview } from "./preview";
+import { CheckFolder } from "./folder";
 import { useRefresh } from "./refresh";
 import { Log, orders } from "./log";
 import { can, Copied, date, Face, gb, Name, Points, Poster, Quality, Releases, SetupNote, tongue, type Result } from "./movies";
@@ -166,7 +167,7 @@ function Search({ show, season, manage, look, reload, number, searchedAt, label,
 }
 
 // The search for everything a show is missing, with its progress and outcome beside the button.
-function SearchAll({ show, manage, reload }: { show: Details; manage: boolean; reload: () => Promise<unknown> }) {
+function SearchAll({ show, manage, reload, children }: { show: Details; manage: boolean; reload: () => Promise<unknown>; children: ReactNode }) {
   const [asked, setAsked] = useState<{ missing: string[]; sent: boolean }>();
   const act = useAction();
   const meta = useRefresh(`/api/shows/${show.id}`, reload);
@@ -179,11 +180,11 @@ function SearchAll({ show, manage, reload }: { show: Details; manage: boolean; r
     await reload();
     setAsked((a) => a && { ...a, sent: true });
   };
-  if (!manage) return null;
+  if (!manage) return <div className="buttons after">{children}</div>;
   return (
     <div className="search">
-      <div className="search-line">
-        <div className="buttons"><button disabled={act.busy || meta.busy || working || !!at} onClick={() => act.run(search)}>{working ? "Searching…" : "Search now"}</button>{meta.button(act.busy || working || !!at)}</div>
+      <div className="search-line below">
+        <div className="buttons"><button disabled={act.busy || meta.busy || working || !!at} onClick={() => act.run(search)}>{working ? "Searching…" : "Search now"}</button>{meta.button(act.busy || working || !!at)}<CheckFolder kind="shows" id={show.id} title={show.info.title} disabled={act.busy || working || !!at} seasons={show.seasons} reload={reload} />{children}</div>
         <div role="status">
           {meta.note}
           {working ? <p><span className="spinner" aria-hidden="true" />{at ? `${seasonName(at.number)}: ${at.progress || "Starting the search."}` : "Starting the search."}</p>
@@ -246,6 +247,7 @@ function History({ show, me, go, season = 0, number = 0 }: { show: string; me: U
 function EpisodeRow({ e, ...shared }: Shared & { e: Episode }) {
   const [open, setOpen] = useState(false);
   const [asking, setAsking] = useState(false);
+  const [taking, setTaking] = useState(false);
   const act = useAction();
   const { season, show, keep, target, manage, reload } = shared;
   const want = async (wanted: boolean) => { await api("PUT", `/api/shows/${show}/wanted`, { season: e.season, episode: e.number, wanted }); await reload(); };
@@ -271,6 +273,8 @@ function EpisodeRow({ e, ...shared }: Shared & { e: Episode }) {
         {act.error && <Problem>{act.error}</Problem>}
         <Search {...shared} number={e.number} searchedAt={e.searchedAt} label="Search now" note={e.note} copy={e.copy} coming={e.coming} canSearch={!e.older && e.airAt !== 0 && e.airAt * 1000 <= Date.now()} />
         {e.copy && <details><summary>Current File</summary><p className="release">{e.copy.title}</p><p className="muted">{gb(e.copy.size)} on {e.copy.service}, linked {moment(e.copy.linkedAt)}{e.copy.manual ? ", chosen by hand" : ", the best match when it was linked"}</p><FileState copy={e.copy} /><BackupList backups={e.backups} /><Points points={e.copy.points} score={e.copy.score} />{e.better && <p className="muted">Good enough is {target} points, so a better release may replace this one.</p>}</details>}
+        {manage && e.copy && <div className="buttons"><button onClick={() => setTaking(true)}>Remove from library</button></div>}
+        {taking && <Confirm title={`Remove ${code(e)} from your library?`} text="Cachearr will take its link out of the folder and stop looking for this episode. If the file holds other episodes too, they go with it. Nothing is deleted from your debrid account, and ticking “Get this episode” brings it back." action="Remove episode" onConfirm={async () => { await api("POST", `/api/shows/${show}/folder/gone`, { season: e.season, episodes: [e.number], do: "stop", last: true }); await reload(); }} onClose={() => setTaking(false)} />}
         <section><h3>History</h3><History show={show} me={shared.me} go={shared.go} season={e.season} number={e.number} /></section>
         {asking && (on
           ? <Confirm title="Stop keeping this episode?" text={`${code(e)} will no longer be kept on purpose. If it's older than the ${latest}, Cachearr will remove it from your library. Nothing is deleted from your debrid account.`} action="Stop keeping it" onConfirm={() => want(false)} onClose={() => setAsking(false)} />
@@ -280,9 +284,9 @@ function EpisodeRow({ e, ...shared }: Shared & { e: Episode }) {
   );
 }
 
-function SeasonBlock({ start, ...shared }: Shared & { start: boolean }) {
+function SeasonBlock(shared: Shared) {
   const { season, show, keep, manage, reload } = shared;
-  const [open, setOpen] = useState(start);
+  const [open, setOpen] = useState(false);
   const [order, setOrder] = useOrder("episodes", "up");
   const act = useAction();
   const list = season.episodes, ready = list.filter((e) => e.status === "ready").length, missing = list.filter((e) => e.status === "missing").length, bad = list.filter((e) => e.copy?.health === "broken" || e.copy?.health === "wrong").length;
@@ -292,10 +296,10 @@ function SeasonBlock({ start, ...shared }: Shared & { start: boolean }) {
         <span className={`status ${season.working >= 0 ? "accent" : bad ? "error" : missing ? "warning" : ready === list.length ? "ok" : "unknown"}`}>{season.working >= 0 ? "Working on it" : `${ready} of ${list.length} ready${bad ? `, ${bad} broken` : ""}${missing ? `, ${missing} missing` : ""}`}</span></button></h3>
       {open && <div className="season-body">
         <Search {...shared} number={0} searchedAt={season.searchedAt} label="Find missing episodes" note={season.note} canSearch={missing > 0} />
-        {manage && <Check label={season.number ? "Get every episode of this season" : "Get every special"} checked={list.every((e) => e.wanted)} onChange={(wanted) => act.run(async () => { await api("PUT", `/api/shows/${show}/wanted`, { season: season.number, wanted }); await reload(); })} />}
+        <div className="season-bar">{manage && <Check label={season.number ? "Get every episode of this season" : "Get every special"} checked={list.every((e) => e.wanted)} onChange={(wanted) => act.run(async () => { await api("PUT", `/api/shows/${show}/wanted`, { season: season.number, wanted }); await reload(); })} />}
+          {list.length > 1 && <Choice label="Sort" value={order} onChange={setOrder} options={orders} />}</div>
         {manage && keep > 0 && season.number > 0 && <p className="help">Only the {keep === 1 ? "latest episode is" : `latest ${keep} episodes are`} kept. To keep an older one as well, open it and choose to get it.</p>}
         {act.error && <Problem>{act.error}</Problem>}
-        {list.length > 1 && <div className="between end"><Choice label="Sort" value={order} onChange={setOrder} options={orders} /></div>}
         <ul className="episodes">{inOrder(list, order).map((e) => <EpisodeRow key={e.number} e={e} {...shared} />)}</ul>
       </div>}
     </li>
@@ -328,8 +332,6 @@ export function ShowPage({ id, me, go }: { id: string; me: User; go: (p: string)
   const now = Date.now() / 1000;
   const next = all.filter((e) => !e.copy && e.airAt > now).sort((a, b) => a.airAt - b.airAt)[0];
   const ready = all.filter((e) => e.status === "ready").length, missing = all.filter((e) => e.status === "missing").length;
-  // The season being watched now is the one to open first.
-  const latest = [...real].reverse().find((x) => x.episodes.some((e) => e.airAt !== 0 && e.airAt * 1000 <= Date.now()))?.number ?? real[0]?.number;
   const facts = [i.year, plural(real.length, "season"), i.runtime && `${i.runtime} min`, i.genres?.join(", ")].filter(Boolean).join(" · ");
   const extra = keep && keep > 0 ? all.filter((e) => e.copy && !e.kept && e.airAt !== 0 && e.airAt <= now).length - keep : 0;
   return (
@@ -349,17 +351,16 @@ export function ShowPage({ id, me, go }: { id: string; me: User; go: (p: string)
           {manage && <div className="controls">
             <Quality value={s.profile} onChange={(profile) => change({ profile })} />
             <div><Choice label="How releases number episodes" value={s.kind} onChange={(kind) => change({ kind: kind as Show["kind"] })} options={kinds} /><p className="help">Change this only if searches find the wrong episodes.</p></div>
-            <Check label="Get new episodes as they air" checked={s.follow} onChange={(follow) => change({ follow })} />
-            <Keep value={keep ?? s.keep} onChange={setKeep} error={act.fields.keep} />
+            <div className="checks"><Check label="Get new episodes as they air" checked={s.follow} onChange={(follow) => change({ follow })} />
+              <Keep value={keep ?? s.keep} onChange={setKeep} error={act.fields.keep} /></div>
             {keep !== undefined && keep !== s.keep && <div className="buttons"><button disabled={act.busy} onClick={async () => { if (extra > 0) setTrimming(extra); else if (await change({ keep })) setKeep(undefined); }}>Save</button><button onClick={() => setKeep(undefined)}>Cancel</button></div>}
             {act.error && <Problem>{act.error}</Problem>}
           </div>}
-          <SearchAll show={s} manage={manage} reload={reload} />
-          <div className="buttons after"><button aria-haspopup="dialog" onClick={() => setHistory(true)}>History</button>{manage && <button onClick={() => setRemoving(true)}>Remove</button>}</div>
+          <SearchAll show={s} manage={manage} reload={reload}><button aria-haspopup="dialog" onClick={() => setHistory(true)}>History</button>{manage && <button onClick={() => setRemoving(true)}>Remove</button>}</SearchAll>
         </div>
       </div>
-      <section><div className="between"><h2>Seasons</h2>{s.seasons.length > 1 && <Choice label="Seasons Sort" value={order} onChange={setOrder} options={orders} />}</div>
-        {s.seasons.length ? <ul className="seasons">{inOrder(s.seasons, order).map((x) => <SeasonBlock key={x.number} show={id} keep={s.keep} target={s.target} season={x} manage={manage} me={me} go={go} look={s.look} reload={reload} start={x.number === latest} />)}</ul> : <p className="muted">TMDB doesn't list any episodes yet. Cachearr checks twice a day.</p>}
+      <section><div className="season-bar"><h2>Seasons</h2>{s.seasons.length > 1 && <Choice label="Seasons Sort" value={order} onChange={setOrder} options={orders} />}</div>
+        {s.seasons.length ? <ul className="seasons">{inOrder(s.seasons, order).map((x) => <SeasonBlock key={x.number} show={id} keep={s.keep} target={s.target} season={x} manage={manage} me={me} go={go} look={s.look} reload={reload} />)}</ul> : <p className="muted">TMDB doesn't list any episodes yet. Cachearr checks twice a day.</p>}
         <p className="help">Exact air times come from <a href="https://www.tvmaze.com" target="_blank" rel="noreferrer">TVmaze</a>.</p>
       </section>
       {!!i.cast?.length && <section><h2>Cast</h2><ul className="cast">{i.cast.map((p, n) => <li key={n}><Face photo={p.photo} /><span><strong>{p.name}</strong>{p.role && <span className="muted">{p.role}</span>}</span></li>)}</ul></section>}

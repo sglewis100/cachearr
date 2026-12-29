@@ -477,6 +477,27 @@ func TestMovieRoles(t *testing.T) {
 	for _, r := range [][2]string{{"POST", "/api/movies"}, {"PATCH", "/api/movies/" + id}, {"DELETE", "/api/movies/" + id}, {"POST", "/api/movies/" + id + "/search"}, {"POST", "/api/movies/" + id + "/refresh"}, {"POST", "/api/shows/" + id + "/refresh"}, {"GET", "/api/lookup/movies?q=x"}, {"PUT", "/api/settings/library"}} {
 		view.want(403, r[0], r[1], o{})
 	}
+	if n := admin.want(200, "GET", "/api/naming", nil)["movies"].(map[string]any); n["now"] != "everywhere" || len(n["profiles"].([]any)) != 4 {
+		t.Error(n)
+	}
+	style := o{"name": "Short", "folder": "{Title} {tmdb-{TmdbId}}", "file": "{Title}", "several": "range", "colon": "smart", "spaces": " "}
+	short := admin.want(200, "PUT", "/api/naming/movies", style)["id"].(string)
+	admin.want(422, "PUT", "/api/naming/movies", o{"name": "Bad"})
+	admin.want(404, "PUT", "/api/naming/books", style)
+	style["kind"] = "movies"
+	if n := admin.want(200, "POST", "/api/naming/preview", style); n["folder"] == "" {
+		t.Error(n)
+	}
+	admin.want(200, "POST", "/api/naming/movies/use", o{"id": short})
+	admin.want(200, "GET", "/api/naming/movies/changes", nil)
+	admin.want(409, "POST", "/api/naming/movies/rename", o{}) // nothing has a file yet
+	admin.want(409, "POST", "/api/naming/movies/undo", o{})
+	admin.want(200, "GET", "/api/naming/import", nil)
+	mover, _ := a.user(admin, "mover", "full")
+	for _, r := range [][2]string{{"GET", "/api/naming"}, {"POST", "/api/naming/preview"}, {"GET", "/api/naming/import"}, {"PUT", "/api/naming/movies"}, {"DELETE", "/api/naming/movies/" + short}, {"POST", "/api/naming/movies/use"}, {"GET", "/api/naming/movies/changes"}, {"POST", "/api/naming/movies/rename"}, {"POST", "/api/naming/movies/undo"}} {
+		mover.want(403, r[0], r[1], o{})
+	}
+	admin.want(200, "DELETE", "/api/naming/movies/"+short, nil)
 	undated := admin.want(200, "POST", "/api/movies", o{"tmdbId": 999002, "profile": "balanced"})["id"].(string)
 	full, _ := a.user(admin, "helper", "full")
 	if n := full.want(200, "POST", "/api/movies/"+undated+"/refresh", nil); n["changed"] != false {

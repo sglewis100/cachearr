@@ -31,6 +31,17 @@ It's for personal use, and doesn't allow dedicated, VPS or cloud servers. It can
 1. Create an account and add premium time.
 2. Open the API keys page, create a key named Cachearr and copy it.
 
+### Usenet via Decypharr
+
+This streams from your own Usenet provider. It has nothing to do with TorBox's Usenet, which is a setting of TorBox. Cachearr uses it only when nothing suitable is cached, unless you choose otherwise. It isn't used for backup copies.
+
+[Decypharr's Usenet settings](https://docs.decypharr.com/guides/quick-start/)
+
+1. You need an account with a Usenet provider, and a Usenet indexer in Prowlarr or NZBHydra2.
+2. In Decypharr, open Settings, then **Usenet**, and enter your provider's server, port, username, password and number of connections. Leave a few connections free if you use the provider elsewhere too.
+3. Restart Decypharr, then add this service in Cachearr with Decypharr's address and API token.
+4. The mount folder is the one that contains `nzbs`, such as `/mounts/torbox` if it's the same Decypharr.
+
 ## Mounts
 
 ### Decypharr
@@ -59,7 +70,7 @@ One Decypharr can hold several debrid services. With one for each, a backup copy
 ```
 
 1. Open Decypharr at port 8282. It has a short setup of its own. Under **Authentication**, choose a username and password.
-2. Under **Debrid Account**, choose your service and enter the same API key as in Cachearr. Skip Usenet.
+2. Under **Debrid Account**, choose your service and enter the same API key as in Cachearr. Skip Usenet, unless you have a Usenet provider of your own. You can add it later.
 3. For the **Download Folder**, enter `/app/downloads`. Cachearr doesn't use it, but Decypharr asks for one.
 4. Under **Mount System**, choose DFS. Set the mount path to `/mnt/mounts/torbox`, `/mnt/mounts/realdebrid` or `/mnt/mounts/alldebrid`, the cache directory to `/app/cache`, and the disk cache size to at least `10GB`, or `50GB` if you have room. With the usual `500MB`, files stop being readable when many are added or played at once.
 5. Finish its setup. Then open Settings, then Auth, and copy the API token.

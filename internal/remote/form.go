@@ -2,6 +2,7 @@ package remote
 
 import (
 	"bytes"
+	"cmp"
 	"mime/multipart"
 )
 
@@ -13,7 +14,7 @@ func writeUpload(buf *bytes.Buffer, u Upload) string {
 		w.WriteField(k, v) // writing to memory can't fail
 	}
 	if u.Name != "" {
-		f, _ := w.CreateFormFile("file", u.Name)
+		f, _ := w.CreateFormFile(cmp.Or(u.Field, "file"), u.Name)
 		f.Write(u.File)
 	}
 	w.Close()

@@ -43,7 +43,7 @@ func TestUsenet(t *testing.T) {
 	if d.Copy == nil || !strings.HasPrefix(d.Copy.Hash, "nzb:") || !strings.Contains(d.Copy.Title, "POST") {
 		t.Fatalf("%s %+v", d.Note, d.Copy)
 	}
-	link := filepath.Join(h.library, folder, "Big Buck Bunny (2008).mkv")
+	link := filepath.Join(h.library, folder, "Big Buck Bunny (2008) {tmdb-10378}.mkv")
 	if to, _ := os.Readlink(link); !strings.HasPrefix(to, h.w.Dav) {
 		t.Error("linked to", to)
 	}

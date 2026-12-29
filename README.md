@@ -57,10 +57,11 @@ To reach Cachearr from outside, put it behind a [reverse proxy](docs/reverse-pro
 - **Mounts** must be visible to Cachearr and your media server at the same path. Keep them all under `/mounts`, each in a folder of its own, and one volume covers them.
 - **Limits:** each debrid service can have a number of GB that Cachearr may add in 30 days (no limit unless you set one). TorBox also has a largest download, 200 GB unless you change it. A release over one service's limit can still come from another.
 - **Usenet** is off until you turn it on in the TorBox settings. It needs TorBox Pro, the TorBox WebDAV mount and a Usenet indexer in Prowlarr or NZBHydra2. Only releases TorBox already has are used.
+- **Your own Usenet provider** can be used too, through Decypharr, which streams releases instead of downloading them. Enter the provider in Decypharr, then add "Usenet via Decypharr" under Services. Cachearr uses it only when nothing suitable is cached, or by score alone if you choose that.
 - **Plex** should have "Empty trash automatically after every scan" turned off, or Plex can drop titles while a mount is briefly down and add them again later as new, without your collections and custom posters. With it off, titles you remove keep a trash can in Plex until you choose Empty Trash for that library.
 - **Bazarr** reads a library only from Radarr and Sonarr, so Cachearr answers in their place, read-only, at `/radarr` and `/sonarr`. Add Bazarr in Services, and the Subtitles page shows what to enter. Bazarr needs to see the library folders at the same paths and be able to write there. It follows one Radarr and one Sonarr, so if yours follows real ones, run a second Bazarr. When a video is replaced by another release or removed, its subtitles go too, so that Bazarr finds matching ones. Turn that off in the Bazarr settings if you add your own.
 
-So far, only Silo, Decypharr, Bazarr and the indexers have been used fully with real servers. Plex, Emby and Jellyfin have picked up new titles and removals for real, and Cachearr has noticed what's playing on all four media servers. Emby shows new titles after about 90 seconds, which is its own default delay. Email and ntfy notifications work for real. TorBox WebDAV works for real with cached torrents, but slowly: new releases take several minutes to show up, and files read several times slower than through Decypharr, so use Decypharr if you can. rdt-client works for real with TorBox, with the same delay, since it needs that mount too. So do webhooks and Apprise. Usenet through TorBox is tested against a stand-in.
+So far, only Silo, Decypharr, Bazarr and the indexers have been used fully with real servers. Plex, Emby and Jellyfin have picked up new titles and removals for real, and Cachearr has noticed what's playing on all four media servers. Emby shows new titles after about 90 seconds, which is its own default delay. Email and ntfy notifications work for real. TorBox WebDAV works for real with cached torrents, but slowly: new releases take several minutes to show up, and files read several times slower than through Decypharr, so use Decypharr if you can. rdt-client works for real with TorBox, with the same delay, since it needs that mount too. So do webhooks and Apprise. Usenet, through TorBox or your own provider, is tested against stand-ins only.
 
 ## Requests
 
@@ -69,6 +70,12 @@ People with the Limited role can search for titles and request them. Admins and 
 ## Moving from Sonarr and Radarr
 
 Connect them under Services in Settings, then choose titles under Import. You can filter the list, import a few titles or all of them, and copy which episodes Sonarr monitors. Cachearr only reads from Sonarr and Radarr. It finds its own release for each title, one title at a time and up to 30 an hour unless you change that, and prefers a release that's already in your account when it scores about as well as the best one. Cachearr uses its own library folders, so nothing you have now is moved. Once a title is imported, stop Sonarr or Radarr from managing it: they may delete a release that Cachearr also uses.
+
+## Names and folders
+
+Under Naming in Settings you choose how folders and files are called, for movies and for shows. The usual names work in Plex, Emby, Jellyfin and Silo. You can pick another profile, build your own with a live preview, or copy the names your Sonarr and Radarr use. New files get the chosen names. For files you already have, Cachearr shows every old and new name and renames them only when you confirm. Only links are renamed, never what's in your debrid account.
+
+**Check folder**, on the page of a movie or show, compares its folder with what Cachearr has on record. It can add files that something else put there, and put back or let go of ones that were removed. It changes nothing until you confirm, and it never deletes a file that isn't a link.
 
 ## Notifications
 

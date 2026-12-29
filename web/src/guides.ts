@@ -63,6 +63,16 @@ export const guides: Record<string, Guide> = {
     steps: ["Create an account and add premium time.", "Open the API keys page, create a key named Cachearr and copy it."],
     note: "It's for personal use, and doesn't allow dedicated, VPS or cloud servers. It can't say what it has cached, so Cachearr tries the best few releases.",
   },
+  usenet: {
+    name: "Usenet via Decypharr", links: [["Decypharr's Usenet settings", "https://docs.decypharr.com/guides/quick-start/"]],
+    steps: [
+      "You need an account with a Usenet provider, and a Usenet indexer in Prowlarr or NZBHydra2.",
+      "In Decypharr, open Settings, then **Usenet**, and enter your provider's server, port, username, password and number of connections. Leave a few connections free if you use the provider elsewhere too.",
+      "Restart Decypharr, then add this service in Cachearr with Decypharr's address and API token.",
+      "The mount folder is the one that contains `nzbs`, such as `/mounts/torbox` if it's the same Decypharr.",
+    ],
+    note: "This streams from your own Usenet provider. It has nothing to do with TorBox's Usenet, which is a setting of TorBox. Cachearr uses it only when nothing suitable is cached, unless you choose otherwise. It isn't used for backup copies.",
+  },
   decypharr: {
     name: "Decypharr", links: [["Documentation", "https://sirrobot01.github.io/decypharr"]],
     docker: `  decypharr:
@@ -78,7 +88,7 @@ ${fuse}
     restart: unless-stopped`,
     steps: [
       "Open Decypharr at port 8282. It has a short setup of its own. Under **Authentication**, choose a username and password.",
-      "Under **Debrid Account**, choose your service and enter the same API key as in Cachearr. Skip Usenet.",
+      "Under **Debrid Account**, choose your service and enter the same API key as in Cachearr. Skip Usenet, unless you have a Usenet provider of your own. You can add it later.",
       "For the **Download Folder**, enter `/app/downloads`. Cachearr doesn't use it, but Decypharr asks for one.",
       "Under **Mount System**, choose DFS. Set the mount path to `/mnt/mounts/torbox`, `/mnt/mounts/realdebrid` or `/mnt/mounts/alldebrid`, the cache directory to `/app/cache`, and the disk cache size to at least `10GB`, or `50GB` if you have room. With the usual `500MB`, files stop being readable when many are added or played at once.",
       "Finish its setup. Then open Settings, then Auth, and copy the API token.",
@@ -275,7 +285,7 @@ ${writes}
   },
 };
 
-const groups: [string, string[]][] = [["Debrid Services", ["torbox", "realdebrid", "alldebrid"]], ["Mounts", ["decypharr", "rdtclient", "torbox_mount"]], ["Indexers", ["prowlarr", "jackett", "nzbhydra2", "ratssearch", "byparr"]], ["Titles and Artwork", ["tmdb"]], ["Media Servers", ["plex", "emby", "jellyfin", "silo"]], ["Subtitles and Notifications", ["bazarr", "ntfy", "apprise"]]];
+const groups: [string, string[]][] = [["Debrid Services", ["torbox", "realdebrid", "alldebrid", "usenet"]], ["Mounts", ["decypharr", "rdtclient", "torbox_mount"]], ["Indexers", ["prowlarr", "jackett", "nzbhydra2", "ratssearch", "byparr"]], ["Titles and Artwork", ["tmdb"]], ["Media Servers", ["plex", "emby", "jellyfin", "silo"]], ["Subtitles and Notifications", ["bazarr", "ntfy", "apprise"]]];
 
 // The same instructions as a page for the repository.
 export function page() {

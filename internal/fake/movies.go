@@ -37,6 +37,7 @@ type Release struct {
 	Never    bool   // added, but never appears in the mount
 	Broken   bool   // appears, but isn't a video
 	Usenet   bool   // offered by a Usenet indexer, and cached on TorBox if Cached says so
+	Own      bool   // complete at the person's own Usenet provider
 }
 
 // World imitates TMDB, Prowlarr, Decypharr and Silo, and keeps a folder as the mount.
@@ -46,6 +47,9 @@ type World struct {
 	Hide  bool     // TorBox's WebDAV doesn't show new items yet
 	NZBs  int      // files downloaded
 	Held  []string // Usenet releases in the account
+	Posts []string // given to Decypharr for the own provider, in order
+	Busy  bool     // Decypharr is still checking them
+	NoOwn bool     // Decypharr has no provider
 
 	mu          sync.Mutex
 	Releases    []Release
@@ -411,6 +415,53 @@ func (w *World) Handler() http.Handler {
 		send(rw, 200, obj{"success": true, "data": list})
 	})
 
+	on("decypharr", "GET /debug/stats", bearer, func(rw http.ResponseWriter, r *http.Request) {
+		out := obj{"uptime": 1}
+		if !w.NoOwn {
+			out["usenet"] = obj{"providers": 1}
+		}
+		send(rw, 200, out)
+	})
+	on("decypharr", "GET /api/browse/nzbs", bearer, func(rw http.ResponseWriter, r *http.Request) {
+		out := []any{}
+		for _, x := range w.Releases {
+			if slices.Contains(w.Posts, x.Title) && x.Own && !w.Busy {
+				w.fill(filepath.Join(w.Mount, "nzbs"), x)
+				out = append(out, obj{"name": x.Title, "info_hash": "ID-" + x.Hash, "is_dir": true, "active_debrid": "usenet"})
+			}
+		}
+		send(rw, 200, obj{"entries": out, "total": len(out), "total_pages": 1})
+	})
+	on("decypharr", "POST /sabnzbd/api", nil, func(rw http.ResponseWriter, r *http.Request) {
+		if r.FormValue("cat") == "" || r.URL.RawQuery != "" {
+			panic("wrong request to Decypharr's SABnzbd")
+		}
+		switch r.FormValue("mode") + r.FormValue("name") {
+		case "addfile":
+			f, _, err := r.FormFile("name")
+			if err != nil || r.FormValue("action") != "none" {
+				panic("wrong file for Decypharr")
+			}
+			body, _ := io.ReadAll(f)
+			for _, x := range w.Releases {
+				if x.Usenet && strings.Contains(string(body), x.Hash) {
+					w.Posts = append(w.Posts, x.Title)
+					send(rw, 200, obj{"status": true, "nzo_ids": []string{"ID-" + x.Hash}})
+					return
+				}
+			}
+		case "history":
+			out := []any{}
+			for _, x := range w.Releases {
+				if slices.Contains(w.Posts, x.Title) && !x.Own && !w.Busy && r.FormValue("nzo_ids") == "id-"+x.Hash {
+					out = append(out, obj{"nzo_id": "ID-" + x.Hash, "status": "Failed", "fail_message": "missing"})
+				}
+			}
+			send(rw, 200, obj{"history": obj{"slots": out}})
+		case "historydelete":
+			send(rw, 200, obj{"status": true})
+		}
+	})
 	on("decypharr", "GET /api/browse/__all__", bearer, func(rw http.ResponseWriter, r *http.Request) {
 		out := []any{}
 		for _, x := range w.Releases {

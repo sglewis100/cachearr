@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 export type Permission = string;
 export type User = { id: string; username: string; name: string; email: string; role: string; disabled: boolean; mode: "" | "auto" | "day" | "night"; skin: string; createdAt: number; twoFactor: boolean; recoveryKeysLeft: number; requestLimit: number; autoApprove: boolean; permissions?: Permission[] };
@@ -47,19 +47,26 @@ export function startLive() {
   return () => s.close();
 }
 
+// One at a time: however many calls come in while one runs, a single one follows it.
+export function single(load: () => Promise<void>) {
+  let now: Promise<void> | undefined, next: Promise<void> | undefined;
+  const start = () => now = load().finally(() => { now = undefined; });
+  return (): Promise<void> => now ? next ??= now.then(() => { next = undefined; return start(); }) : start();
+}
+
 // With several topics, separated by spaces, a hint about any of them counts.
 export function useApi<T>(path: string, topic?: string) {
   const [data, setData] = useState<T>();
   const [error, setError] = useState("");
   const latest = useRef(0);
-  const reload = useCallback(async () => {
+  const reload = useMemo(() => single(async () => {
     if (!path) return; // nothing to ask for
     const n = ++latest.current;
     try {
       const d = await api<T>("GET", path);
       if (n === latest.current) { setData(d); setError(""); }
     } catch (e) { if (n === latest.current) setError(message(e)); }
-  }, [path]);
+  }), [path]);
   useEffect(() => {
     void reload();
     const l = (t: string) => { if (topic?.split(" ").includes(t) || t === "*") void reload(); };

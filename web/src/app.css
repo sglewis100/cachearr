@@ -72,8 +72,10 @@ section > button { width: auto; }
 
 .library { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(24rem, 100%), 1fr)); column-gap: 2.5rem; }
 .library > section { align-content: start; }
-.charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(max(14rem, 40%), 100%), 1fr)); gap: 1.5rem 1.25rem; margin-top: 0.75rem; }
+.charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(max(14rem, 40%), 100%), 1fr)); gap: 0.75rem; margin-top: 0.75rem; }
+.charts figure { padding: 0.75rem 1rem; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; }
 .bars { margin: 0; }
+.charts .bars { padding-inline: 0.5rem; }
 .bars figcaption { padding: 0 0.5rem 0.25rem; font-size: 0.875rem; font-weight: 650; }
 .bars a { display: grid; grid-template-columns: 6rem minmax(0, 1fr) auto; gap: 0.75rem; align-items: center; padding: 0.25rem 0.5rem; font-size: 0.875rem; color: inherit; text-decoration: none; }
 .bars strong { text-align: right; font-variant-numeric: tabular-nums; }
@@ -174,14 +176,14 @@ form.narrow > fieldset legend { position: static; clip-path: none; width: auto; 
 .poster { display: block; width: 100%; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 8px; background: var(--raised); margin-bottom: 0.5rem; }
 .poster.blank { display: grid; place-items: center; padding: 0.75rem; text-align: center; color: var(--muted); font-size: 0.875rem; overflow: hidden; }
 .movie { display: grid; grid-template-columns: 13rem minmax(0, 1fr); gap: 2rem; align-items: start; margin-bottom: 2.75rem; }
-.movie > div { display: grid; gap: 0.75rem; }
+.movie > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.75rem; }
 .overview { max-width: 65ch; }
 /* Behind the title and details, at no more than 8% under text so every skin stays readable. */
 .backdrop { position: absolute; z-index: -1; inset: 0 0 auto auto; width: 100%; height: 30rem; object-fit: cover; pointer-events: none; mask-repeat: no-repeat; mask-image: linear-gradient(color-mix(in srgb, black 8%, transparent) 60%, transparent); }
 @media (min-width: 75rem) { /* room to show it clearly at the right, with the text kept to the left */
   .backdrop { width: 65%; clip-path: inset(0 0 0 2px); height: auto; aspect-ratio: 16 / 9; mask-composite: intersect;
     mask-image: linear-gradient(to right, transparent, color-mix(in srgb, black 8%, transparent) 12% 42%, color-mix(in srgb, black 85%, transparent) 68%), linear-gradient(black 10rem, color-mix(in srgb, black 25%, transparent) 15.5rem, transparent 30rem); }
-  .backdrop:not([hidden]) + .movie > div > :not(dl) { max-width: 55%; }
+  .backdrop:not([hidden]) + .movie > div > :not(dl, .controls, .search, .after) { max-width: 55%; }
 }
 .title-logo { display: block; max-width: min(100%, 20rem); max-height: 7rem; border-radius: 1px; }
 [data-mode="day"] .title-logo.light, [data-mode="night"] .title-logo.dark { background: var(--text); box-shadow: 0 0 0 0.5rem var(--text); margin-block: 0.5rem; }
@@ -189,7 +191,7 @@ form.narrow > fieldset legend { position: static; clip-path: none; width: auto; 
 .backdrop:not([hidden]) + .movie { --muted: color-mix(in srgb, var(--text) 85%, var(--bg)); }
 .tagline { font-size: 1.0625rem; color: var(--muted); }
 .rating { display: inline-block; padding: 0 0.375rem; margin-right: 0.5rem; border: 1px solid var(--muted); border-radius: 4px; font-size: 0.8125rem; font-weight: 600; }
-.facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr)); gap: 0.875rem 1.5rem; margin: 0.25rem 0; }
+.facts { display: flex; flex-wrap: wrap; gap: 0.625rem 1.75rem; margin: 0.25rem 0; }
 .facts dt { color: var(--muted); font-size: 0.875rem; }
 .facts dd { margin: 0; }
 .cast { display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: 0.875rem 1.25rem; }
@@ -203,7 +205,11 @@ form.narrow > fieldset legend { position: static; clip-path: none; width: auto; 
 .tags { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .tags li { padding: 0.125rem 0.625rem; border: 1px solid var(--line); border-radius: 6px; font-size: 0.875rem; }
 .plain { max-height: 14rem; overflow: auto; }
-.controls { display: grid; gap: 1rem; max-width: 20rem; margin-top: 0.5rem; }
+.controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: 0.5rem 1.25rem; align-items: start; max-width: 44rem; margin-top: 0.5rem; }
+.controls > .checks, .controls > .buttons, .controls > .progress, .controls > .problem { grid-column: 1 / -1; }
+.checks { display: flex; flex-wrap: wrap; align-items: start; gap: 0 1.75rem; }
+.search-line.below > [role="status"] { flex-basis: 100%; }
+.search-line.below > [role="status"]:empty { display: none; }
 .progress { min-height: 1.5rem; }
 .spinner { display: inline-block; width: 1em; height: 1em; margin-right: 0.5rem; vertical-align: -0.125em; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.8s linear infinite; }
 @keyframes spin { to { transform: rotate(1turn); } }
@@ -230,7 +236,7 @@ form.narrow > fieldset legend { position: static; clip-path: none; width: auto; 
 .seasons { display: grid; gap: 0.75rem; }
 .season { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
 .season h3 button { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.25rem 1rem; width: 100%; min-height: 3.25rem; padding: 0.5rem 1.25rem; border: 0; border-radius: 10px; font-size: 1rem; font-weight: 650; text-align: left; }
-.season-body { display: grid; gap: 0.75rem; padding: 0.25rem 1.25rem 1.25rem; }
+.season-body { display: grid; gap: 0.5rem; padding: 0.25rem 1.25rem 0.75rem; }
 .search, .episode-more { display: grid; gap: 0.75rem; }
 .search-line { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; }
 .search-line > [role="status"] { flex: 1 1 14rem; min-width: 0; }
@@ -240,12 +246,16 @@ form.narrow > fieldset legend { position: static; clip-path: none; width: auto; 
 .episodes { border-top: 1px solid var(--line); }
 .episodes > li { border-bottom: 1px solid var(--line); }
 .episodes > li:last-child { border-bottom: 0; }
-.episode { display: grid; grid-template-columns: 2.25rem minmax(0, 1fr) auto; gap: 0.25rem 0.75rem; align-items: center; width: 100%; min-height: 3.5rem; padding: 0.5rem 0.25rem; border: 0; border-radius: 0; text-align: left; font-weight: 400; }
+.episode { display: grid; grid-template-columns: 2.25rem minmax(0, 1fr) auto; gap: 0.25rem 0.75rem; align-items: center; width: 100%; min-height: 2.75rem; padding: 0.375rem 0.25rem; border: 0; border-radius: 0; text-align: left; font-weight: 400; }
 .episode .number { color: var(--muted); font-variant-numeric: tabular-nums; }
 .episode .name { display: grid; overflow-wrap: anywhere; }
+@media (min-width: 48rem) { .episode .name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.75rem; } }
 .between { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 0.5rem 1rem; }
 .between .field { width: 15rem; }
-.between.end { justify-content: flex-end; }
+.season-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.25rem 1rem; }
+.season-bar .field { display: flex; align-items: center; gap: 0.625rem; width: auto; margin-left: auto; }
+.season-bar .field label { white-space: nowrap; }
+.season-bar .field select { width: auto; }
 .history, .found-releases { display: grid; gap: 0.75rem; }
 .release-bar { display: grid; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); gap: 0.75rem; align-items: end; }
 .release-bar > :first-child { grid-column: 1 / -1; }
@@ -323,7 +333,7 @@ legend { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; ove
   .rows li:has(> time) { flex-wrap: wrap; }
   .requests li { grid-template-columns: 3.5rem minmax(0, 1fr); row-gap: 0.75rem; }
   .requests .buttons { grid-column: 1 / -1; }
-  .movie { grid-template-columns: 1fr; gap: 1.25rem; }
+  .movie { grid-template-columns: minmax(0, 1fr); gap: 1.25rem; }
   .about { grid-template-columns: 6rem minmax(0, 1fr); gap: 1rem; }
   .movie .poster { width: 9rem; }
   .browse-main { grid-template-columns: 1fr 1fr; }
@@ -427,6 +437,8 @@ ol.bullets { list-style: decimal; }
 .plot .top { position: absolute; bottom: 100%; left: 0; font-size: 0.75rem; color: var(--muted); }
 .dot { position: absolute; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--bg); }
 .dot.d1 { background: var(--muted); }
+.key .l2, .plot .l2 { stroke: var(--warn); stroke-dasharray: 1 4; stroke-linecap: round; }
+.dot.d2 { background: var(--warn); }
 .dot.on { width: 12px; height: 12px; margin: -6px 0 0 -6px; }
 .days { position: absolute; inset: -1rem 0; display: grid; grid-template-columns: repeat(7, 1fr); }
 .names { display: grid; grid-template-columns: repeat(7, 1fr); margin-top: 0.5rem; font-size: 0.75rem; color: var(--muted); text-align: center; }
@@ -439,3 +451,28 @@ ol.bullets { list-style: decimal; }
 .import-dialog > .filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr)); gap: 1rem; }
 .import-dialog .rows li { flex-wrap: nowrap; }
 @media (max-width: 40rem) { .import-dialog .rows li { flex-wrap: wrap; } }
+
+.naming { padding: 1rem 1.25rem 1.25rem; margin-bottom: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+.naming-pick { display: flex; flex-wrap: wrap; align-items: end; gap: 0.75rem 1rem; }
+.naming-pick .field { flex: 1 1 14rem; max-width: 22rem; }
+.naming-look { display: grid; gap: 0.5rem; padding: 0.75rem 1rem; background: var(--raised); border-radius: 6px; font-size: 0.875rem; overflow-wrap: anywhere; }
+.tree, .tree ul { list-style: none; }
+.tree ul { padding-left: 1.25rem; }
+.tree, .mono, .pair-names dd { font-family: ui-monospace, monospace; font-size: 0.8125rem; }
+.naming-checks { display: grid; gap: 0.25rem; }
+.naming-run { display: grid; gap: 0.5rem; margin-bottom: 0.5rem; }
+.naming-run progress { width: 100%; height: 0.625rem; accent-color: var(--accent); }
+.parts { display: grid; gap: 0.625rem; }
+.parts .buttons { gap: 0.375rem; margin-top: 0.25rem; }
+.parts button { padding: 0.25rem 0.5rem; font-size: 0.8125rem; }
+.renames { max-height: 50vh; overflow: auto; }
+.renames details { width: 100%; }
+.renames summary { cursor: pointer; }
+.pair-names { display: grid; grid-template-columns: 2.5rem minmax(0, 1fr); gap: 0.125rem 0.5rem; margin: 0.5rem 0 0; overflow-wrap: anywhere; }
+.pair-names dt { color: var(--muted); font-size: 0.8125rem; }
+.pair-names dd { margin: 0; }
+.found-file { display: grid; gap: 0.375rem; width: 100%; overflow-wrap: anywhere; }
+.found-file .field { max-width: 24rem; }
+.found-choices { display: flex; flex-wrap: wrap; align-items: center; gap: 0 1.5rem; }
+.found-choices .field { flex: 1 1 15rem; display: flex; align-items: center; gap: 0.625rem; }
+.found-choices .field label { flex: none; }

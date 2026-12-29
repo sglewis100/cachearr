@@ -10,7 +10,7 @@ import { AdapterField, Check, Confirm, Dialog, HealthNote, Input, moment, Proble
 
 // Several services of a kind can work side by side, unless there's only one to choose from.
 const kinds: { kind: string; path: string; tab?: string; title: string; about: string; add: string; one?: boolean }[] = [
-  { kind: "debrid", path: "/settings/services", tab: "Debrid", title: "Debrid Services", about: "TorBox is asked what it has cached. Real-Debrid and AllDebrid can't say, so Cachearr tries the best few releases there. Each one also needs a mount.", add: "Add debrid service" },
+  { kind: "debrid", path: "/settings/services", tab: "Debrid", title: "Debrid Services", about: "TorBox is asked what it has cached. Real-Debrid and AllDebrid can't say, so Cachearr tries the best few releases there. Each one also needs a mount. Your own Usenet provider can be used through Decypharr as well.", add: "Add debrid service" },
   { kind: "metadata", path: "/settings/services/details", title: "Movie Details", about: "Titles, release dates and artwork.", add: "Add TMDB", one: true },
   { kind: "indexer", path: "/settings/services/indexers", title: "Indexers", about: "Where Cachearr searches for releases. If you add several, it searches them all.", add: "Add indexer" },
   { kind: "mount", path: "/settings/services/mounts", title: "Mounts", about: "Show cached releases as files that your media server can play. TorBox's own WebDAV is needed for Usenet releases.", add: "Add mount" },

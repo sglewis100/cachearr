@@ -292,9 +292,23 @@ func (p *patrol) gone(f *linked) bool {
 	return false
 }
 
+// follows looks up where a link is now. It reports false if it was renamed since this round began.
+func (p *patrol) follows(ctx context.Context, f *linked) bool {
+	var link string
+	q, args := "SELECT link FROM movies WHERE id=?", []any{f.id}
+	if f.show && len(f.refs) > 0 {
+		q, args = "SELECT link FROM episodes WHERE show_id=? AND season=? AND number=?", []any{f.id, f.refs[0].Season, f.refs[0].Number}
+	}
+	if err := p.db.QueryRowContext(ctx, q, args...).Scan(&link); err != nil || link == "" || link == f.link {
+		return err == nil && link != ""
+	}
+	f.link = link
+	return false
+}
+
 // read tries the file twice, putting back a link that was deleted.
 func (p *patrol) read(ctx context.Context, f *linked) error {
-	if _, err := os.Lstat(f.link); f.spare == 0 && errors.Is(err, fs.ErrNotExist) && files.Prove(ctx, f.target) == nil {
+	if _, err := os.Lstat(f.link); f.spare == 0 && errors.Is(err, fs.ErrNotExist) && p.follows(ctx, f) && files.Prove(ctx, f.target) == nil {
 		if err := os.MkdirAll(filepath.Dir(f.link), 0o775); err == nil {
 			if err := files.Link(f.target, f.link); err == nil {
 				p.record(ctx, p.db, f, events.System, "relinked", "")
