@@ -27,6 +27,7 @@ type Info struct {
 	ThreeD     bool
 	Disc       bool   // a disc image or folder, not one video file
 	tags       string // everything after the title
+	since      int    // for a show, the year it started, where a first season gives it
 }
 
 func re(s string) *regexp.Regexp { return regexp.MustCompile(`(?i)` + s) }

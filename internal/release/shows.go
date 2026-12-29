@@ -95,6 +95,8 @@ var (
 	bare     = re(` (\d{2,4})(?:v\d)? ?[\[(]`)
 	complete = re(`\b(?:the )?complete\b`)
 	firstTag = re(tag.String()[4:] + `|\b(hdr|hdr10|dv|dovi|bd|bdrip|dts|ddp?a? ?[257] [01]|atmos|repack|proper)\b`)
+	inFull   = re(`^(.*?\S)[\s\-(\[]+(?:the )?complete(?: series)?$`) // "complete", before the seasons
+	started  = re(`[\[(] ?((?:19|20)\d\d)(?: ?- ?(?:(?:19|20)?\d\d)?)? ?[\])]`)
 	digits   = re(`\d+`)
 	lastYear = re(`^(.*\S)[\s\[(]+((?:19|20)\d\d)[\s\])]*$`)
 	country  = re(`^(.*\S)[\s\[(]+(us|usa|uk|gb|au|nz|ca|ie|jp|kr)[\s\])]*$`)
@@ -193,8 +195,13 @@ func ParseShow(name string) (Info, Numbers) {
 		}
 	}
 	i.Title = strings.Trim(spaces.ReplaceAllString(flat[:start], " "), " -([{")
+	if m := inFull.FindStringSubmatch(i.Title); m != nil && len(n.Seasons) > 0 {
+		i.Title = strings.Trim(m[1], " -([{")
+	}
 	if m := lastYear.FindStringSubmatch(i.Title); m != nil {
 		i.Year = number(m[2])
+	} else if m := started.FindStringSubmatch(flat[end:]); m != nil && len(n.Seasons) > 0 && n.Seasons[0] == 1 {
+		i.since = number(m[1])
 	}
 	// A single episode's own title comes next. It can hold any word, so tags count only after it.
 	rest := flat[end:]
@@ -318,6 +325,9 @@ func (s *Series) named(i Info, sameID bool) (why string, unsure bool) {
 
 const namesakePoints = 15
 
+// near allows a year's difference, since sites don't always agree.
+func near(a, b int) bool { return a != 0 && b != 0 && a-b <= 1 && b-a <= 1 }
+
 // Judge checks a release against the show and scores it. It also returns the episodes it holds.
 func (s *Series) Judge(r adapter.Release, p Profile, languages []string) (Verdict, []Ref) {
 	i, n := ParseShow(r.Title)
@@ -337,6 +347,9 @@ func (s *Series) Judge(r adapter.Release, p Profile, languages []string) (Verdic
 	var rivals []adapter.Namesake
 	if unsure {
 		rivals = s.rivals(n)
+		if near(i.since, s.Year) { // it says when its first season was
+			rivals = slices.DeleteFunc(rivals, func(x adapter.Namesake) bool { return x.Year != 0 && !near(i.since, x.Year) })
+		}
 	}
 	bigger := -1
 	if !s.Leading {

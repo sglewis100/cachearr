@@ -41,6 +41,24 @@ func TestNamesakes(t *testing.T) {
 			t.Errorf("%s: %q, want %q", name, got, c.want)
 		}
 	}
+	amazing := series(adapter.Show{Title: "Amazing Stories", Year: 1985, Language: "en", Votes: 5, Namesakes: []adapter.Namesake{{Year: 2020, Votes: 9, Seasons: 1, Ended: true}}, Stage: "Ended"}, "standard", 5, 5)
+	for name, c := range map[string]struct {
+		want string
+		refs int
+	}{
+		"Amazing Stories 1985  Complete Seasons 1 and 2 DVDRip x264 [i_c]": {"", 10},
+		"Amazing Stories (1985) The Complete Series S01-S02 DVDRip x264":   {"", 10},
+		"Amazing Stories S01 [1985-86] (Complete) 720p WEB-DL MP4":         {"", 5},
+		"Amazing Stories S01 (1985) 720p WEB-DL":                           {"", 5},
+		"Amazing Stories S01 [2020] 720p WEB-DL":                           {"This could be the 2020 show of the same name. The release doesn't say which one it is.", 5},
+		"Amazing Stories S01 [Complete] 720p WEB-DL":                       {"This could be the 2020 show of the same name. The release doesn't say which one it is.", 5},
+		"Amazing Stories 2020 Complete Season 1 720p WEB-DL":               {"This is the 2020 show, not the 1985 one.", 5},
+		"Other Stories 1985 Complete Seasons 1 and 2 DVDRip":               {"The title doesn't match.", 10},
+	} {
+		if v, refs := amazing.Judge(adapter.Release{Title: name, Size: 9e9}, BuiltIn()[0], []string{"en"}); v.Rejected != c.want || len(refs) != c.refs {
+			t.Errorf("%s: %q covers %d, want %q covers %d", name, v.Rejected, len(refs), c.want, c.refs)
+		}
+	}
 	var old adapter.Show // as saved before the dates were known
 	if err := json.Unmarshal([]byte(`{"namesakes":[2011,0]}`), &old); err != nil || len(old.Namesakes) != 2 || old.Namesakes[0].Year != 2011 || old.Namesakes[1].Votes == 0 {
 		t.Error(err, old.Namesakes)
