@@ -278,12 +278,12 @@ containers=$(docker ps -a --format '{{.Names}}|{{.Image}}|{{.Label "com.docker.c
 
 known() { grep -qxF -- "$2" <<<"$(cut -d'|' -f"$1" <<<"$containers")"; } # known column value
 
-# Containers whose image, or own name, is one of the given names.
+# Containers whose image, or own name, is one of the given names. With "mine", those from the compose file being replaced; without, all others.
 matching() {
-  printf '%s\n' "$containers" | awk -F'|' -v want="$1" -v dir="$dir" '
+  printf '%s\n' "$containers" | awk -F'|' -v want="$1" -v mine="${2:-}" -v dir="$dir" '
     BEGIN { k = split(want, w, ",") }
     { i = $2; sub(/@.*/, "", i); sub(/.*\//, "", i); sub(/:.*/, "", i)
-      for (j = 1; j <= k; j++) if ($1 != "" && $5 != dir && (i == w[j] || $1 == w[j])) { print $1; next } }'
+      for (j = 1; j <= k; j++) if ($1 != "" && ($5 == dir) == (mine != "") && (i == w[j] || $1 == w[j])) { print $1; next } }'
 }
 
 title "Set up Cachearr"
@@ -295,7 +295,9 @@ say "The folder also gets .env and next-steps.txt."
 dir=/srv/cachearr k=2
 while [ -e "$dir/compose.yaml" ] || [ -e "$dir/compose.yml" ] || [ -e "$dir/docker-compose.yml" ] || known 4 "$(basename "$dir")"; do dir=/srv/cachearr-$k; k=$((k + 1)); done
 plain='^/[A-Za-z0-9._/-]*[A-Za-z0-9_-]$' # nothing that means something else in .env or compose.yaml
-suggested=$dir
+free=$dir suggested=$dir
+# A file this script made is most likely the one to change.
+if grep -qs "^# Made by Cachearr's setup.sh" /srv/cachearr/compose.yaml; then suggested=/srv/cachearr; fi
 while :; do
   ask "Folder" "$suggested"
   dir=${answer%/}
@@ -309,26 +311,30 @@ while :; do
   if [ -e "$dir/docker-compose.yml" ] || [ -e "$dir/compose.yml" ]; then say "That folder already has a compose file of its own. Choose another one."; continue; fi
   if [ -e "$dir/compose.yaml" ]; then
     say "That folder already has a compose.yaml. Anything you added to it yourself won't be in the new one, but a copy is kept."
-    yes_no "Replace it" n || continue
+    if ! yes_no "Replace it" n; then suggested=$free; continue; fi
   fi
   break
 done
 
 # --- Which services ---
 
+# A container from the compose file that's being replaced has to stay in the new one. It keeps its settings.
+ours() { printf '%s\n' "$containers" | awk -F'|' -v c="$1" -v d="$dir" '$1 == c && $5 == d {f = 1} END {exit !f}'; }
 have='' # type|container, one per line
 new=''  # types
 away='' # types that run somewhere else
 while IFS='|' read -r type name _ _ _ images about <&3; do
-  found=$(matching "$images")
+  found=$(matching "$images") mine=$(matching "$images" mine)
   title "Will you be using $name?"
   say "$about"
+  if [ -n "$mine" ]; then say "It's in the compose file you're replacing. Choose 2 to keep it, with its settings."; fi
   say "  1 - Yes, and it's already installed${found:+ ($(printf '%s' "$found" | tr '\n' ' ' | sed 's/ /, /g'))}"
   say "  2 - Yes, add it to the compose file"
   say "  3 - No"
   default=3
   case $type in decypharr | prowlarr) default=2 ;; byparr) case " $new $have" in *" prowlarr"* | *prowlarr"|"* | *" jackett"* | *jackett"|"*) default=2 ;; esac ;; esac
   if [ -n "$found" ]; then default=1; fi
+  if [ -n "$mine" ]; then default=2; fi
   while :; do ask "Choose" "$default"; case $answer in 1 | 2 | 3) break ;; esac; say "Answer 1, 2 or 3."; done
   case $answer in
   2) new="$new $type" ;;
@@ -360,6 +366,7 @@ while IFS='|' read -r type name _ _ _ images about <&3; do
     while :; do
       ask "Its container name, or Enter if it runs somewhere else" ""
       if [ -z "$answer" ]; then away="$away $type"; break; fi
+      if ours "$answer"; then say "$answer is in the compose file you're replacing, so it goes into the new one and keeps its settings."; new="$new $type"; break; fi
       if known 1 "$answer"; then have="$have$type|$answer"$'\n'; break; fi
       say "There's no container named $answer."
     done
@@ -376,8 +383,11 @@ if has_new decypharr; then
   say "  1 - TorBox"
   say "  2 - Real-Debrid"
   say "  3 - AllDebrid"
+  before=1 each=1 # what the compose file being replaced has
+  if ours decypharr-realdebrid; then before="$before 2" each=2; fi
+  if ours decypharr-alldebrid; then before="$before 3" each=2; fi
   while :; do
-    ask "Choose one or more, such as: 1 2" "1"
+    ask "Choose one or more, such as: 1 2" "$before"
     debrid='' ok=1
     for i in $answer; do case $i in 1) d=torbox ;; 2) d=realdebrid ;; 3) d=alldebrid ;; *) ok=''; break ;; esac
       case " $debrid " in *" $d "*) ;; *) debrid="$debrid $d" ;; esac
@@ -391,7 +401,7 @@ if has_new decypharr; then
     say "One Decypharr can hold them all. With one for each, a backup copy can be the very same release on another service."
     say "  1 - One for all of them"
     say "  2 - One for each"
-    while :; do ask "Choose" "1"; case $answer in 1 | 2) break ;; esac; say "Answer 1 or 2."; done
+    while :; do ask "Choose" "$each"; case $answer in 1 | 2) break ;; esac; say "Answer 1 or 2."; done
     if [ "$answer" = 1 ]; then debrid=${debrid%% *}; fi
   fi
 fi
@@ -521,7 +531,7 @@ locate() { # locate container port
   if [ "$mode" = host ]; then use_host=1; address=http://host.docker.internal:$2; return; fi
   nets=$(inspect "$c" '{{range $k, $v := .NetworkSettings.Networks}}{{$k}}{{"\n"}}{{end}}' | sed '/^$/d')
   while IFS= read -r net; do # one it already joined, if there is one
-    if [ -n "$net" ] && [[ " $joined " == *" $net "* ]]; then address=http://$c:$2; return; fi
+    if [ -n "$net" ] && [[ " $joined ${project}_default " == *" $net "* ]]; then address=http://$c:$2; return; fi
   done <<<"$nets"
   net=$(printf '%s\n' "$nets" | grep -vxE 'bridge|host|none|' | head -1 || true)
   if [ -n "$net" ]; then joined="${joined:+$joined }$net"; address=http://$c:$2; return; fi
