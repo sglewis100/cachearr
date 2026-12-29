@@ -3,6 +3,12 @@ import { has, lines } from "./filter";
 // One file of a release, and what a person or Cachearr says it is.
 export type Matched = { name: string; size: number; season: number; episodes: number[]; movie: boolean };
 
+// Names without the folder they all share, which is usually the release's own name again.
+export function shortNames(names: string[]): string[] {
+  const top = names[0]?.split("/")[0] + "/";
+  return names.every((n) => n.startsWith(top)) ? names.map((n) => n.slice(top.length)) : names;
+}
+
 // The first episode that two files are set to, if any.
 export function clash(files: Matched[]): string {
   const seen = new Set<string>();

@@ -57,7 +57,7 @@ export function Input({ label, name, value, start, onChange, type = "text", erro
   );
 }
 
-export function Choice({ label, value, onChange, options, error }: { label: string; value: string; onChange: (v: string) => void; options: { value: string; label: string }[]; error?: string }) {
+export function Choice({ label, value, onChange, options, error, help }: { label: string; value: string; onChange: (v: string) => void; options: { value: string; label: string }[]; error?: string; help?: string }) {
   const id = useId();
   return (
     <div className="field">
@@ -65,6 +65,7 @@ export function Choice({ label, value, onChange, options, error }: { label: stri
       <select id={id} value={value} onChange={(e) => onChange(e.target.value)} aria-invalid={!!error}>
         {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
       </select>
+      {help && <p className="help">{help}</p>}
       {error && <p className="problem">{error}</p>}
     </div>
   );

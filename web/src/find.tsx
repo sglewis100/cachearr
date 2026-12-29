@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, ApiError, message, type Point } from "./api";
-import { age, anyFind, clash, type Matched, sift, tooOld } from "./match";
+import { age, anyFind, clash, type Matched, shortNames, sift, tooOld } from "./match";
 import { Check, Choice, Dialog, Input, Problem, useAction } from "./ui";
 import { gb, Points } from "./movies";
 
@@ -73,8 +73,8 @@ function Finder({ kind, id, title, words: start, seasons = [], reload, onClose }
         <button type="submit" className="primary" disabled={act.busy || !!working}>{working === "search" ? "Searching…" : "Search"}</button>
       </form>
       {status}
-      {trouble && <Problem>{trouble}</Problem>}
-      {find && working !== "search" && <List rows={find.results} busy={!!working || act.busy} pending={working === "open" ? last : undefined} onLook={look} />}
+      {trouble && last === undefined && <Problem>{trouble}</Problem>}
+      {find && working !== "search" && <List rows={find.results} busy={!!working || act.busy} pending={working === "open" ? last : undefined} failed={last} problem={trouble || ""} onLook={look} />}
     </Dialog>
   );
 }
@@ -83,7 +83,7 @@ const marks: Record<Row["state"], string> = { cached: "ok", untried: "warning", 
 const where = (r: Row) => r.state === "cached" ? `Cached on ${r.service}` : r.state === "untried" ? `Not tried yet on ${r.untried}` : r.state === "own" ? "Usenet, not checked yet" : r.state === "unchecked" ? (r.usenet ? "Usenet, not looked up yet" : "Not checked yet") : "Not cached";
 const verbs: Record<Row["state"], string> = { cached: "See files", untried: "Try this", own: "Check this", unchecked: "Check this", uncached: "" };
 
-function List({ rows, busy, pending, onLook }: { rows: Row[]; busy: boolean; pending?: number; onLook: (r: Row) => void }) {
+function List({ rows, busy, pending, failed, problem, onLook }: { rows: Row[]; busy: boolean; pending?: number; failed?: number; problem: string; onLook: (r: Row) => void }) {
   const [f, setF] = useState(anyFind);
   const [most, setMost] = useState(50);
   const set = (k: keyof typeof f) => (v: string) => { setF({ ...f, [k]: v }); setMost(50); };
@@ -107,6 +107,7 @@ function List({ rows, busy, pending, onLook }: { rows: Row[]; busy: boolean; pen
             {r.usenet && tooOld(r.posted, now) && <p className="muted">This post is very old, so parts of it may be gone.</p>}
             {r.reason && <p className="muted">Cachearr by itself would skip this one: {r.reason}</p>}
             {!r.reason && r.points.length > 0 && <details><summary>Why this score: {String(r.score).replace("-", "\u2212")}</summary><Points points={r.points} score={r.score} /></details>}
+            {failed === r.key && problem && <Problem>{problem}</Problem>}
           </div>
           {pending === r.key ? <span className="muted"><span className="spinner" aria-hidden="true" />Looking…</span>
             : <div className="find-side">{r.current && <span className="status ok">In use</span>}{verbs[r.state] && <button disabled={busy} aria-label={`${verbs[r.state]}: ${r.title}`} onClick={() => onLook(r)}>{verbs[r.state]}</button>}</div>}
@@ -124,7 +125,7 @@ function Match({ kind, seasons, opened, busy, onBack, onUse }: { kind: Kind; sea
   const change = (n: number, x: Partial<Matched>) => setFiles(files.map((f, i) => (i === n ? { ...f, ...x } : f)));
   const taken = files.filter((f) => f.movie || f.episodes.length > 0), twice = clash(files), count = taken.reduce((n, f) => n + (f.movie ? 1 : f.episodes.length), 0);
   const all = seasons.flatMap((s) => s.episodes.map((e) => ({ value: `${s.number}/${e.number}`, label: `${code(s.number, [e.number])}${e.title ? ` ${e.title}` : ""}` })));
-  const playing = act.fields.playing;
+  const playing = act.fields.playing, short = shortNames(files.map((f) => f.name));
   const use = (anyway: boolean) => act.run(() => onUse(taken, anyway));
   return (
     <>
@@ -135,7 +136,7 @@ function Match({ kind, seasons, opened, busy, onBack, onUse }: { kind: Kind; sea
         const several = f.episodes.length > 1 ? [{ value: now, label: code(f.season, f.episodes) }] : [];
         return (
           <li key={f.name}><div className="found-file">
-            <strong>{f.name}</strong><span className="muted">{gb(f.size)}</span>
+            <strong>{short[n]}</strong><span className="muted">{gb(f.size)}</span>
             {kind === "movies" ? <Check label="This is the movie" checked={f.movie} onChange={(movie) => setFiles(files.map((x, i) => ({ ...x, movie: i === n && movie })))} />
               : <Choice label="Episode" value={now} onChange={(v) => { const [s, e] = v.split("/"); change(n, v ? { season: Number(s), episodes: e!.split("+").map(Number) } : { episodes: [] }); }} options={[{ value: "", label: "Leave this file out" }, ...several, ...all]} />}
           </div></li>

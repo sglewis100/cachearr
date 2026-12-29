@@ -1,10 +1,16 @@
 import { expect, test } from "vitest";
-import { age, anyFind, clash, sift, tooOld } from "./match";
+import { age, anyFind, clash, shortNames, sift, tooOld } from "./match";
 
 const file = (season: number, ...episodes: number[]) => ({ name: "x", size: 1, season, episodes, movie: false });
 test("finds two files for one episode", () => {
   expect(clash([file(1, 1, 2), file(1, 3), file(2, 1), file(1), file(1)])).toBe("");
   expect(clash([file(1, 1, 2), file(1, 2)])).toBe("S01E02");
+});
+
+test("leaves out a folder that every file shares", () => {
+  expect(shortNames(["A/1.mkv", "A/b/2.mkv"])).toEqual(["1.mkv", "b/2.mkv"]);
+  expect(shortNames(["A/1.mkv", "2.mkv"])).toEqual(["A/1.mkv", "2.mkv"]);
+  expect(shortNames([])).toEqual([]);
 });
 
 const day = 86400, now = 20000 * day;

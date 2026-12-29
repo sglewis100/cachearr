@@ -34,10 +34,11 @@ export function Poster({ info, size }: { info: { title: string; poster?: string 
 }
 
 // The title of a page, as its own artwork if there is any.
-export function Name({ info }: { info: { title: string; logo?: string } }) {
+export function Name({ info }: { info: { title: string; listedTitle?: string; logo?: string } }) {
   const [bad, setBad] = useState("");
   const [tone, setTone] = useState("");
-  if (!info.logo || bad === info.logo) return <h1>{info.title}</h1>;
+  // The artwork has TMDB's title, so it can't stand for one a person chose.
+  if (!info.logo || info.listedTitle || bad === info.logo) return <h1>{info.title}</h1>;
   // Some logos are nearly white or nearly black, and need a backing in one of the two modes.
   const look = (img: HTMLImageElement) => {
     const c = document.createElement("canvas"), g = c.getContext("2d");
