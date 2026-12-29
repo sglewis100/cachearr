@@ -28,6 +28,7 @@ type Slot struct {
 	Date    string // when it aired, YYYY-MM-DD
 	Runtime int
 	Aired   bool
+	Title   string
 	running int // its place counted over all seasons, as anime releases do
 }
 
@@ -36,6 +37,8 @@ type Series struct {
 	*adapter.Show
 	Kind  string // standard, daily or anime
 	Slots []Slot
+	// Picked means a person chose the release, so its numbers are taken at their word.
+	Picked bool
 }
 
 func NewSeries(show *adapter.Show, kind string, slots []Slot) *Series {
@@ -48,7 +51,7 @@ func NewSeries(show *adapter.Show, kind string, slots []Slot) *Series {
 			slots[i].running = n
 		}
 	}
-	return &Series{show, kind, slots}
+	return &Series{Show: show, Kind: kind, Slots: slots}
 }
 
 func (s *Series) slot(r Ref) *Slot {
@@ -97,6 +100,9 @@ var (
 	firstTag = re(tag.String()[4:] + `|\b(hdr|hdr10|dv|dovi|bd|bdrip|dts|ddp?a? ?[257] [01]|atmos|repack|proper)\b`)
 	inFull   = re(`^(.*?\S)[\s\-(\[]+(?:the )?complete(?: series)?$`) // "complete", before the seasons
 	started  = re(`[\[(] ?((?:19|20)\d\d)(?: ?- ?(?:(?:19|20)?\d\d)?)? ?[\])]`)
+	part     = re(`\b(part|pt)\b`)
+	generic  = re(`^(episode|special) ?#?\d*$`)
+	quality  = re(`^(2160p|1080[pi]|720p|576p|480p)`)
 	digits   = re(`\d+`)
 	lastYear = re(`^(.*\S)[\s\[(]+((?:19|20)\d\d)[\s\])]*$`)
 	country  = re(`^(.*\S)[\s\[(]+(us|usa|uk|gb|au|nz|ca|ie|jp|kr)[\s\])]*$`)
@@ -304,8 +310,10 @@ func (s *Series) named(i Info, sameID bool) (why string, unsure bool) {
 		noYear = m[1]
 	}
 	switch {
-	case hit(Info{Title: title}): // the year or country is part of its own title
-		if short == title && len(s.Namesakes) > 0 && !sameID {
+	// The year or country is part of its own title. In brackets it splits off, so there the whole must match.
+	case mine[Key(title)] || noYear == title && hit(Info{Title: title}):
+		longer := len(Key(title)) > len(Key(s.Title)) && strings.HasPrefix(Key(title), Key(s.Title)) // as in "Show: The Miniseries"
+		if short == title && len(s.Namesakes) > 0 && !sameID && !longer {
 			return "", true
 		}
 		return "", false
@@ -333,6 +341,14 @@ func (s *Series) Judge(r adapter.Release, p Profile, languages []string) (Verdic
 	i, n := ParseShow(r.Title)
 	v := Verdict{Info: i}
 	refs := s.covers(n)
+	unnamed := false
+	if len(n.Episodes) > 0 && n.Season == 0 && !s.Picked {
+		if r, ok := s.special(r.Title); ok {
+			refs = []Ref{r}
+		} else {
+			unnamed = s.titled()
+		}
+	}
 	aired, minutes := 0, 0
 	for _, ref := range refs {
 		if x := s.slot(ref); x.Aired {
@@ -344,11 +360,18 @@ func (s *Series) Judge(r adapter.Release, p Profile, languages []string) (Verdic
 	runtime := minutes / max(aired, 1)
 	sameID := s.TMDB > 0 && r.TMDB == s.TMDB || s.TVDB > 0 && r.TVDB == s.TVDB || r.IMDB > 0 && fmt.Sprintf("tt%07d", r.IMDB) == s.IMDB
 	why, unsure := s.named(i, sameID)
-	var rivals []adapter.Namesake
+	var rivals, close []adapter.Namesake
 	if unsure {
 		rivals = s.rivals(n)
 		if near(i.since, s.Year) { // it says when its first season was
 			rivals = slices.DeleteFunc(rivals, func(x adapter.Namesake) bool { return x.Year != 0 && !near(i.since, x.Year) })
+		}
+	}
+	if len(rivals) == 0 && i.Year != 0 && !s.Leading && !sameID { // sites may give the better-known show this year too
+		for _, x := range s.Namesakes {
+			if near(i.Year, x.Year) && x.Year != s.Year && x.Votes > s.Votes && !strings.HasPrefix(Key(i.Title), Key(s.Title)+"the") {
+				close = append(close, x)
+			}
 		}
 	}
 	bigger := -1
@@ -366,6 +389,8 @@ func (s *Series) Judge(r adapter.Release, p Profile, languages []string) (Verdic
 		v.Rejected = "The name doesn't say which episode it is."
 	case len(refs) == 0:
 		v.Rejected = "These episode numbers don't match any on TMDB."
+	case unnamed:
+		v.Rejected = "Sites number specials differently, and this name doesn't say which one it is."
 	case aired == 0:
 		v.Rejected = "This episode hasn't aired yet, so it can't be real."
 	case i.ThreeD:
@@ -382,7 +407,7 @@ func (s *Series) Judge(r adapter.Release, p Profile, languages []string) (Verdic
 	if v.Rejected == "" {
 		v.grade(each, runtime, p)
 	}
-	if v.Rejected == "" && len(rivals) > 0 {
+	if rivals = append(rivals, close...); v.Rejected == "" && len(rivals) > 0 {
 		v.Points = append(v.Points, Point{"Title", "Could be " + sameName(rivals[0]), -namesakePoints, 0})
 	}
 	return v, refs
@@ -431,6 +456,9 @@ func (s *Series) Files(files []adapter.File, title string) map[Ref]adapter.File 
 			videos = append(videos, f)
 		}
 	}
+	if s.longer(videos) {
+		return out
+	}
 	for _, f := range videos {
 		dir, file := path.Split(f.Name)
 		_, base := tidy(strings.TrimSuffix(file, path.Ext(file)))
@@ -468,6 +496,14 @@ func (s *Series) Files(files []adapter.File, title string) map[Ref]adapter.File 
 				refs = s.covers(Numbers{Running: at})
 			}
 		}
+		if !s.Picked && s.titled() && (len(n.Episodes) > 0 && n.Season == 0 || slices.ContainsFunc(refs, func(r Ref) bool { return r.Season == 0 })) {
+			refs = nil
+			if r, ok := s.special(base); ok {
+				refs = []Ref{r}
+			} else if r, ok := s.special(title); ok && len(videos) == 1 {
+				refs = []Ref{r}
+			}
+		}
 		for _, r := range refs {
 			if old, ok := out[r]; !ok || f.Size > old.Size {
 				out[r] = f
@@ -481,6 +517,58 @@ func (s *Series) Files(files []adapter.File, title string) map[Ref]adapter.File 
 		}
 	}
 	return out
+}
+
+// longer reports whether files are numbered far past this show's season, so they belong to a longer
+// show of the same name.
+func (s *Series) longer(videos []adapter.File) bool {
+	if len(s.Namesakes) == 0 || s.Picked || s.Kind != "standard" {
+		return false
+	}
+	have, theirs := map[int]int{}, map[int]int{}
+	for _, x := range s.Slots {
+		have[x.Season] = max(have[x.Season], x.Number)
+	}
+	for _, f := range videos {
+		_, base := tidy(path.Base(f.Name))
+		if n, _, _ := numbering(base); n.Season > 0 && len(n.Episodes) > 0 {
+			theirs[n.Season] = max(theirs[n.Season], slices.Max(n.Episodes))
+		}
+	}
+	for n, last := range theirs {
+		if have[n] > 0 && last > have[n]*3/2+1 { // sites split some episodes differently
+			return true
+		}
+	}
+	return false
+}
+
+// titled reports whether the specials' titles are known, so a name can be checked against them.
+func (s *Series) titled() bool {
+	return slices.ContainsFunc(s.Slots, func(x Slot) bool { return x.Season == 0 && x.Title != "" })
+}
+
+// special finds the special a name gives the title of. Its number says little: sites count specials
+// in different orders, and some file a miniseries or a movie among them.
+func (s *Series) special(name string) (Ref, bool) {
+	key := func(t string) string { return Key(part.ReplaceAllString(t, " ")) }
+	_, flat := tidy(name)
+	_, _, end := numbering(flat)
+	text, best, found := key(flat[end:]), 0, Ref{}
+	for _, x := range s.Slots {
+		k := key(x.Title)
+		if x.Season != 0 || len(k) < 3 || len(k) <= best || generic.MatchString(x.Title) {
+			continue
+		}
+		if at := strings.Index(text, k); at >= 0 {
+			after := text[at+len(k):]
+			if after != "" && unicode.IsDigit(rune(k[len(k)-1])) && unicode.IsDigit(rune(after[0])) && !quality.MatchString(after) {
+				continue // "Part 1" isn't "Part 10"
+			}
+			best, found = len(k), x.Ref
+		}
+	}
+	return found, best > 0
 }
 
 // Label names a set of episodes briefly, as in "Season 1, episodes 1 to 8".

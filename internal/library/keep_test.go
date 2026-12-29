@@ -66,7 +66,7 @@ func TestKeepsLatestEpisodes(t *testing.T) {
 func TestKeepsSharedFilesAndSpecials(t *testing.T) {
 	h := newHome(t,
 		pack("Open.Show.S01.1080p.WEB-DL.H264-SOME", "a", true, "Open.Show.S01E01.mkv", "Open.Show.S01E02E03.mkv", "Open.Show.S01E04.mkv"),
-		pack("Open.Show.S00E01.1080p.WEB-DL.H264-EXTRA", "b", true))
+		pack("Open.Show.S00E01.Making.Of.1080p.WEB-DL.H264-EXTRA", "b", true))
 	x, err := h.AddShow(t.Context(), "sam", NewShow{TMDB: openShow, Profile: "best4k", Get: "first", Keep: 2})
 	if err != nil {
 		t.Fatal(err)

@@ -149,3 +149,29 @@ func TestEpisodeFiles(t *testing.T) {
 		}
 	}
 }
+
+func TestSpecialsGoByTitle(t *testing.T) {
+	s := NewSeries(&adapter.Show{Title: "Star Fleet", Year: 2004, Language: "en"}, "standard", []Slot{
+		{Ref: Ref{0, 1}, Title: "The Story So Far", Aired: true}, {Ref: Ref{0, 2}, Title: "The Resistance (1)", Aired: true},
+		{Ref: Ref{0, 11}, Title: "The Resistance (10)", Aired: true}, {Ref: Ref{0, 12}, Title: "Special 3", Aired: true}, {Ref: Ref{1, 1}, Title: "33", Aired: true}})
+	for name, want := range map[string]Ref{
+		"Star.Fleet.S00E01.The.Story.So.Far.1080p.WEB":     {0, 1},
+		"Star.Fleet.S00E03.The.Resistance.Part.1.720p.WEB": {0, 2}, // numbered differently
+		"Star.Fleet.S00E12.The.Resistance.Part.10.WEB":     {0, 11},
+		"Star.Fleet.S00E01.1080p.BluRay.x264":              {},
+		"Star.Fleet.S00E12.Special.3.1080p.WEB":            {},
+	} {
+		v, refs := s.Judge(adapter.Release{Title: name, Size: 1e9}, BuiltIn()[0], []string{"en"})
+		if want == (Ref{}) != (v.Rejected != "") || v.Rejected == "" && (len(refs) != 1 || refs[0] != want) {
+			t.Error(name, v.Rejected, refs)
+		}
+	}
+	pack := []adapter.File{{Name: "Star.Fleet.S00E01.1080p.mkv", Size: 1}, {Name: "Star.Fleet.S00E02.1080p.mkv", Size: 1}, {Name: "Star.Fleet.S00E05.The.Story.So.Far.mkv", Size: 1}}
+	if got := s.Files(pack, "Star.Fleet.S00.Miniseries.1080p"); len(got) != 1 || got[Ref{0, 1}].Name != pack[2].Name {
+		t.Error(got)
+	}
+	s.Picked = true
+	if got := s.Files(pack, "Star.Fleet.S00.Miniseries.1080p"); len(got) != 2 {
+		t.Error("a release someone picked goes by its numbers", got)
+	}
+}

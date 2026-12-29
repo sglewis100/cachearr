@@ -2,6 +2,7 @@ package release
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 
 	"cachearr/internal/adapter"
@@ -58,6 +59,27 @@ func TestNamesakes(t *testing.T) {
 		if v, refs := amazing.Judge(adapter.Release{Title: name, Size: 9e9}, BuiltIn()[0], []string{"en"}); v.Rejected != c.want || len(refs) != c.refs {
 			t.Errorf("%s: %q covers %d, want %q covers %d", name, v.Rejected, len(refs), c.want, c.refs)
 		}
+	}
+	mini := series(adapter.Show{Title: "Star Fleet", Aliases: []string{"Star Fleet: The Miniseries"}, Year: 2003, Language: "en", Votes: 5, Namesakes: []adapter.Namesake{{Year: 1978, Votes: 3}, {Year: 2004, Votes: 9}}, Stage: "Ended"}, "standard", 2, 0)
+	for name, want := range map[string]string{
+		"Star Fleet (1978) S01 (1080p BluRay x265)":              "This is the 1978 show, not the 2003 one.",
+		"Star Fleet 1978 S01 1080p BluRay":                       "This is the 1978 show, not the 2003 one.",
+		"Star Fleet S01 1080p BluRay":                            "This could be the 2004 show of the same name. The release doesn't say which one it is.",
+		"Star Fleet The Miniseries S01E01 Part 1 1080p AMZN WEB": "",
+		"Star Fleet (2003) S01 1080p BluRay":                     "",
+	} {
+		if v, _ := mini.Judge(adapter.Release{Title: name, Size: 9e9}, BuiltIn()[0], []string{"en"}); v.Rejected != want {
+			t.Errorf("%s: %q, want %q", name, v.Rejected, want)
+		}
+	}
+	files := func(n int) (out []adapter.File) {
+		for i := range n {
+			out = append(out, adapter.File{Name: fmt.Sprintf("Star.Fleet.2003.S01E%02d.mkv", i+1), Size: 1})
+		}
+		return out
+	}
+	if a, b := mini.Files(files(13), "Star Fleet 2003 S01"), mini.Files(files(2), "Star Fleet 2003 S01"); len(a) != 0 || len(b) != 2 {
+		t.Error("a longer show's files were taken for this one's", a, b)
 	}
 	var old adapter.Show // as saved before the dates were known
 	if err := json.Unmarshal([]byte(`{"namesakes":[2011,0]}`), &old); err != nil || len(old.Namesakes) != 2 || old.Namesakes[0].Year != 2011 || old.Namesakes[1].Votes == 0 {

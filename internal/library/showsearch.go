@@ -235,6 +235,7 @@ func (s *Service) searchSeason(ctx context.Context, q showRequest, x *Show) (aga
 		return false, nil
 	}
 	h.series = s.series(x, all)
+	h.series.Picked = h.q.Hash != ""
 	if q.Fix != "" {
 		if err := s.examine(ctx, q.Actor, q.ID, q.Season, q.Episode, q.Fix); err != nil {
 			h.goal = slices.DeleteFunc(slices.Clone(h.season.Episodes), func(e *Episode) bool { return e.Number != q.Episode })
@@ -312,7 +313,7 @@ func (s *Service) series(x *Show, all []*Season) *release.Series {
 	var slots []release.Slot
 	for _, season := range all {
 		for _, e := range season.Episodes {
-			slots = append(slots, release.Slot{Ref: e.ref(), Date: e.Aired, Runtime: e.Runtime, Aired: e.AirAt != 0 && e.AirAt <= now})
+			slots = append(slots, release.Slot{Ref: e.ref(), Date: e.Aired, Runtime: e.Runtime, Aired: e.AirAt != 0 && e.AirAt <= now, Title: e.Title})
 		}
 	}
 	return release.NewSeries(&x.Info, x.Kind, slots)
@@ -825,7 +826,7 @@ func (h *hunt) take(ctx context.Context, c *candidate) error {
 		}
 	}
 	if len(groups) == 0 {
-		if len(found) > 0 {
+		if len(found) > 0 || h.season.Number == 0 || len(h.x.Info.Namesakes) > 0 { // it may still suit another show, or other specials
 			c.lacks = h.missing()
 		}
 		return &adapter.Refused{Message: "Its files don't match these episodes."}
