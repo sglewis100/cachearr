@@ -91,6 +91,7 @@ type Season struct {
 	Working  int        `json:"working"` // the episode being searched for, 0 for the whole season, or -1
 	Searched int64      `json:"searchedAt"`
 	Episodes []*Episode `json:"episodes"`
+	Order    *Order     `json:"order,omitempty"` // if its files may be with the wrong episodes
 }
 
 type ShowDetails struct {
@@ -351,6 +352,10 @@ func (s *Service) ShowDetails(ctx context.Context, id string) (*ShowDetails, err
 				e.Coming = coming[e.ref()]
 			}
 		}
+	}
+	odd := orders(s.series(ctx, x, d.Seasons), d.Seasons)
+	for _, season := range d.Seasons {
+		season.Order = odd[season.Number]
 	}
 	list, err := s.backups(ctx, "b.title_id=?", id)
 	if err != nil {

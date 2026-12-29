@@ -294,6 +294,16 @@ func (s *Server) routes() []route {
 			return done{true}, s.Library.SettleGone(r.Context(), r.user.Username, "shows", r.PathValue("id"), b)
 		}},
 		{"POST", "/api/movies/{id}/fix", auth.ManageLibrary, s.fix},
+		{"POST", "/api/shows/{id}/order", auth.ManageLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
+			b, err := read[struct {
+				Season int  `json:"season"`
+				Anyway bool `json:"anyway"`
+			}](r)
+			if err != nil {
+				return nil, err
+			}
+			return done{true}, s.Library.FixOrder(r.Context(), r.user.Username, r.PathValue("id"), b.Season, b.Anyway)
+		}},
 		{"POST", "/api/shows/{id}/fix", auth.ManageLibrary, s.fix},
 		{"GET", "/api/movies/{id}/preview", auth.ManageLibrary, s.preview},
 		{"POST", "/api/movies/{id}/preview", auth.ManageLibrary, s.preview},

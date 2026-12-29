@@ -241,7 +241,7 @@ form.narrow > fieldset legend { position: static; clip-path: none; width: auto; 
 .season-body { display: grid; gap: 0.5rem; padding: 0.25rem 1.25rem 0.75rem; }
 .search, .episode-more { display: grid; gap: 0.75rem; }
 .search-line { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; }
-.search-line > [role="status"] { flex: 1 1 14rem; min-width: 0; }
+.search-line > [role="status"], .search-line > .problem { flex: 1 1 14rem; min-width: 0; }
 /* An episode has several buttons, so its messages get a row of their own below them. */
 .episode-more .search-line > [role="status"] { flex-basis: 100%; order: 1; }
 .search > button { justify-self: start; }
@@ -381,10 +381,10 @@ ol.bullets { list-style: decimal; }
 .way-actions [role="status"] { order: 1; flex: none; width: 0; min-width: 100%; } /* below the buttons, without moving them */
 .way-actions [role="status"]:empty { position: absolute; }
 
-.inbox li { flex-wrap: nowrap; align-items: start; }
+.inbox li { flex-wrap: nowrap; align-items: start; padding-left: 0.75rem; }
 .inbox li > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .inbox input { flex: none; margin-top: 0.1875rem; }
-.inbox .unread { box-shadow: inset 3px 0 0 var(--accent); padding-left: 0.75rem; }
+.inbox .unread { box-shadow: inset 3px 0 0 var(--accent); }
 .inbox .unread a { font-weight: 650; }
 .wizard { max-width: 68rem; margin: 0 auto; padding: 1.5rem 1.25rem 4rem; display: grid; grid-template-columns: 13rem minmax(0, 1fr); gap: 2rem 3rem; align-items: start; }
 .wizard > header { grid-column: 1 / -1; display: flex; align-items: center; gap: 0.75rem; }

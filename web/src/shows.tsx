@@ -21,7 +21,7 @@ type Show = { id: string; profile: string; kind: "standard" | "daily" | "anime";
 export type Next = { season: number; number: number; title: string; airAt: number; aired: string };
 export type Listed = Show & { addedBy: string; ready: number; missing: number; specialsReady: number; specialsMissing: number; searching: number; specialsSearching: number; broken: number; better: number; unaired: number; working: boolean; next: Next | null; files: { service: string; resolution: number; score: number; count: number }[] };
 type Episode = { season: number; number: number; title: string; overview: string; aired: string; airAt: number; runtime: number; wanted: boolean; note: string; searchedAt: number; nextAt: number; status: "ready" | "missing" | "unaired" | "skipped" | "old"; better?: boolean; older: boolean; kept: boolean; copy: Copied | null; coming?: Coming; backups?: Backup[] };
-type Season = { number: number; note: string; progress: string; working: number; searchedAt: number; episodes: Episode[] };
+type Season = { number: number; note: string; progress: string; working: number; searchedAt: number; episodes: Episode[]; order?: { wrong: number; doubt: number } };
 type Details = Show & { words: string; target: number; searching: boolean; seasons: Season[]; look: Look };
 type Found1 = Result & { covers: string };
 
@@ -294,6 +294,22 @@ function EpisodeRow({ e, ...shared }: Shared & { e: Episode }) {
   );
 }
 
+// Says when a season's files may be with the wrong episodes, and puts them right.
+function OrderNotice({ show, season, reload }: { show: string; season: Season; reload: () => Promise<unknown> }) {
+  const [asking, setAsking] = useState(false);
+  const { wrong, doubt } = season.order!;
+  return (
+    <div className="search">
+      {wrong > 0 && <div className="search-line below">
+        <p className="problem">{wrong === 1 ? "1 episode seems to have" : `${wrong} episodes seem to have`} another episode's file, going by its name or by how other releases number this season.</p>
+        <div className="buttons"><button disabled={season.working >= 0} onClick={() => setAsking(true)}>{season.working >= 0 ? "Working on it…" : "Fix the order"}</button></div>
+      </div>}
+      {doubt > 0 && <p className="muted">{doubt === 1 ? "1 file was" : `${doubt} files were`} matched by number only, and releases number this season in different ways. Play one or two to be sure they're the right episodes.</p>}
+      {asking && <Confirm title="Fix the order of this season?" text="Cachearr will link each episode to the file that really holds it, going by titles in file names and by what other releases say. File names in your library stay the same, but they'll play a different file. If an episode has no right file here, Cachearr searches for one, which can add a release to your debrid account. Nothing is deleted from it. Watched marks in your media server stay with the episode, so check them afterward." action="Fix the order" plain onConfirm={async (anyway) => { await api("POST", `/api/shows/${show}/order`, { season: season.number, anyway }); await reload(); }} onClose={() => setAsking(false)} />}
+    </div>
+  );
+}
+
 function SeasonBlock(shared: Shared) {
   const { season, show, keep, manage, reload } = shared;
   const [open, setOpen] = useState(false);
@@ -306,6 +322,7 @@ function SeasonBlock(shared: Shared) {
         <span className={`status ${season.working >= 0 ? "accent" : bad ? "error" : missing ? "warning" : ready === list.length ? "ok" : "unknown"}`}>{season.working >= 0 ? "Working on it" : `${ready} of ${list.length} ready${bad ? `, ${bad} broken` : ""}${missing ? `, ${missing} missing` : ""}`}</span></button></h3>
       {open && <div className="season-body">
         <Search {...shared} number={0} searchedAt={season.searchedAt} label="Find missing episodes" note={season.note} canSearch={missing > 0} />
+        {manage && season.order && <OrderNotice {...{ show, season, reload }} />}
         <div className="season-bar">{manage && <Check label={season.number ? "Get every episode of this season" : "Get every special"} checked={list.every((e) => e.wanted)} onChange={(wanted) => act.run(async () => { await api("PUT", `/api/shows/${show}/wanted`, { season: season.number, wanted }); await reload(); })} />}
           {list.length > 1 && <Choice label="Sort" value={order} onChange={setOrder} options={orders} />}</div>
         {manage && keep > 0 && season.number > 0 && <p className="help">Only the {keep === 1 ? "latest episode is" : `latest ${keep} episodes are`} kept. To keep an older one as well, open it and choose to get it.</p>}

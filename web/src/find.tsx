@@ -5,7 +5,7 @@ import { Check, Choice, Dialog, Input, Problem, useAction } from "./ui";
 import { gb, Points } from "./movies";
 
 type Row = { key: number; title: string; indexer: string; size: number; score: number; points: Point[]; service: string; untried?: string; reason: string; covers: string; state: "cached" | "untried" | "own" | "unchecked" | "uncached"; usenet: boolean; seeders: number; posted: number; current: boolean };
-type Opened = { key: number; title: string; where: string; added: boolean; files: Matched[] };
+type Opened = { key: number; title: string; where: string; added: boolean; files: Matched[]; byNumber?: Matched[] };
 type Find = { id: string; words: string; working: "" | "search" | "open" | "use"; progress: string; error: string; results: Row[]; opened: Opened | null; done: { linked: number; failed: { name: string; reason: string }[] } | null };
 type Season = { number: number; episodes: { number: number; title: string }[] };
 type Kind = "movies" | "shows";
@@ -105,7 +105,7 @@ function List({ rows, busy, pending, failed, problem, onLook }: { rows: Row[]; b
             <p><span className={`status ${marks[r.state]}`}>{where(r)}</span></p>
             <p className="muted">{[r.covers, gb(r.size), r.indexer, r.posted > 0 && `posted ${age(r.posted, now)} ago`, !r.usenet && r.seeders > 0 && `${r.seeders} ${r.seeders === 1 ? "seeder" : "seeders"}`].filter(Boolean).join(" · ")}</p>
             {r.usenet && tooOld(r.posted, now) && <p className="muted">This post is very old, so parts of it may be gone.</p>}
-            {r.reason && <p className="muted">Cachearr by itself would skip this one: {r.reason}</p>}
+            {r.reason && !(failed === r.key && problem === r.reason) && <p className="muted">Cachearr by itself would skip this one: {r.reason}</p>}
             {!r.reason && r.points.length > 0 && <details><summary>Why this score: {String(r.score).replace("-", "\u2212")}</summary><Points points={r.points} score={r.score} /></details>}
             {failed === r.key && problem && <Problem>{problem}</Problem>}
           </div>
@@ -121,6 +121,7 @@ function List({ rows, busy, pending, failed, problem, onLook }: { rows: Row[]; b
 
 function Match({ kind, seasons, opened, busy, onBack, onUse }: { kind: Kind; seasons: Season[]; opened: Opened; busy: boolean; onBack: () => void; onUse: (files: Matched[], anyway: boolean) => Promise<void> }) {
   const [files, setFiles] = useState(opened.files);
+  const [order, setOrder] = useState("releases");
   const act = useAction();
   const change = (n: number, x: Partial<Matched>) => setFiles(files.map((f, i) => (i === n ? { ...f, ...x } : f)));
   const taken = files.filter((f) => f.movie || f.episodes.length > 0), twice = clash(files), count = taken.reduce((n, f) => n + (f.movie ? 1 : f.episodes.length), 0);
@@ -131,6 +132,7 @@ function Match({ kind, seasons, opened, busy, onBack, onUse }: { kind: Kind; sea
     <>
       <p className="release">{opened.title}</p>
       <p>{opened.added ? `It's on ${opened.where} now.` : `It's cached on ${opened.where}.`} {kind === "movies" ? "Choose the file that is the movie." : "Check which episode each file is. Cachearr filled in those it's sure of."} Nothing is linked until you confirm, and current files stay until the new ones have been read successfully.</p>
+      {opened.byNumber && <Choice label="Fill in by" value={order} onChange={(v) => { setOrder(v); setFiles(v === "tmdb" ? opened.byNumber! : opened.files); }} options={[{ value: "releases", label: "The order other releases show" }, { value: "tmdb", label: "The files' own numbers" }]} help="Releases that name their episodes number this season in another order than TMDB. Changing this fills in every file again." />}
       <ul className="rows found match">{files.map((f, n) => {
         const now = f.episodes.length ? `${f.season}/${f.episodes.join("+")}` : "";
         const several = f.episodes.length > 1 ? [{ value: now, label: code(f.season, f.episodes) }] : [];

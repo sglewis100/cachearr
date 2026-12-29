@@ -71,11 +71,13 @@ type Service struct {
 	Times      func(ctx context.Context, tvdb int, imdb string) (map[[2]int]tvmaze.Airing, error) // exact air times, or nil
 	Wait       time.Duration                                                                      // how long a new item may take to appear in the mount
 
-	mu    sync.Mutex
-	busy  map[string]*work
-	whole map[string]bool // shows being searched from top to bottom
-	finds []*handSearch   // interactive searches
-	looks map[string]Look // by title, the latest search for backups that a person started
+	mu      sync.Mutex
+	busy    map[string]*work
+	whole   map[string]bool            // shows being searched from top to bottom
+	finds   []*handSearch              // interactive searches
+	learned map[string]*release.Series // by show, the order its episodes were found to have
+	early   map[string]*ahead          // by show, the next season's search
+	looks   map[string]Look            // by title, the latest search for backups that a person started
 
 	related   map[int]lists    // by TMDB number, guarded by mu
 	beat      pulse            // the latest round of file checks, guarded by mu
@@ -103,7 +105,7 @@ type work struct {
 }
 
 func New(db *sql.DB, conn *integrations.Service, q *jobs.Queue, hub *live.Hub, log *slog.Logger, art string) *Service {
-	s := &Service{db: db, conn: conn, queue: q, hub: hub, log: log, art: art, Now: time.Now, Usual: DefaultFolder, UsualShows: DefaultShows, Wait: 2 * time.Minute, Pause: 5 * time.Second, Fresh: 4 * time.Second, Clips: preview.New(filepath.Join(filepath.Dir(art), "preview")), busy: map[string]*work{}, whole: map[string]bool{}, looks: map[string]Look{}, related: map[int]lists{}}
+	s := &Service{db: db, conn: conn, queue: q, hub: hub, log: log, art: art, Now: time.Now, Usual: DefaultFolder, UsualShows: DefaultShows, Wait: 2 * time.Minute, Pause: 5 * time.Second, Fresh: 4 * time.Second, Clips: preview.New(filepath.Join(filepath.Dir(art), "preview")), busy: map[string]*work{}, whole: map[string]bool{}, looks: map[string]Look{}, early: map[string]*ahead{}, learned: map[string]*release.Series{}, related: map[int]lists{}}
 	q.Handle(jobSearch, func(ctx context.Context, p json.RawMessage) error {
 		var a request
 		if err := json.Unmarshal(p, &a); err != nil {

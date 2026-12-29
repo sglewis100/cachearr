@@ -58,6 +58,7 @@ type Opened struct {
 	Where string     `json:"where"`
 	Added bool       `json:"added"` // it had to be added to find out
 	Files []OpenFile `json:"files"`
+	Plain []OpenFile `json:"byNumber,omitempty"` // by TMDB's own numbers, where releases go by others
 }
 
 type OpenFile struct {
@@ -216,7 +217,7 @@ func (s *Service) findAll(ctx context.Context, f *handSearch) error {
 	if err != nil {
 		return err
 	}
-	judge, err := s.judgeFor(ctx, f.kind, f.id)
+	judge, learn, err := s.judgeFor(ctx, f.kind, f.id)
 	if err != nil {
 		return err
 	}
@@ -226,6 +227,7 @@ func (s *Service) findAll(ctx context.Context, f *handSearch) error {
 	if err != nil {
 		return err
 	}
+	learn(list)
 	f.set(func(v *Find) { v.Progress = "Checking what's cached." })
 	t.grabbed = nzbTries // looking costs none of the day's NZB files
 	if err := s.checkCache(ctx, t, list, func(c *candidate, _ []adapter.File) string { return "" }); err != nil {
@@ -265,31 +267,47 @@ func (s *Service) findRow(t *tools, n int, c *candidate) FindResult {
 	return r
 }
 
-// judgeFor says what Cachearr itself thinks of a release.
-func (s *Service) judgeFor(ctx context.Context, kind, id string) (func(adapter.Release) *candidate, error) {
+// judgeFor says what Cachearr itself thinks of a release. With learn, it takes in what a list of them
+// shows about the order of the episodes, and judges them again if that matters.
+func (s *Service) judgeFor(ctx context.Context, kind, id string) (judge func(adapter.Release) *candidate, learn func([]*candidate), _ error) {
 	if kind == naming.Movies {
 		m, err := s.get(ctx, id)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		p, _, err := s.findProfile(ctx, m.Profile)
 		return func(r adapter.Release) *candidate {
 			return &candidate{r: r, v: release.Judge(r, &m.Info, p, []string{"en"})}
-		}, err
+		}, func([]*candidate) {}, err
 	}
 	x, err := s.show(ctx, id)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	all, err := s.episodes(ctx, id)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	p, _, err := s.findProfile(ctx, x.Profile)
 	series := s.series(ctx, x, all)
-	return func(r adapter.Release) *candidate {
+	judge = func(r adapter.Release) *candidate {
 		v, refs := series.Judge(r, p, []string{"en"})
 		return &candidate{r: r, v: v, refs: refs}
+	}
+	return judge, func(list []*candidate) {
+		var titles []string
+		for _, c := range list {
+			titles = append(titles, c.r.Title)
+		}
+		if s.learn(ctx, id, series, titles) { // now that more is known about the order
+			for _, c := range list {
+				x := judge(c.r)
+				if x.v.Rejected == "" && c.r.Hash == "" && !c.r.Usenet {
+					x.v.Rejected = c.v.Rejected
+				}
+				c.v, c.refs = x.v, x.refs
+			}
+		}
 	}, err
 }
 
@@ -340,7 +358,7 @@ func (s *Service) OpenFind(ctx context.Context, kind, id, find string, key int) 
 			return err
 		}
 		o := &Opened{Key: key, Title: c.r.Title, Where: c.service.Name, Added: added}
-		if o.Files, err = s.suggest(ctx, f, c, files); err != nil {
+		if o.Files, o.Plain, err = s.suggest(ctx, f, c, files); err != nil {
 			return err
 		}
 		if len(o.Files) == 0 {
@@ -392,10 +410,25 @@ func (s *Service) openUp(ctx context.Context, f *handSearch, c *candidate) (file
 
 // obtainChosen adds a release, wherever it turns out to be cached, and lists what's in it.
 func (s *Service) obtainChosen(ctx context.Context, f *handSearch, c *candidate) (dir string, files []adapter.File, added bool, err error) {
+	var without, said []string // where it isn't cached, and what other services said
+	if c.service == nil && f.t.failure == nil && !c.r.Usenet {
+		for _, d := range f.t.debrids { // these were asked before
+			without = append(without, d.Name)
+		}
+	}
 	for {
 		guess := c.guess()
 		if c.service == nil {
-			return "", nil, false, &Stop{"It isn't cached, so it can't be used."}
+			text := "It isn't cached"
+			if len(without) > 0 {
+				text += " on " + either(without)
+			}
+			if len(said) == 0 {
+				text += ", so it can't be used"
+			} else if len(without) == 0 {
+				text = ""
+			}
+			return "", nil, false, &adapter.Refused{Message: strings.TrimSpace(strings.TrimPrefix(text+". ", ". ") + strings.Join(said, " "))}
 		}
 		switch {
 		case c.service == f.t.own:
@@ -403,7 +436,12 @@ func (s *Service) obtainChosen(ctx context.Context, f *handSearch, c *candidate)
 				v.Progress = "Decypharr is checking the post at your Usenet provider. This can take a minute."
 			})
 		case guess:
-			f.set(func(v *Find) { v.Progress = "Trying it on " + c.service.Name + "." })
+			f.set(func(v *Find) {
+				v.Progress = "Trying it on " + c.service.Name + "."
+				if len(c.untried) > 1 {
+					v.Progress += " If it isn't there, " + names(c.untried[1:]) + " will be next."
+				}
+			})
 		default:
 			f.set(func(v *Find) { v.Progress = "Getting it ready on " + c.service.Name + "." })
 		}
@@ -411,18 +449,26 @@ func (s *Service) obtainChosen(ctx context.Context, f *handSearch, c *candidate)
 			return
 		}
 		var no *adapter.Refused
+		d := c.service
 		if guess && errors.As(err, &no) && no.Uncached {
 			if _, err := s.guessed(ctx, c, err, nil); err != nil {
 				return "", nil, false, err
 			}
+			without = append(without, d.Name)
 			continue
 		}
-		if errors.As(err, &no) && c.r.Hash != "" && c.service != nil { // so that searches leave it alone as well
+		refused := errors.As(err, &no) && c.service != nil
+		if refused && c.r.Hash != "" { // so that searches leave it alone as well
 			why := c.v.Rejected
 			if err := s.failed(ctx, c, err, f.id, c.r.Title); err != nil {
 				return "", nil, false, err
 			}
 			c.v.Rejected = why
+		}
+		if refused && guess && len(c.untried) > 0 { // another service may still have it
+			said = append(said, no.Message)
+			c.service, c.untried = nil, c.untried[1:]
+			continue
 		}
 		if guess { // it can be tried again
 			c.service = nil
@@ -431,13 +477,20 @@ func (s *Service) obtainChosen(ctx context.Context, f *handSearch, c *candidate)
 	}
 }
 
+func either(list []string) string {
+	if len(list) < 3 {
+		return strings.Join(list, " or ")
+	}
+	return strings.Join(list[:len(list)-1], ", ") + " or " + list[len(list)-1]
+}
+
 // suggest lists the videos in a release, with what each most likely is.
-func (s *Service) suggest(ctx context.Context, f *handSearch, c *candidate, files []adapter.File) ([]OpenFile, error) {
-	refs := map[string][]release.Ref{}
+func (s *Service) suggest(ctx context.Context, f *handSearch, c *candidate, files []adapter.File) (list, plain []OpenFile, _ error) {
+	refs, numbers := map[string][]release.Ref{}, map[string][]release.Ref{}
 	if f.kind == naming.Movies {
 		m, err := s.get(ctx, f.id)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if v, why := s.movieFile(ctx, m, files, c.r.Title); why == "" {
 			refs[v.Name] = []release.Ref{{}}
@@ -445,18 +498,39 @@ func (s *Service) suggest(ctx context.Context, f *handSearch, c *candidate, file
 	} else {
 		x, err := s.show(ctx, f.id)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		all, err := s.episodes(ctx, f.id)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		series := s.series(ctx, x, all)
 		series.Picked = true
+		used := map[release.Ref]bool{}
 		for r, v := range series.Files(files, c.r.Title) {
 			refs[v.Name] = append(refs[v.Name], r)
+			used[r] = true
+		}
+		for _, v := range files { // the person sees these before anything is linked
+			if r, ok := series.Mentions(v.Name); ok && len(refs[v.Name]) == 0 && !used[r] && release.IsVideo(v.Name) {
+				refs[v.Name], used[r] = []release.Ref{r}, true
+			}
+		}
+		for r, v := range series.ByNumber(files, c.r.Title) {
+			numbers[v.Name] = append(numbers[v.Name], r)
 		}
 	}
+	list = f.listed(files, refs)
+	if len(numbers) > 0 {
+		plain = f.listed(files, numbers)
+		if slices.EqualFunc(list, plain, func(a, b OpenFile) bool { return a.Season == b.Season && slices.Equal(a.Episodes, b.Episodes) }) {
+			plain = nil
+		}
+	}
+	return list, plain, nil
+}
+
+func (f *handSearch) listed(files []adapter.File, refs map[string][]release.Ref) []OpenFile {
 	out := []OpenFile{}
 	for _, v := range files {
 		if !release.IsVideo(v.Name) {
@@ -475,7 +549,7 @@ func (s *Service) suggest(ctx context.Context, f *handSearch, c *candidate, file
 		out = append(out, o)
 	}
 	slices.SortFunc(out, func(a, b OpenFile) int { return naturally(a.Name, b.Name) })
-	return out, nil
+	return out
 }
 
 // naturally sorts "Episode 2" before "Episode 10".

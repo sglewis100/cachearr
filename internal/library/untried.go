@@ -73,6 +73,18 @@ func (c *candidate) guess() bool {
 	return true
 }
 
+// elsewhere makes a release that one service refused ready for the next one that can't say in advance.
+func (c *candidate) elsewhere(guess bool, err error, rejected string) bool {
+	var no *adapter.Refused
+	if !guess || !errors.As(err, &no) || len(c.untried) < 2 {
+		return false
+	}
+	c.service, c.untried = nil, c.untried[1:]
+	c.v.Rejected, c.capped = rejected, false
+	c.available(release.Point{Label: availability, Value: "Not tried on " + names(c.untried) + " yet", Got: 0, Max: cachedGain})
+	return true
+}
+
 // guessed records how a guess went. It returns false if the error has nothing to do with guessing.
 func (s *Service) guessed(ctx context.Context, c *candidate, err error, list []*candidate) (handled bool, _ error) {
 	d := c.service

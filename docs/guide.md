@@ -33,6 +33,8 @@ Cachearr searches by itself, but you can also choose. **Search results**, on a m
 
 "Try this" adds the release to a debrid service that can't say in advance what it has. "Check this", for Usenet, gets the NZB file, which counts toward your daily limit.
 
+**Fix the order**, on a season, appears when some episodes seem to have another episode's file. Shows such as The Muppet Show or Star Trek: Voyager are numbered differently on discs, on streaming services and on TMDB. Cachearr compares the titles in file names and in other releases with TMDB's, and puts each file with the episode it really is. If a season only says that files were matched by number, play one or two to check.
+
 ## Requests
 
 People with the Limited role can search for titles and request them. Admins and people with the Full role approve or decline requests, with a reason if they like. Under Settings you can limit how many each person makes in a week, or approve everything automatically, and under Users you can choose differently for one person. "Approve all" on the Requests page answers everything that's waiting, or one person's requests.

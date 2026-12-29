@@ -144,7 +144,14 @@ func (s *Service) search(ctx context.Context, q request) error {
 	if q.Actor != "" {
 		s.quiet(q.ID) // what the last search for backups found
 	}
-	if err := s.searchMovie(ctx, q); err != nil {
+	count, y := counting(ctx)
+	err := s.searchMovie(count, q)
+	var title, note string
+	if y.goal > 0 && s.db.QueryRowContext(ctx, "SELECT json_extract(data,'$.title'),note FROM movies WHERE id=?", q.ID).Scan(&title, &note) == nil {
+		y.note = note
+		y.report(ctx, s.log, title, q.Actor != "", err)
+	}
+	if err != nil {
 		return err
 	}
 	return s.alsoBackups(ctx, lookRequest{ID: q.ID, Season: anySeason, Fresh: q.Actor == "" && !q.Repair}, q.Actor != "")
@@ -233,6 +240,7 @@ func (s *Service) run(ctx context.Context, m *Movie, q request) error {
 		return err
 	}
 	s.note(ctx, m.ID, "Searching your indexers.")
+	tell(ctx, func(y *tally) { y.goal = 1 })
 	var list []*candidate
 	for n, name := range append([]string{m.Info.Title}, release.OtherNames(m.Info.Title, m.Info.Aliases)...) {
 		// Its other names are only worth a search when nothing suitable is ready yet.
@@ -352,10 +360,15 @@ func (s *Service) run(ctx context.Context, m *Movie, q request) error {
 			}
 			continue
 		}
-		n, fails, failed = n+1, fails+1, failed+1
+		rejected := c.v.Rejected
 		if err := s.failed(ctx, c, err, m.ID, m.Info.Title); err != nil {
 			return err
 		}
+		if c.elsewhere(guess, err, rejected) {
+			misses++
+			continue
+		}
+		n, fails, failed = n+1, fails+1, failed+1
 	}
 	if coming != nil {
 		if m.link == "" {
@@ -438,6 +451,7 @@ func (s *Service) failed(ctx context.Context, c *candidate, err error, id, title
 		return err
 	}
 	c.v.Rejected = no.Message
+	s.log.Info("a release didn't work", "title", title, "release", c.r.Title, "service", c.service.Name, "reason", no.Message)
 	if no.Limit {
 		c.capped = c.nofile == ""
 		return nil
@@ -527,17 +541,21 @@ func (s *Service) gather(ctx context.Context, t *tools, ask func(adapter.Indexer
 	worked := false
 	// Each can take a while, so they all search at the same time.
 	type answer struct {
-		svc adapter.IndexerService
-		rs  []adapter.Release
-		err error
+		svc  adapter.IndexerService
+		rs   []adapter.Release
+		err  error
+		name string
+		took time.Duration
 	}
+	defer clock(ctx, func(y *tally) *time.Duration { return &y.indexers })()
 	answers := make([]answer, len(t.indexers))
 	var asked sync.WaitGroup
 	for n, ix := range t.indexers {
 		if svc, ok := ix.Service.(adapter.IndexerService); ok {
 			asked.Go(func() {
+				start := time.Now()
 				rs, err := ask(svc)
-				answers[n] = answer{svc, rs, err}
+				answers[n] = answer{svc, rs, err, ix.Name, time.Since(start)}
 			})
 		}
 	}
@@ -547,6 +565,7 @@ func (s *Service) gather(ctx context.Context, t *tools, ask func(adapter.Indexer
 		if svc == nil {
 			continue
 		}
+		s.heard(ctx, "an indexer", a.name, a.took, a.err)
 		if a.err != nil {
 			failure = a.err
 			continue
@@ -600,6 +619,15 @@ const uncached = -100
 
 // checkCache finds out where each release is cached. Fits says what is wrong with its files, if anything.
 func (s *Service) checkCache(ctx context.Context, t *tools, list []*candidate, fits func(*candidate, []adapter.File) string) error {
+	defer clock(ctx, func(y *tally) *time.Duration { return &y.cache })()
+	defer tell(ctx, func(y *tally) {
+		y.found += len(list)
+		for _, c := range list {
+			if c.v.Rejected == "" && c.ready() {
+				y.cached++
+			}
+		}
+	})
 	var hashes []string
 	for _, c := range list {
 		c.score = c.v.Score()
@@ -658,7 +686,9 @@ func (s *Service) checkCache(ctx context.Context, t *tools, list []*candidate, f
 			checked++
 			continue
 		}
+		start := time.Now()
 		have, err := d.Service.(adapter.CacheChecker).Cached(ctx, hashes)
+		s.heard(ctx, "a debrid service", d.Name, time.Since(start), err)
 		if err != nil {
 			failure = err
 			continue
@@ -880,6 +910,8 @@ func (s *Service) saveResults(ctx context.Context, t *tools, id string, list []*
 
 // take adds a cached release, proves that it plays, and only then links it.
 func (s *Service) take(ctx context.Context, t *tools, m *Movie, c *candidate, q request) error {
+	tell(ctx, func(y *tally) { y.tried++ })
+	defer clock(ctx, func(y *tally) *time.Duration { return &y.ready })()
 	dir, list, added, err := s.obtain(ctx, t, c)
 	if err != nil {
 		return err
@@ -962,6 +994,7 @@ func (s *Service) place(ctx context.Context, t *tools, m *Movie, c *candidate, t
 	if err := tx.Commit(); err != nil {
 		return err
 	}
+	tell(ctx, func(y *tally) { y.linked = 1 })
 	s.recounted(ctx, m.ID)
 	if old != "" && old != m.link { // the file format changed, or something else its name says
 		follow(old, m.link)
@@ -1015,6 +1048,12 @@ func (s *Service) obtain(ctx context.Context, t *tools, c *candidate) (dir strin
 			return
 		}
 		if err = mount.Add(ctx, c.service.Type, c.r.Hash, c.r.Title); err != nil {
+			var no *adapter.Refused
+			if errors.As(err, &no) { // the mount may not say which service it was
+				x := *no
+				x.Message = strings.Replace(x.Message, "The debrid service", c.service.Name, 1)
+				err = &x
+			}
 			return
 		}
 		if err = s.count(ctx, c); err != nil {

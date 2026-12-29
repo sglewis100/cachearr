@@ -28,6 +28,9 @@ import (
 // singles is how many episodes to look for one by one in a single run. The rest follow.
 var singles = 12
 
+// addTime is when a run stops adding releases, except a chosen or a first one, so that it ends in time.
+var addTime = 5*time.Minute + 30*time.Second
+
 const (
 	ownTime    = 6 * time.Minute // and no new try on their own Usenet provider, except a first one
 	postTries  = 4               // posts of one episode to try there in one search
@@ -49,13 +52,14 @@ type showRequest struct {
 	Rest    bool   // the next round of a search, for the episodes that didn't have their turn yet
 	Got     int    // episodes linked in the rounds before
 	Of      int    // and how many it was about
+	Order   bool   // to put files with the episodes they really are
 	Fix     string // what a person said is wrong with an episode: check (it won't play) or wrong
 }
 
 func (r showRequest) manual() bool { return r.Season != anySeason }
 
 func (s *Service) enqueueShow(ctx context.Context, r showRequest, priority int) error {
-	return s.queue.Add(ctx, jobs.Job{Type: jobShowSearch, Payload: r, Key: fmt.Sprintf("%s:%s:%d:%d:%s:%t:%t:%t:%t:%s", jobShowSearch, r.ID, r.Season, r.Episode, r.Hash, r.Anyway, r.Eager, r.Repair, r.Rest, r.Fix), Priority: priority, MaxAttempts: 2})
+	return s.queue.Add(ctx, jobs.Job{Type: jobShowSearch, Payload: r, Key: fmt.Sprintf("%s:%s:%d:%d:%s:%t:%t:%t:%t:%s:%t", jobShowSearch, r.ID, r.Season, r.Episode, r.Hash, r.Anyway, r.Eager, r.Repair, r.Rest, r.Fix, r.Order), Priority: priority, MaxAttempts: 2})
 }
 
 // SearchShow looks again now, for an episode or for what a season is missing. With a hash, it
@@ -161,26 +165,31 @@ func (s *Service) seasonNote(ctx context.Context, id string, season, number int,
 // hunt is one search of a season or an episode.
 type hunt struct {
 	*Service
-	q        showRequest
-	x        *Show
-	season   *Season
-	series   *release.Series
-	profile  release.Profile
-	t        *tools
-	list     []*candidate
-	goal     []*Episode // what this search is for
-	left     map[release.Ref]*Episode
-	asked    map[release.Ref]bool            // those looked for as fully as possible
-	wrongs   map[release.Ref]map[string]bool // releases a person reported
-	broken   map[release.Ref]bool            // whether the current file can no longer be read
-	coming   map[release.Ref]*candidate      // those in a release that was added but takes a while to show up
-	trouble  *remote.Outage                  // with a service that has to be tried, while others still work
-	started  time.Time
-	final    bool                // everything cached had its turn
-	ownTried bool                // on their own Usenet provider
-	rest     int                 // episodes left for the next round
-	groups   map[string]int      // failures of each release group's posts
-	posts    map[release.Ref]int // failed posts for each episode
+	q         showRequest
+	x         *Show
+	season    *Season
+	series    *release.Series
+	profile   release.Profile
+	t         *tools
+	list      []*candidate
+	goal      []*Episode // what this search is for
+	left      map[release.Ref]*Episode
+	asked     map[release.Ref]bool            // those looked for as fully as possible
+	wrongs    map[release.Ref]map[string]bool // releases a person reported
+	broken    map[release.Ref]bool            // whether the current file can no longer be read
+	coming    map[release.Ref]*candidate      // those in a release that was added but takes a while to show up
+	trouble   *remote.Outage                  // with a service that has to be tried, while others still work
+	started   time.Time
+	final     bool                // everything cached had its turn
+	ownTried  bool                // on their own Usenet provider
+	rest      int                 // episodes left for the next round
+	groups    map[string]int      // failures of each release group's posts
+	posts     map[release.Ref]int // failed posts for each episode
+	added     bool                // a release was tried
+	late      bool                // it ran out of time, and goes on in the next round
+	next      *ahead              // the next search, already started
+	after     []*Episode          // those to look for one by one, after the current one
+	following *Season             // the season whose turn is next
 }
 
 func (s *Service) searchShow(ctx context.Context, q showRequest) error {
@@ -214,7 +223,9 @@ func (s *Service) searchEpisodes(ctx context.Context, q showRequest) (again bool
 	if err := errors.Join(s.setAside(ctx, s.db, q.ID), s.trim(ctx, x)); err != nil {
 		return false, err
 	}
-	more, rest, err := s.searchSeason(ctx, q, x)
+	count, y := counting(ctx)
+	more, rest, err := s.searchSeason(count, q, x)
+	y.report(ctx, s.log, x.Info.Title, q.Actor != "", err)
 	if err := errors.Join(err, s.trim(ctx, x)); err != nil {
 		return false, err
 	}
@@ -252,8 +263,14 @@ func (s *Service) searchSeason(ctx context.Context, q showRequest, x *Show) (aga
 	if h.season == nil {
 		return false, nil, nil
 	}
+	if q.Season == anySeason && x.Kind != "daily" {
+		h.following = afterwards(all, h.season, due)
+	}
 	h.series = s.series(ctx, x, all)
 	h.series.Picked = h.q.Hash != ""
+	if q.Order {
+		return false, nil, h.fixOrder(ctx, all)
+	}
 	if q.Fix != "" {
 		if err := s.examine(ctx, q.Actor, q.ID, q.Season, q.Episode, q.Fix); err != nil {
 			h.goal = slices.DeleteFunc(slices.Clone(h.season.Episodes), func(e *Episode) bool { return e.Number != q.Episode })
@@ -320,6 +337,15 @@ func (s *Service) searchSeason(ctx context.Context, q showRequest, x *Show) (aga
 	if err == nil && h.trouble != nil && len(h.left) == len(h.goal) {
 		err = h.trouble
 	}
+	tell(ctx, func(y *tally) {
+		y.goal = len(h.goal)
+		if y.part = fmt.Sprintf("Season %d", h.season.Number); h.season.Number == 0 {
+			y.part = "Specials"
+		}
+		if q.Episode > 0 {
+			y.part += fmt.Sprintf(", episode %d", q.Episode)
+		}
+	})
 	again, failure := h.settle(ctx, err)
 	if q.Upgrade && failure == nil { // the caller decides when to look again
 		return false, nil, err
@@ -330,6 +356,25 @@ func (s *Service) searchSeason(ctx context.Context, q showRequest, x *Show) (aga
 		return false, &next, nil
 	}
 	return again, nil, failure
+}
+
+// afterwards is the season a show's search goes on with, if it starts with a search for all of it.
+func afterwards(all []*Season, now *Season, due func(*Episode) bool) *Season {
+	for _, x := range all {
+		n := 0
+		for _, e := range x.Episodes {
+			if due(e) {
+				n++
+			}
+		}
+		if x != now && n > 0 {
+			if n < 3 {
+				return nil
+			}
+			return x
+		}
+	}
+	return nil
 }
 
 // series describes a show the way release names are matched against it.
@@ -343,6 +388,25 @@ func (s *Service) series(ctx context.Context, x *Show, all []*Season) *release.S
 	}
 	out := release.NewSeries(&x.Info, x.Kind, slots)
 	out.Matched = s.choices(ctx, x.ID)
+	names := s.namedReleases(ctx, x.ID)
+	s.mu.Lock()
+	before := s.learned[x.ID]
+	s.mu.Unlock()
+	if out.LearnAs(before, names) {
+		return out
+	}
+	out.Learn(names)
+	known := *out // a search changes its own
+	s.mu.Lock()
+	s.learned[x.ID] = &known
+	s.mu.Unlock()
+	if len(out.Names) < len(names) { // the others show nothing new
+		all, _ := json.Marshal(names)
+		kept, _ := json.Marshal(append([]string{}, out.Names...))
+		if _, err := s.db.ExecContext(ctx, "DELETE FROM named_releases WHERE show_id=? AND title IN (SELECT value FROM json_each(?)) AND title NOT IN (SELECT value FROM json_each(?))", x.ID, string(all), string(kept)); err != nil {
+			s.log.Error("could not tidy the names of releases", "error", err)
+		}
+	}
 	return out
 }
 
@@ -351,6 +415,7 @@ func (h *hunt) settle(ctx context.Context, err error) (again bool, _ error) {
 	if err != nil && errors.Is(ctx.Err(), context.Canceled) { // Cachearr is stopping, and picks this up at the next start
 		return false, ctx.Err()
 	}
+	tooLong := errors.Is(ctx.Err(), context.DeadlineExceeded)
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 	defer cancel()
 	var stop *Stop
@@ -362,6 +427,8 @@ func (h *hunt) settle(ctx context.Context, err error) (again bool, _ error) {
 		trouble, wait = stop.Message, time.Hour
 	case errors.As(err, &out):
 		trouble, wait = out.Message, 15*time.Minute
+	case tooLong:
+		trouble, wait = "It took too long. Cachearr goes on with the rest soon.", 5*time.Minute
 	default:
 		h.log.Error("show search failed", "error", err)
 		trouble, wait = "Something went wrong.", 15*time.Minute
@@ -486,6 +553,11 @@ func (h *hunt) settle(ctx context.Context, err error) (again bool, _ error) {
 	if err := tx.Commit(); err != nil {
 		return false, err
 	}
+	tell(ctx, func(y *tally) {
+		if y.note = note; h.q.Episode > 0 && len(h.left) > 0 {
+			y.note = cmp.Or(trouble, h.why(h.goal[0]))
+		}
+	})
 	h.hub.Publish(ShowTopic)
 	var more bool
 	err = h.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM episodes WHERE show_id=? AND season<>? AND wanted=1 AND aside=0 AND link='' AND air_at<>0 AND air_at<=? AND next_at<=?)", h.x.ID, h.season.Number, now.Unix(), now.Unix()).Scan(&more)
@@ -566,6 +638,7 @@ func (h *hunt) run(ctx context.Context) error {
 	if h.profile, _, err = h.findProfile(ctx, h.x.Profile); err != nil {
 		return err
 	}
+	defer h.stopAhead()
 	defer func() {
 		if err := h.save(context.WithoutCancel(ctx)); err != nil {
 			h.log.Error("could not save search results", "error", err)
@@ -585,11 +658,7 @@ func (h *hunt) run(ctx context.Context) error {
 	packs := func() error {
 		pack = true
 		h.say(ctx, "Searching for the whole season.")
-		words := []string{fmt.Sprintf("S%02d", n)}
-		if h.x.Kind == "anime" {
-			words = append(words, "")
-		}
-		if err := h.look(ctx, words...); err != nil {
+		if err := h.look(ctx, h.packWords(n, h.goal)...); err != nil {
 			return err
 		}
 		if len(h.left) > 0 && h.x.boxed(n, slices.ContainsFunc(h.series.Slots, func(x release.Slot) bool { return x.Season > 1 })) {
@@ -628,7 +697,7 @@ func (h *hunt) run(ctx context.Context) error {
 		}
 	}
 	count := 0
-	for _, e := range h.goal {
+	for at, e := range h.goal {
 		if h.left[e.ref()] == nil || h.q.Episode > 0 && h.q.Hash != "" && h.seen(h.q.Hash) || len(only) > 0 && (!only[e.ref()] || h.seen(h.q.Hash)) {
 			continue
 		}
@@ -636,11 +705,23 @@ func (h *hunt) run(ctx context.Context) error {
 			break
 		}
 		count++
+		h.after = nil
+		if count < singles && h.q.Episode == 0 {
+			h.after = h.goal[at+1:]
+		}
 		h.say(ctx, fmt.Sprintf("Searching for episode %d.", e.Number))
 		if err := h.look(ctx, episodeWords(h.x, h.series, e)...); err != nil {
 			return err
 		}
 		h.asked[e.ref()] = true
+		if h.late {
+			delete(h.asked, e.ref())
+			break
+		}
+	}
+	h.after = nil
+	if h.late {
+		return nil
 	}
 	if !pack && len(h.left) > 0 && finished && aired > 1 && h.x.Kind != "daily" && time.Since(h.started) < searchTime {
 		if err := packs(); err != nil {
@@ -667,6 +748,22 @@ func (h *hunt) run(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// packWords are what to search for to find a whole season.
+func (h *hunt) packWords(n int, goal []*Episode) []string {
+	words := []string{fmt.Sprintf("S%02d", n)}
+	for _, e := range goal { // releases may have some of its episodes in another season
+		for _, r := range h.series.Elsewhere(e.ref()) {
+			if w := fmt.Sprintf("S%02d", r.Season); !slices.Contains(words, w) {
+				words = append(words, w)
+			}
+		}
+	}
+	if h.x.Kind == "anime" {
+		words = append(words, "")
+	}
+	return words
 }
 
 // ownNext reports whether a post for their own Usenet provider is still worth a try. Any one failing
@@ -717,9 +814,17 @@ func episodeWords(x *Show, series *release.Series, e *Episode) []string {
 		return []string{fmt.Sprintf("%02d", series.Running(e.ref())), code}
 	}
 	if name := series.Findable(e.ref()); name != "" { // sites number specials differently
-		return []string{code, name}
+		words := []string{code, name}
+		for _, r := range series.Elsewhere(e.ref()) {
+			words = append(words, fmt.Sprintf("S%02dE%02d", r.Season, r.Number))
+		}
+		return words
 	}
-	return []string{code}
+	words := []string{code}
+	for _, r := range series.Elsewhere(e.ref()) {
+		words = append(words, fmt.Sprintf("S%02dE%02d", r.Season, r.Number))
+	}
+	return words
 }
 
 // seasonWords are what to search for to find a whole season.
@@ -771,28 +876,20 @@ func (h *hunt) lookFurther(ctx context.Context, pack bool) error {
 }
 
 func (h *hunt) lookAs(ctx context.Context, names []string, words ...string) error {
+	found, err := h.offers(ctx, names, words)
+	if err != nil {
+		return err
+	}
 	var fresh []*candidate
-	for _, w := range words {
-		for _, name := range names {
-			list, err := h.gather(ctx, h.t, func(x adapter.IndexerService) ([]adapter.Release, error) {
-				return x.SearchTV(ctx, strings.TrimSpace(name+" "+w), h.t.usenet())
-			}, func(r adapter.Release) *candidate {
-				v, refs := h.series.Judge(r, h.profile, []string{"en"})
-				return &candidate{r: r, v: v, refs: refs}
-			})
-			if err != nil {
-				return err
-			}
-			for _, c := range list {
-				if h.q.Hash == "" {
-					c.without(h.wrongs)
-				}
-				if !slices.ContainsFunc(h.list, c.same) && !slices.ContainsFunc(fresh, c.same) {
-					fresh = append(fresh, c)
-				}
-			}
+	for _, c := range found {
+		if h.q.Hash == "" {
+			c.without(h.wrongs)
+		}
+		if !slices.ContainsFunc(h.list, c.same) {
+			fresh = append(fresh, c)
 		}
 	}
+	fresh = append(fresh, h.relearn(ctx, fresh)...)
 	h.t.wanted, h.t.pick = h.missing(), h.q.Hash
 	if err := h.checkCache(ctx, h.t, fresh, func(c *candidate, list []adapter.File) string {
 		found := h.series.Files(list, c.r.Title)
@@ -822,6 +919,7 @@ func (h *hunt) lookAs(ctx context.Context, names []string, words ...string) erro
 			}
 		}
 	}
+	h.lookAhead(ctx)
 	return h.assign(ctx)
 }
 
@@ -866,7 +964,18 @@ func (h *hunt) assign(ctx context.Context) error {
 		if best == nil {
 			return nil
 		}
-		best.tried = true
+		if h.q.Hash == "" && h.added && time.Since(h.started) > addTime { // those it's for get another turn
+			for r := range h.left {
+				if slices.ContainsFunc(h.list, func(c *candidate) bool {
+					return !c.tried && c.ready() && c.v.Rejected == "" && slices.Contains(c.refs, r)
+				}) {
+					delete(h.asked, r)
+				}
+			}
+			h.late = true
+			return nil
+		}
+		best.tried, h.added = true, true
 		h.ownTried = h.ownTried || h.t.own != nil && best.service == h.t.own
 		guess := best.guess()
 		if guess {
@@ -896,8 +1005,14 @@ func (h *hunt) assign(ctx context.Context) error {
 				}
 				continue
 			}
+			rejected := best.v.Rejected
 			if err := h.failed(ctx, best, err, h.x.ID, h.x.Info.Title); err != nil {
 				return err
+			}
+			if best.elsewhere(guess, err, rejected) {
+				best.tried = false
+				misses++
+				continue
 			}
 			if h.t.own == nil || best.service != h.t.own {
 				fails++
@@ -964,6 +1079,8 @@ func (h *hunt) missing() string {
 
 // take adds a cached release, proves that its episodes play, and only then links them.
 func (h *hunt) take(ctx context.Context, c *candidate) error {
+	tell(ctx, func(y *tally) { y.tried++ })
+	defer clock(ctx, func(y *tally) *time.Duration { return &y.ready })()
 	dir, list, added, err := h.obtain(ctx, h.t, c)
 	if err != nil {
 		return err
@@ -1047,7 +1164,7 @@ func (h *hunt) place(ctx context.Context, c *candidate, dir string, names []stri
 				stale[e.link] = true
 				moved[e.link] = path
 			}
-			if e.link != "" && e.Copy != nil && e.Copy.Title != c.r.Title {
+			if e.link != "" && e.Copy != nil && (e.Copy.Title != c.r.Title || filepath.Base(e.Copy.target) != filepath.Base(name)) {
 				changed[path] = true
 			}
 			links[e] = path
@@ -1075,7 +1192,7 @@ func (h *hunt) place(ctx context.Context, c *candidate, dir string, names []stri
 				return err
 			}
 			size := sizes[name]
-			if n > 0 || event == "show.switched" { // one file with several episodes, or one that came in as a backup before
+			if n > 0 || event == "show.switched" || h.q.Order { // one file with several episodes, or one that came in as a backup before
 				size = 0
 			}
 			if err := arrive(ctx, tx, now, true, h.x.ID, e.ref(), false, size); err != nil {
@@ -1092,6 +1209,8 @@ func (h *hunt) place(ctx context.Context, c *candidate, dir string, names []stri
 		if err := pardon(ctx, tx, c.r.Hash, h.x.ID, refs...); err != nil {
 			return err
 		}
+	}
+	if h.q.Hash != "" || h.q.Order {
 		actor = h.q.Actor
 	}
 	label := release.Label(refs)
@@ -1101,6 +1220,7 @@ func (h *hunt) place(ctx context.Context, c *candidate, dir string, names []stri
 	if err := tx.Commit(); err != nil {
 		return err
 	}
+	tell(ctx, func(y *tally) { y.linked += len(linked) })
 	h.recounted(ctx, h.x.ID)
 	for _, e := range linked {
 		e.link = links[e]

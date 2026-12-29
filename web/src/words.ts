@@ -142,6 +142,7 @@ export const words: Record<string, (e: Activity) => string> = {
   "movie.switched": (e) => `switched ${e.subject} to its backup copy: ${e.detail}`,
   "movie.backup_lost": (e) => `found that a backup copy of ${e.subject} is broken: ${e.detail}`,
   "show.backup": (e) => `added backup copies of ${e.subject}. ${e.detail}`,
+  "show.reordered": (e) => `put episodes of ${e.subject} in the right order. ${e.detail}`,
   "show.switched": (e) => `switched ${e.subject} to its backup copy. ${e.detail}`,
   "show.backup_lost": (e) => `found that a backup copy of ${e.subject} is broken. ${e.detail}`,
   "movie.broken": (e) => `found that the file of ${e.subject} is broken: ${e.detail}`,

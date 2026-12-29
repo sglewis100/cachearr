@@ -5,7 +5,7 @@ import { Check, Choice, Input } from "./ui";
 const any = (label: string, ...o: [string, string][]) => [{ value: "", label }, ...o.map(([value, label]) => ({ value, label }))];
 
 // The search bar and filters above a list of titles. Choices last until the browser tab is closed.
-// With find, a search that comes up empty can go on outside the library.
+// With find, a search can go on outside the library, also when something here matches.
 export function Browse({ what, entries, onShown, find, verb = "add" }: { what: string; entries: Entry[]; onShown: (ids: string[]) => void; find?: (text: string) => void; verb?: "add" | "request" }) {
   const files = what === "movies"; // a show has many files, so filters about one don't apply
   const [f, setF] = useState<Filter>(() => { const link = asked(location.search); if (link) return link; try { return { ...none, ...JSON.parse(sessionStorage.getItem("browse." + what) ?? "{}") }; } catch { return none; } });
@@ -47,7 +47,7 @@ export function Browse({ what, entries, onShown, find, verb = "add" }: { what: s
       <div className="browse-count">
         <p role="status" className="muted">{shown.length === entries.length ? `${entries.length} ${entries.length === 1 ? what.replace(/s$/, "") : what}` : shown.length ? `${shown.length} of ${entries.length} ${what}` : `No ${what} match.`}</p>
         {(f.text || f.status || n > 0) && <button onClick={() => setF({ ...none, sort: f.sort })}>Clear search and filters</button>}
-        {find && !shown.length && f.text.trim() && <button className="primary" aria-haspopup="dialog" onClick={() => find(f.text.trim())}>Search and {verb}</button>}
+        {find && f.text.trim() && <button className={shown.length ? undefined : "primary"} aria-haspopup="dialog" onClick={() => find(f.text.trim())}>Search and {verb}</button>}
       </div>
     </section>
   );
