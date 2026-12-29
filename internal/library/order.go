@@ -79,10 +79,7 @@ func (h *hunt) relearn(ctx context.Context, fresh []*candidate) (again []*candid
 		}
 		c.v, c.refs = v, refs
 		if len(c.files) > 0 {
-			c.refs = nil
-			for r := range h.series.Files(c.files, c.r.Title) {
-				c.refs = append(c.refs, r)
-			}
+			c.sort(h.series.Sort(c.files, c.r.Title))
 		}
 		if h.q.Hash == "" {
 			c.without(h.wrongs)
@@ -127,6 +124,9 @@ func nameOf(target string) string {
 	return filepath.Join(filepath.Base(filepath.Dir(target)), filepath.Base(target))
 }
 
+// settled means its file's name has no say in which episode it is.
+func (c *Copy) settled() bool { return c.Manual || c.sure > 0 }
+
 // misplaced reports whether an episode's file looks like another episode.
 func misplaced(refs []release.Ref, e *Episode) bool {
 	return len(refs) > 0 && !slices.Contains(refs, e.ref())
@@ -138,7 +138,7 @@ func orders(series *release.Series, all []*Season) map[int]*Order {
 	for _, x := range all {
 		o := &Order{}
 		for _, e := range x.Episodes {
-			if e.Copy == nil || e.link == "" || e.Copy.target == "" {
+			if e.Copy == nil || e.link == "" || e.Copy.target == "" || e.Copy.settled() {
 				continue
 			}
 			refs, doubt := series.Look(nameOf(e.Copy.target), e.Copy.Title)
@@ -178,7 +178,7 @@ type movedFile struct {
 	linked []adapter.File // those in use
 	names  []string
 	groups map[string][]*Episode
-	sizes  map[string]int64
+	about  map[string]held
 	added  bool
 }
 
@@ -237,7 +237,7 @@ func (h *hunt) reorder(ctx context.Context, all []*Season) (note string, _ error
 		from[k], order = true, append(order, k)
 		c := &candidate{r: adapter.Release{Title: title, Hash: hash}, service: &integrations.Ready{ID: id, Name: service}, score: score}
 		json.Unmarshal([]byte(points), &c.v.Points)
-		made[k] = &movedFile{c: c, dir: k.dir, linked: []adapter.File{{Name: nameOf(target), Size: size}}, groups: map[string][]*Episode{}, sizes: map[string]int64{}, added: added}
+		made[k] = &movedFile{c: c, dir: k.dir, linked: []adapter.File{{Name: nameOf(target), Size: size}}, groups: map[string][]*Episode{}, about: map[string]held{}, added: added}
 	}
 	if err := rows.Err(); err != nil {
 		return "", err
@@ -246,9 +246,14 @@ func (h *hunt) reorder(ctx context.Context, all []*Season) (note string, _ error
 	placed := map[release.Ref]bool{}
 	empty := map[release.Ref]*Episode{} // whose file is another episode's, with nothing to take its place
 	astray := map[release.Ref]bool{}
+	kept := map[string]bool{} // files that a person placed, or that a whole release was needed to place
 	for _, x := range all {
 		for _, e := range x.Episodes {
 			if e.Copy != nil && e.link != "" && e.Copy.target != "" {
+				if e.Copy.settled() {
+					kept[e.Copy.target] = true
+					continue
+				}
 				refs, _ := h.series.Look(nameOf(e.Copy.target), e.Copy.Title)
 				astray[e.ref()] = misplaced(refs, e)
 			}
@@ -269,9 +274,10 @@ func (h *hunt) reorder(ctx context.Context, all []*Season) (note string, _ error
 		} else {
 			list = m.linked
 		}
-		for r, f := range h.series.Files(list, k.title) {
+		sorted := h.series.Sort(list, k.title)
+		for r, f := range sorted.Files {
 			season, e := episodeOf(all, r)
-			if e == nil || placed[r] || !(astray[r] || e.Status == "missing") {
+			if e == nil || kept[filepath.Join(filepath.Dir(m.dir), f.Name)] || placed[r] || !(astray[r] || e.Status == "missing") {
 				continue
 			}
 			if !h.q.Anyway && e.link != "" && h.watched(ctx, season, e) {
@@ -282,7 +288,7 @@ func (h *hunt) reorder(ctx context.Context, all []*Season) (note string, _ error
 			if m.groups[name] == nil {
 				m.names = append(m.names, name)
 			}
-			m.groups[name], m.sizes[name] = append(m.groups[name], e), f.Size
+			m.groups[name], m.about[name] = append(m.groups[name], e), holding(filepath.Dir(m.dir), sorted, r)
 		}
 	}
 	for _, e := range h.season.Episodes {
@@ -304,7 +310,7 @@ func (h *hunt) reorder(ctx context.Context, all []*Season) (note string, _ error
 			wg.Go(func() {
 				slots <- struct{}{}
 				defer func() { <-slots }()
-				if err := prove(ctx, filepath.Join(m.dir, name)); err != nil {
+				if err := proveParts(ctx, filepath.Join(m.dir, name), m.about[name].parts); err != nil {
 					mu.Lock()
 					trouble = err
 					mu.Unlock()
@@ -333,7 +339,7 @@ func (h *hunt) reorder(ctx context.Context, all []*Season) (note string, _ error
 		for n, names := range bySeason { // each season has its own folder
 			h.season = all[slices.IndexFunc(all, func(o *Season) bool { return o.Number == n })]
 			slices.Sort(names)
-			if err := h.place(ctx, m.c, m.dir, names, m.groups, m.sizes, m.added, "show.reordered"); err != nil {
+			if err := h.place(ctx, m.c, m.dir, names, m.groups, m.about, m.added, "show.reordered"); err != nil {
 				return "", err
 			}
 		}
@@ -379,7 +385,7 @@ func (h *hunt) watched(ctx context.Context, x *Season, e *Episode) bool {
 // dropWrongBackups forgets backups that hold the wrong episode too. The next search for backups finds
 // the right files in the same releases.
 func (h *hunt) dropWrongBackups(ctx context.Context, moved map[release.Ref]bool, empty map[release.Ref]*Episode) error {
-	rows, err := h.db.QueryContext(ctx, "SELECT id,season,number,title,target FROM backups WHERE title_id=?", h.x.ID)
+	rows, err := h.db.QueryContext(ctx, "SELECT id,season,number,title,target FROM backups WHERE title_id=? AND sure=0", h.x.ID)
 	if err != nil {
 		return err
 	}

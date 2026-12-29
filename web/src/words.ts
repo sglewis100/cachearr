@@ -115,6 +115,12 @@ export const words: Record<string, (e: Activity) => string> = {
   "show.upgraded": (e) => `upgraded ${e.subject} to a better file. ${e.detail}`,
   "movie.linked": (e) => `linked ${e.subject}: ${e.detail}`,
   "movie.release_failed": (e) => `skipped a release of ${e.subject}. ${e.detail}`,
+  "movie.releases_failed": (e) => { const [n, ...why] = e.detail.split("\n"); return `skipped ${n} releases of ${e.subject}. ${why.join(" ")}`; },
+  "movie.wanted": (e) => `chose to get ${e.subject}`,
+  "movie.unwanted": (e) => `chose not to look for ${e.subject}`,
+  "show.confirmed": (e) => `confirmed that the file of ${e.detail} of ${e.subject} is right`,
+  "show.completed": (e) => `added the missing parts of an episode of ${e.subject}. ${e.detail}`,
+  "show.backups_forgotten": (e) => `forgot ${e.detail} backup ${e.detail === "1" ? "copy" : "copies"} of ${e.subject} that held the wrong episode`,
   "movie.server_told": (e) => `told ${e.detail} about the change`,
   "movie.server_failed": (e) => `couldn't update ${e.detail}`,
   "movie.imported": (e) => `imported ${e.subject}`,
@@ -222,12 +228,13 @@ export function requestState(r: { status: string; state: string; kind: string })
   if (r.status === "declined") return ["Declined", "error"];
   if (r.state === "ready") return [r.kind === "show" ? "Episodes are ready to watch" : "Ready to watch", "ok"];
   if (r.state === "waiting") return ["Approved, not released yet", "unknown"];
+  if (r.state === "later") return ["Approved, not being looked for yet", "unknown"];
   if (r.state === "removed") return ["Approved, but no longer in the library", "unknown"];
   return ["Approved, looking for it", "accent"];
 }
 
 // What a show has and lacks, for its card in the list: a line for the episodes, and one for the specials if any are wanted.
-export function counts(s: { working: boolean; ready: number; missing: number; specialsReady: number; specialsMissing: number; searching: number; specialsSearching: number; broken: number; next: unknown }): [string, string][] {
+export function counts(s: { working: boolean; ready: number; missing: number; specialsReady: number; specialsMissing: number; searching: number; specialsSearching: number; broken: number; next: unknown; unaired?: number }): [string, string][] {
   const line = (ready: number, missing: number, searching: number, one: string): [string, string] => [`${ready} ${one}${ready === 1 ? "" : "s"} ready, ${searching ? `${searching}\u00a0searching, ` : ""}${missing - searching}\u00a0missing`, missing ? "warning" : "ok"];
   const episodes = s.ready - s.specialsReady, lacking = s.missing - s.specialsMissing, specials = s.specialsReady + s.specialsMissing > 0;
   const lines: [string, string][] = [];
@@ -235,7 +242,7 @@ export function counts(s: { working: boolean; ready: number; missing: number; sp
   if (s.broken) lines.push([`${s.broken} broken`, "error"]);
   if (episodes + lacking > 0) lines.push(line(episodes, lacking, s.searching - s.specialsSearching, "episode"));
   if (specials) lines.push(line(s.specialsReady, s.specialsMissing, s.specialsSearching, "special"));
-  return lines.length ? lines : [s.next ? ["Not aired yet", "unknown"] : ["Nothing to get", "unknown"]];
+  return lines.length ? lines : [s.next ? ["Not aired yet", "unknown"] : ["Nothing chosen yet", "unknown"]];
 }
 
 // Whether a picture's visible part is nearly white ("light"), nearly black ("dark"), or neither. It takes red, green, blue and opacity in turn.

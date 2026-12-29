@@ -2,8 +2,11 @@ import { useState } from "react";
 import { api, message } from "./api";
 import { Check, Choice, Dialog, Problem, useAction } from "./ui";
 import { Pair } from "./naming";
+import { PartOf } from "./find";
+import { clash, sharing, twiceText } from "./match";
+import { WrongBackups } from "./wrong";
 
-type Found = { path: string; new: string; size: number; link: boolean; state: "plays" | "broken" | ""; season: number; episodes: number[]; quality: string; score: number; service: string; has: { path: string; same: boolean; quality: string; score: number } | null };
+type Found = { path: string; new: string; size: number; link: boolean; state: "plays" | "broken" | ""; season: number; episodes: number[]; part?: number; quality: string; score: number; service: string; has: { path: string; same: boolean; quality: string; score: number } | null };
 type Gone = { path: string; season: number; episodes: number[]; title: string; real: boolean };
 type Findings = { folder: string; trouble: string; known: number; found: Found[]; gone: Gone[] };
 type Season = { number: number; episodes: { number: number; title: string }[] };
@@ -27,41 +30,60 @@ export function CheckFolder({ kind, id, title, seasons = [], disabled, reload }:
   );
 }
 
-type Plan = { take: boolean; rename: boolean; season: number; episodes: number[] };
+type Plan = { take: boolean; rename: boolean; season: number; episodes: number[]; part: number };
+type Applied = { done: number; bad: { name: string; reason: string }[]; wrong: number[] };
+const atOnce = 10; // files in one request, so the progress moves and nothing waits too long
 
 function Results({ data, kind, id, seasons, onClose }: { data: Findings; kind: Kind; id: string; seasons: Season[]; onClose: () => void }) {
   // A file is added by default only if it plays, it's clear what it is, and nothing is there yet. If several fit one place, a person picks.
-  const spot = (f: Found) => (kind === "movies" ? "movie" : code(f.season, f.episodes));
+  const spot = (f: Found) => (kind === "movies" ? "movie" : code(f.season, f.episodes) + (f.part ? `/${f.part}` : ""));
   const alone = (f: Found) => data.found.filter((x) => spot(x) === spot(f)).length === 1;
-  const [plans, setPlans] = useState<Plan[]>(() => data.found.map((f) => ({ take: f.state === "plays" && !f.has && !!spot(f) && alone(f), rename: true, season: f.season, episodes: f.episodes })));
+  const [plans, setPlans] = useState<Plan[]>(() => {
+    const first = data.found.map((f) => ({ take: f.state === "plays" && !f.has && !!f.episodes.length === (kind === "shows") && alone(f), rename: true, season: f.season, episodes: f.episodes, part: f.part ?? 0 }));
+    const bad = clash(first.filter((p) => p.take)); // half an episode isn't added by itself
+    return bad ? first.map((p) => (p.part ? { ...p, take: false } : p)) : first;
+  });
   const [doing, setDoing] = useState<string[]>(() => data.gone.map(() => ""));
-  const [run, setRun] = useState<{ at: number; of: number; ok: number; bad: { name: string; why: string }[]; done: boolean }>();
+  const [run, setRun] = useState<{ at: number; of: number; ok: number; bad: { name: string; why: string }[]; wrong: number[]; done: boolean }>();
   const change = (n: number, x: Partial<Plan>) => setPlans(plans.map((p, i) => (i === n ? { ...p, ...x } : p)));
-  const adding = data.found.flatMap((f, n) => (plans[n]!.take ? [{ f, p: plans[n]! }] : [])), settling = data.gone.flatMap((g, n) => (doing[n] ? [{ g, how: doing[n]! }] : []));
-  const places = adding.map(({ p }) => (kind === "movies" ? "movie" : code(p.season, p.episodes)));
-  const clash = new Set(places).size < places.length, open = kind === "shows" && adding.some(({ p }) => !p.episodes.length);
+  const adding = data.found.flatMap((f, n) => (plans[n]!.take ? [{ f, p: plans[n]! }] : []));
+  // What a ticked file takes the place of needs no answer of its own.
+  const taken = (g: Gone) => (kind === "movies" ? adding.length > 0 : g.episodes.every((e) => adding.some(({ p }) => p.season === g.season && p.episodes.includes(e))));
+  const settling = data.gone.flatMap((g, n) => (doing[n] && !taken(g) ? [{ g, how: doing[n]! }] : []));
+  const shared = kind === "shows" ? sharing(adding.map((x) => x.p)) : new Map<string, Plan[]>();
+  const twice = kind === "shows" ? clash(adding.map((x) => x.p)) : "", both = kind === "movies" && adding.length > 1, open = kind === "shows" && adding.some(({ p }) => !p.episodes.length);
   const total = adding.length + settling.length;
   const start = async () => {
-    const jobs = [
-      ...settling.map(({ g, how }) => ({ name: g.path, send: (last: boolean) => api("POST", `/api/${kind}/${id}/folder/gone`, { season: g.season, episodes: g.episodes, do: how, last }) })),
-      ...adding.map(({ f, p }) => ({ name: f.path, send: (last: boolean) => api("POST", `/api/${kind}/${id}/folder/add`, { path: f.path, season: p.season, episodes: p.episodes, rename: p.rename, replace: true, last }) })),
-    ];
-    const bad: { name: string; why: string }[] = [];
-    let ok = 0;
-    for (const [n, j] of jobs.entries()) {
-      setRun({ at: n + 1, of: jobs.length, ok, bad: [...bad], done: false });
-      try { await j.send(n === jobs.length - 1); ok++; } catch (e) { bad.push({ name: j.name, why: message(e) }); }
+    // The parts of an episode go together, as the first one with the rest behind it.
+    const whole = adding.filter(({ p }) => !shared.has(code(p.season, p.episodes))).map((x) => [x]);
+    for (const l of shared.values()) whole.push(adding.filter(({ p }) => l.includes(p)).sort((a, b) => a.p.part - b.p.part));
+    const add = whole.map((l) => ({ files: l.length, body: { path: l[0]!.f.path, more: l.slice(1).map((x) => x.f.path), season: l[0]!.p.season, episodes: l[0]!.p.episodes, rename: l[0]!.p.rename, replace: true } }));
+    const gone = settling.map(({ g, how }) => ({ season: g.season, episodes: g.episodes, do: how }));
+    const rounds: { add: typeof add; gone: typeof gone }[] = [];
+    for (let n = 0; n < gone.length; n += atOnce) rounds.push({ add: [], gone: gone.slice(n, n + atOnce) });
+    for (let n = 0; n < add.length; n += atOnce) rounds.push({ add: add.slice(n, n + atOnce), gone: [] });
+    const now = { at: 0, of: total, ok: 0, bad: [] as { name: string; why: string }[], wrong: [] as number[], done: false };
+    for (const [n, r] of rounds.entries()) {
+      setRun({ ...now });
+      const size = r.gone.length + r.add.reduce((k, a) => k + a.files, 0);
+      try {
+        const x = await api<Applied>("POST", `/api/${kind}/${id}/folder/apply`, { add: r.add.map((a) => a.body), gone: r.gone, last: n === rounds.length - 1 });
+        const failed = r.add.filter((a) => x.bad.some((b) => b.name === a.body.path)).reduce((k, a) => k + a.files, 0);
+        now.ok += size - failed - (r.gone.length ? x.bad.length : 0); now.bad.push(...x.bad.map((b) => ({ name: b.name, why: b.reason }))); now.wrong.push(...x.wrong);
+      } catch (e) { now.bad.push({ name: `${files(size)} in this round`, why: message(e) }); }
+      now.at += size;
     }
-    setRun({ at: jobs.length, of: jobs.length, ok, bad, done: true });
+    setRun({ ...now, wrong: [...new Set(now.wrong)], done: true });
   };
   if (data.trouble) return <><Problem>{data.trouble}</Problem><div className="buttons"><button onClick={onClose}>Close</button></div></>;
   if (run) return (
     <>
       <div role="status" className="naming-run">
         {run.done ? <p><strong className={`status ${run.bad.length ? "warning" : "ok"}`}>{run.bad.length ? "Done, except for some files." : "Done."}</strong> {files(run.ok)} settled.</p>
-          : <><p><span className="spinner" aria-hidden="true" />Working on {run.at} of {run.of}.</p><progress max={run.of} value={run.at - 1} aria-label="Progress" /></>}
+          : <><p><span className="spinner" aria-hidden="true" />{run.at} of {files(run.of)} done. They're handled {atOnce} at a time.</p><progress max={run.of} value={run.at} aria-label="Progress" /></>}
       </div>
       {run.bad.length > 0 && <ul className="rows">{run.bad.map((b) => <li key={b.name}><strong>{b.name}</strong><span className="problem">{b.why}</span></li>)}</ul>}
+      {run.done && run.wrong.length > 0 && <WrongBackups show={id} ids={run.wrong} />}
       <div className="buttons"><button disabled={!run.done} onClick={onClose}>Close</button></div>
     </>
   );
@@ -72,7 +94,7 @@ function Results({ data, kind, id, seasons, onClose }: { data: Findings; kind: K
       {data.found.length > 0 && <section>
         <h3>New Files</h3>
         <ul className="rows found">{data.found.map((f, n) => {
-          const p = plans[n]!, moved = p.season !== f.season || p.episodes.join() !== f.episodes.join();
+          const p = plans[n]!, moved = p.season !== f.season || p.episodes.join() !== f.episodes.join() || p.part !== (f.part ?? 0), group = p.take && p.episodes.length === 1 ? shared.get(code(p.season, p.episodes)) : undefined;
           return (
             <li key={f.path}>
               <div className="found-file">
@@ -81,9 +103,10 @@ function Results({ data, kind, id, seasons, onClose }: { data: Findings; kind: K
                 {f.has && (f.has.same ? <span>It leads to the same file as the one that's there already, so there's nothing to gain from it.</span> : <span>There's a file already: {f.has.quality}, {f.has.score} points. This one: {f.quality}, {f.score} points.</span>)}
                 {f.state !== "broken" && <><div className="found-choices">
                   {kind === "shows" && <Pick seasons={seasons} plan={p} onChange={(x) => change(n, x)} />}
+                  {group && <PartOf value={p.part} most={group.length} onChange={(part) => change(n, { part })} />}
                   <Check label={f.has && !moved ? "Use this one instead" : "Add it"} checked={p.take} onChange={(take) => change(n, { take })} />
-                  {p.take && <Check label="Rename it to match your names" checked={p.rename} onChange={(rename) => change(n, { rename })} />}</div>
-                  {p.take && p.rename && f.new && !moved && f.new !== f.path && <Pair old={f.path} new={f.new} />}
+                  {p.take && !group && <Check label="Rename it to match your names" checked={p.rename} onChange={(rename) => change(n, { rename })} />}</div>
+                  {p.take && (p.rename || group) && f.new && !moved && f.new !== f.path && <Pair old={f.path} new={f.new} />}
                 </>}
               </div>
             </li>
@@ -92,15 +115,16 @@ function Results({ data, kind, id, seasons, onClose }: { data: Findings; kind: K
       </section>}
       {data.gone.length > 0 && <section>
         <h3>Removed Files</h3>
-        {data.gone.length > 1 && <Choice label="Do this with all of them" value="" onChange={(v) => setDoing(data.gone.map((g) => (v === "restore" && g.real ? "" : v === "-" ? "" : v)))} options={[{ value: "", label: "Choose…" }, ...ways(kind, false), { value: "-", label: "Nothing for now" }]} />}
+        {data.gone.filter((g) => !taken(g)).length > 1 && <Choice label="Do this with all of them" value="" onChange={(v) => setDoing(data.gone.map((g) => (v === "restore" && g.real ? "" : v === "-" ? "" : v)))} options={[{ value: "", label: "Choose…" }, ...ways(kind, false), { value: "-", label: "Nothing for now" }]} />}
         <ul className="rows found">{data.gone.map((g, n) => <li key={g.path}><div className="found-file"><strong>{g.path}</strong>
-          <Choice label="What should happen?" value={doing[n]!} onChange={(v) => setDoing(doing.map((d, i) => (i === n ? v : d)))} options={[{ value: "", label: "Nothing for now" }, ...ways(kind, g.real)]} /></div></li>)}</ul>
+          {taken(g) ? <span><span className="status ok">Settled</span> The new file above takes its place.</span> : <Choice label="What should happen?" value={doing[n]!} onChange={(v) => setDoing(doing.map((d, i) => (i === n ? v : d)))} options={[{ value: "", label: "Nothing for now" }, ...ways(kind, g.real)]} />}</div></li>)}</ul>
         {kind === "movies" && <p className="help">If you don't want this movie any more, close this and choose Remove.</p>}
       </section>}
-      {clash && <Problem>Two of the files you ticked are for the same {kind === "movies" ? "movie" : "episode"}. Keep one.</Problem>}
+      {both && <Problem>Two of the files you ticked are for the same movie. Keep one.</Problem>}
+      {twice && <Problem>{twiceText(twice)}</Problem>}
       {open && <Problem>Choose the episode for every file you ticked.</Problem>}
       <div className="buttons">
-        {(data.found.length > 0 || data.gone.length > 0) && <button className="primary" disabled={!total || clash || open} onClick={() => void start()}>{total ? `Apply to ${files(total)}` : "Apply"}</button>}
+        {(data.found.length > 0 || data.gone.length > 0) && <button className="primary" disabled={!total || both || !!twice || open} onClick={() => void start()}>{total ? `Apply to ${files(total)}` : "Apply"}</button>}
         <button onClick={onClose}>{total ? "Cancel" : "Close"}</button>
       </div>
     </>

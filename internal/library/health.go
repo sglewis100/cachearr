@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -20,6 +19,7 @@ import (
 	"cachearr/internal/files"
 	"cachearr/internal/integrations"
 	"cachearr/internal/jobs"
+	"cachearr/internal/naming"
 	"cachearr/internal/release"
 	"cachearr/internal/remote"
 )
@@ -121,6 +121,10 @@ type linked struct {
 	season                       int
 	refs                         []release.Ref
 	link, target                 string
+	parts                        []piece
+	manual                       bool
+	seconds                      int
+	sure                         int
 	serviceID, service           string
 	hash, title                  string
 	health, trouble              string
@@ -140,8 +144,8 @@ func (f *linked) label() string {
 
 func (s *Service) linkedFiles(ctx context.Context) ([]*linked, error) {
 	const c = "c.target,c.service_id,c.service,c.hash,c.title,c.health,c.trouble,c.since,c.ok_at,c.looked_at,c.check_at,c.passes,c.repairs"
-	rows, err := s.db.QueryContext(ctx, `SELECT 0,m.id,m.title,0,0,m.link,`+c+` FROM movies m JOIN copies c ON c.movie_id=m.id AND c.current=1 WHERE m.link<>''
-		UNION ALL SELECT 1,x.id,x.title,e.season,e.number,e.link,`+c+` FROM episodes e JOIN shows x ON x.id=e.show_id
+	rows, err := s.db.QueryContext(ctx, `SELECT 0,m.id,m.title,0,0,m.link,`+c+`,'',0,1,0 FROM movies m JOIN copies c ON c.movie_id=m.id AND c.current=1 WHERE m.link<>''
+		UNION ALL SELECT 1,x.id,x.title,e.season,e.number,e.link,`+c+`,c.parts,c.manual,c.seconds,c.sure FROM episodes e JOIN shows x ON x.id=e.show_id
 		JOIN episode_copies c ON c.show_id=e.show_id AND c.season=e.season AND c.number=e.number AND c.current=1 WHERE e.link<>'' ORDER BY 1,2,4,5`)
 	if err != nil {
 		return nil, err
@@ -150,11 +154,12 @@ func (s *Service) linkedFiles(ctx context.Context) ([]*linked, error) {
 	var out []*linked
 	byLink := map[string]*linked{}
 	for rows.Next() {
-		f, number := &linked{}, 0
+		f, number, parts := &linked{}, 0, ""
 		if err := rows.Scan(&f.show, &f.id, &f.name, &f.season, &number, &f.link, &f.target, &f.serviceID, &f.service, &f.hash, &f.title, &f.health, &f.trouble,
-			&f.since, &f.okAt, &f.lookedAt, &f.dueAt, &f.passes, &f.repairs); err != nil {
+			&f.since, &f.okAt, &f.lookedAt, &f.dueAt, &f.passes, &f.repairs, &parts, &f.manual, &f.seconds, &f.sure); err != nil {
 			return nil, err
 		}
+		f.parts = unpacked(parts)
 		if old := byLink[f.link]; old != nil {
 			f = old
 		} else {
@@ -308,19 +313,19 @@ func (p *patrol) follows(ctx context.Context, f *linked) bool {
 
 // read tries the file twice, putting back a link that was deleted.
 func (p *patrol) read(ctx context.Context, f *linked) error {
-	if _, err := os.Lstat(f.link); f.spare == 0 && errors.Is(err, fs.ErrNotExist) && p.follows(ctx, f) && files.Prove(ctx, f.target) == nil {
+	if f.spare == 0 && !allThere(f.link, f.parts) && p.follows(ctx, f) && proveAll(ctx, f.target, f.parts) == nil {
 		if err := os.MkdirAll(filepath.Dir(f.link), 0o775); err == nil {
-			if err := files.Link(f.target, f.link); err == nil {
+			if err := linkAll(f.target, f.link, f.parts); err == nil {
 				p.record(ctx, p.db, f, events.System, "relinked", "")
 			}
 		}
 	}
-	err := files.Prove(ctx, f.link)
+	err := proveAll(ctx, f.link, f.parts)
 	if err != nil && ctx.Err() == nil {
 		select {
 		case <-ctx.Done():
 		case <-time.After(p.Pause):
-			err = files.Prove(ctx, f.link)
+			err = proveAll(ctx, f.link, f.parts)
 		}
 	}
 	return err
@@ -411,6 +416,11 @@ func (p *patrol) look(ctx context.Context, f *linked, now bool) (confirmed bool,
 		f.health, f.trouble, f.since, f.repairs = "", "", 0, 0
 		if err := p.mark(ctx, p.db, f); err != nil {
 			return false, err
+		}
+		if f.show && f.spare == 0 && f.seconds == 0 {
+			if err := p.gauge(ctx, f, now); err != nil {
+				p.log.Warn("could not look into a file", "release", f.title, "error", err)
+			}
 		}
 		if was == broken {
 			defer p.tellPages(f)
@@ -909,13 +919,45 @@ type Health struct {
 	PausedAt int64          `json:"pausedAt"`
 	Reason   string         `json:"reason"`
 	Problems []Problem      `json:"problems"`
+	Doubts   []Doubt        `json:"doubts"` // files that play, but may not be what they should be
 	Avoided  []Avoided      `json:"avoided"`
 	Backups  *Cover         `json:"backups"`
 	Upgrades *Upgrades      `json:"upgrades"`
 }
 
+type Doubt struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	Part  string `json:"part"`
+	Text  string `json:"text"`
+}
+
+func (s *Service) doubts(ctx context.Context) ([]Doubt, error) {
+	out := []Doubt{}
+	rows, err := s.db.QueryContext(ctx, `SELECT c.show_id,x.title,c.season,MIN(c.number),MAX(c.number),c.doubt FROM episode_copies c JOIN shows x ON x.id=c.show_id
+		WHERE c.current=1 AND c.doubt<>'' AND c.health='' GROUP BY c.show_id,c.target ORDER BY x.title COLLATE NOCASE,c.season,c.number`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var d Doubt
+		var season, from, to int
+		if err := rows.Scan(&d.ID, &d.Title, &season, &from, &to, &d.Text); err != nil {
+			return nil, err
+		}
+		list := []int{from}
+		if to > from {
+			list = append(list, to)
+		}
+		d.Part = naming.Code(season, list)
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
 func (s *Service) Health(ctx context.Context) (*Health, error) {
-	h := &Health{Problems: []Problem{}}
+	h := &Health{Problems: []Problem{}, Doubts: []Doubt{}}
 	var b brake
 	var err error
 	if h.Settings, err = s.healthSettings(ctx); err != nil {
@@ -936,6 +978,9 @@ func (s *Service) Health(ctx context.Context) (*Health, error) {
 		return nil, err
 	}
 	if h.Upgrades, err = s.upgradeState(ctx, h.Settings.Upgrades == "on"); err != nil {
+		return nil, err
+	}
+	if h.Doubts, err = s.doubts(ctx); err != nil {
 		return nil, err
 	}
 	h.Total = len(list)

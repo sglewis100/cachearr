@@ -11,7 +11,7 @@ type Choices = { check: boolean; days: number; repair: boolean; backups: "none" 
 type Upgrades = { files: number; spares: number; waiting: number; due: number; done: number; now: string; next: number; trouble: string };
 type Cover = { files: number; covered: number; missing: number; services: { name: string; count: number }[]; now: string; next: number; shared: string[]; possible: boolean; trouble: string[] };
 export type Backup = { service: string; title: string; size: number; score: number; same: boolean; readAt: number };
-export type Files = { settings: Choices; total: number; read: number; at: number; trouble: string; paused: boolean; pausedAt: number; reason: string; problems: Bad[]; avoided: Avoided[]; backups: Cover; upgrades: Upgrades };
+export type Files = { settings: Choices; total: number; read: number; at: number; trouble: string; paused: boolean; pausedAt: number; reason: string; problems: Bad[]; doubts: { id: string; title: string; part: string; text: string }[]; avoided: Avoided[]; backups: Cover; upgrades: Upgrades };
 
 export const faults: Record<Bad["state"], [string, string]> = { suspect: ["Checking again", "warning"], broken: ["Broken", "error"], wrong: ["Reported wrong", "error"] };
 const services: Record<string, string> = { "*": "every service", torbox: "TorBox", realdebrid: "Real-Debrid", alldebrid: "AllDebrid", usenet: "your Usenet provider" };
@@ -51,6 +51,11 @@ export function FileHealth({ me, go }: { me: User; go: (p: string) => void }) {
         <ul className="rows">{f.problems.map((p) => { const to = `/${p.show ? "shows" : "movies"}/${p.id}`; return (
           <li key={p.id + p.part}><span><a href={to} onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); go(to); }}>{p.title}</a>{p.part && ` ${p.part}`}<br /><span className="muted">{p.text} Since {moment(p.since)}.</span></span><span className={`status ${faults[p.state][1]}`}>{faults[p.state][0]}</span></li>
         ); })}</ul>
+      </section>}
+      {f.doubts.length > 0 && <section>
+        <h2>Worth Checking</h2>
+        <p className="muted">These play, but something about them doesn't fit. Open the show, look at the episode, and say whether it's the right one.</p>
+        <ul className="rows">{f.doubts.map((d) => { const to = `/shows/${d.id}`; return <li key={d.id + d.part}><span><a href={to} onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); go(to); }}>{d.title}</a> {d.part}<br /><span className="muted">{d.text}</span></span></li>; })}</ul>
       </section>}
       <Copies files={f} me={me} reload={reload} />
       <Better files={f} me={me} reload={reload} />

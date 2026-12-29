@@ -35,13 +35,20 @@ func (s *Service) dropSubtitles(ctx context.Context, links ...string) {
 	}
 	for _, l := range links {
 		dir, stem := filepath.Dir(l), strings.TrimSuffix(filepath.Base(l), filepath.Ext(l))
+		split := firstPart.MatchString(filepath.Base(l))
 		list, _ := os.ReadDir(dir)
 		for _, f := range list {
-			if f.Type().IsRegular() && strings.HasPrefix(f.Name(), stem+".") && slices.Contains(subtitleTypes, strings.ToLower(filepath.Ext(f.Name()))) {
+			if f.Type().IsRegular() && (strings.HasPrefix(f.Name(), stem+".") || split && isPart(f.Name(), stem)) && slices.Contains(subtitleTypes, strings.ToLower(filepath.Ext(f.Name()))) {
 				if err := os.Remove(filepath.Join(dir, f.Name())); err != nil {
 					s.log.Warn("could not remove old subtitles", "path", filepath.Join(dir, f.Name()), "error", err)
 				}
 			}
 		}
 	}
+}
+
+// isPart reports whether a file belongs to a later part of the episode whose first part has this name.
+func isPart(name, first string) bool {
+	rest, ok := strings.CutPrefix(name, strings.TrimSuffix(first, "1"))
+	return ok && rest != "" && rest[0] >= '2' && rest[0] <= '9'
 }

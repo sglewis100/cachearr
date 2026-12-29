@@ -256,6 +256,16 @@ Some indexers are behind Cloudflare, which Prowlarr and Jackett can't get past a
 2. Open the API page in your account settings and request a key for personal use.
 3. Copy the API key. The longer read access token works too.
 
+### OMDb
+
+Optional. Shows the scores of IMDb and of Rotten Tomatoes' critics on the pages of your movies and shows. A free key is for personal use and allows 1,000 lookups a day; Cachearr makes one when a page is opened, and keeps the answer for two weeks.
+
+[Get a key](https://www.omdbapi.com/apikey.aspx)
+
+1. Choose the **free** account, and enter your email address and what the key is for.
+2. Open the email from OMDb and follow its link to turn the key on.
+3. Copy the key from that email.
+
 ## Media Servers
 
 ### Plex

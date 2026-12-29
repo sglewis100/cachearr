@@ -15,7 +15,6 @@ import (
 
 	"cachearr/internal/adapter"
 	"cachearr/internal/events"
-	"cachearr/internal/files"
 	"cachearr/internal/integrations"
 	"cachearr/internal/jobs"
 	"cachearr/internal/release"
@@ -290,7 +289,7 @@ func (s *Service) episodes(ctx context.Context, id string) ([]*Season, error) {
 		return nil, err
 	}
 	rows, err = s.db.QueryContext(ctx, `SELECT e.season,e.number,e.title,e.overview,e.aired,e.air_at,e.runtime,e.wanted,e.note,e.misses,e.aside,e.pinned,e.searched_at,e.next_at,e.link,
-		COALESCE(c.service,''),COALESCE(c.title,''),COALESCE(c.hash,''),COALESCE(c.size,0),COALESCE(c.score,0),COALESCE(c.points,'[]'),COALESCE(c.manual,0),COALESCE(c.linked_at,0),COALESCE(c.target,''),COALESCE(c.health,''),COALESCE(c.trouble,''),COALESCE(c.ok_at,0)
+		COALESCE(c.service,''),COALESCE(c.title,''),COALESCE(c.hash,''),COALESCE(c.size,0),COALESCE(c.score,0),COALESCE(c.points,'[]'),COALESCE(c.manual,0),COALESCE(c.linked_at,0),COALESCE(c.target,''),COALESCE(c.health,''),COALESCE(c.trouble,''),COALESCE(c.ok_at,0),COALESCE(c.parts,''),COALESCE(c.sure,0),COALESCE(c.seconds,0),COALESCE(c.doubt,'')
 		FROM episodes e LEFT JOIN episode_copies c ON c.show_id=e.show_id AND c.season=e.season AND c.number=e.number AND c.current=1
 		WHERE e.show_id=? ORDER BY e.season,e.number`, id)
 	if err != nil {
@@ -300,13 +299,16 @@ func (s *Service) episodes(ctx context.Context, id string) ([]*Season, error) {
 	now := s.Now().Unix()
 	for rows.Next() {
 		e, c := &Episode{}, &Copy{}
-		var points string
+		var points, parts string
 		if err := rows.Scan(&e.Season, &e.Number, &e.Title, &e.Overview, &e.Aired, &e.AirAt, &e.Runtime, &e.Wanted, &e.Note, &e.misses, &e.Aside, &e.Pinned, &e.Searched, &e.Next, &e.link,
-			&c.Service, &c.Title, &c.Hash, &c.Size, &c.Score, &points, &c.Manual, &c.LinkedAt, &c.target, &c.Health, &c.Trouble, &c.ReadAt); err != nil {
+			&c.Service, &c.Title, &c.Hash, &c.Size, &c.Score, &points, &c.Manual, &c.LinkedAt, &c.target, &c.Health, &c.Trouble, &c.ReadAt, &parts, &c.sure, &c.Seconds, &c.Doubt); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(points), &c.Points); err != nil {
 			return nil, err
+		}
+		if c.parts = unpacked(parts); len(c.parts) > 1 {
+			c.Files = len(c.parts)
 		}
 		switch {
 		case e.link != "":
@@ -556,7 +558,7 @@ func airs(e adapter.Episode, a tvmaze.Airing, runtime int) int64 {
 type NewShow struct {
 	TMDB    int    `json:"tmdbId"`
 	Profile string `json:"profile"`
-	Get     string `json:"get"`  // all, new, first or latest
+	Get     string `json:"get"`  // all, new, first, latest or none
 	Keep    int    `json:"keep"` // or 0 for every episode
 
 	// For a show from another app: what to get in place of Get, and whether to follow it.
@@ -567,7 +569,7 @@ type NewShow struct {
 
 // Gettable reports whether that's a way to say which episodes to get.
 func Gettable(get string) bool {
-	return slices.Contains([]string{"all", "new", "first", "latest"}, get)
+	return slices.Contains([]string{"all", "new", "first", "latest", "none"}, get)
 }
 
 func (s *Service) AddShow(ctx context.Context, actor string, n NewShow) (*Show, error) {
@@ -629,7 +631,7 @@ func (s *Service) AddShow(ctx context.Context, actor string, n NewShow) (*Show, 
 	}
 	defer tx.Rollback()
 	r, err := tx.ExecContext(ctx, "INSERT INTO shows(id,tmdb_id,title,year,data,profile,kind,follow,keep,refreshed_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",
-		id, info.TMDB, info.Title, info.Year, string(data), n.Profile, release.KindOf(info), n.Get != "first" && (n.Get != "" || n.Follow), n.Keep, now, now)
+		id, info.TMDB, info.Title, info.Year, string(data), n.Profile, release.KindOf(info), n.Get != "first" && n.Get != "none" && (n.Get != "" || n.Follow), n.Keep, now, now)
 	if err != nil {
 		return nil, err
 	}
@@ -651,8 +653,10 @@ func (s *Service) AddShow(ctx context.Context, actor string, n NewShow) (*Show, 
 		return nil, err
 	}
 	s.hub.Publish(ShowTopic)
-	if err := s.enqueueShow(ctx, showRequest{ID: id, Season: anySeason}, priority); err != nil {
-		return nil, err
+	if n.Get != "none" {
+		if err := s.enqueueShow(ctx, showRequest{ID: id, Season: anySeason}, priority); err != nil {
+			return nil, err
+		}
 	}
 	return s.show(ctx, id)
 }
@@ -874,7 +878,7 @@ func (s *Service) RemoveShow(ctx context.Context, actor, id string) error {
 
 // unlinkEpisode removes a link and the details file beside it.
 func unlinkEpisode(link string) error {
-	if err := files.Unlink(link); err != nil {
+	if err := unlinkAll(link); err != nil {
 		return err
 	}
 	os.Remove(details(link))

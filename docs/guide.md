@@ -35,6 +35,24 @@ Cachearr searches by itself, but you can also choose. **Search results**, on a m
 
 **Fix the order**, on a season, appears when some episodes seem to have another episode's file. Shows such as The Muppet Show or Star Trek: Voyager are numbered differently on discs, on streaming services and on TMDB. Cachearr compares the titles in file names and in other releases with TMDB's, and puts each file with the episode it really is. If a season only says that files were matched by number, play one or two to check.
 
+The menus above the results narrow them down: torrents or Usenet, and for shows, releases with the whole series, whole seasons or single episodes.
+
+### Adding something without getting it
+
+To choose every file yourself, untick **Get this movie** when you add a movie, or pick **Nothing for now, I'll choose myself** for a show. It's added, and nothing is searched or downloaded. Then use Interactive search on its page. You can change your mind there later.
+
+### Episodes in several files
+
+Some long episodes come as two or three files. Cachearr links them together and names them alike, with `- pt1` and `- pt2` at the end. Silo, Jellyfin and Plex recognize such names as parts of one episode, though not every Plex app plays them in a row. Emby doesn't support them. When you add such files by hand, set them to the same episode and choose which part each one is.
+
+### Check this one
+
+Cachearr looks at how long a file runs and which language it's in. If the length doesn't fit the episode, the file is linked anyway, so there's something to watch, but the episode says **Check this one** and why. Play a little of it, then choose **It's the right one** or report it as wrong. File Health lists all of them. For the few files that stay doubtful, Cachearr may also read some lines of the file's own subtitles. That reads at most about 200 MB of the file, once.
+
+### Scores from IMDb and Rotten Tomatoes
+
+The pages of movies and shows have TMDB's user score. Connect [OMDb](services.md#omdb) with your own free key, and they show IMDb's score and the Rotten Tomatoes critics' score too. Not every title has both.
+
 ## Requests
 
 People with the Limited role can search for titles and request them. Admins and people with the Full role approve or decline requests, with a reason if they like. Under Settings you can limit how many each person makes in a week, or approve everything automatically, and under Users you can choose differently for one person. "Approve all" on the Requests page answers everything that's waiting, or one person's requests.

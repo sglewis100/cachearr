@@ -189,6 +189,11 @@ ${fuse}
     name: "TMDB", links: [["Sign up", "https://www.themoviedb.org/signup"], ["Get your API key", "https://www.themoviedb.org/settings/api"]],
     steps: ["Create a free account and confirm your email address.", "Open the API page in your account settings and request a key for personal use.", "Copy the API key. The longer read access token works too."],
   },
+  omdb: {
+    name: "OMDb", links: [["Get a key", "https://www.omdbapi.com/apikey.aspx"]],
+    steps: ["Choose the **free** account, and enter your email address and what the key is for.", "Open the email from OMDb and follow its link to turn the key on.", "Copy the key from that email."],
+    note: "Optional. Shows the scores of IMDb and of Rotten Tomatoes' critics on the pages of your movies and shows. A free key is for personal use and allows 1,000 lookups a day; Cachearr makes one when a page is opened, and keeps the answer for two weeks.",
+  },
   plex: {
     name: "Plex", links: [["Get a claim code", "https://www.plex.tv/claim"], ["How to find your token", "https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/"]],
     docker: viewer("plex", "lscr.io/linuxserver/plex:latest", 32400, `, VERSION: docker, PLEX_CLAIM: "\${PLEX_CLAIM:-}"`), volumes: seen,
@@ -286,7 +291,7 @@ ${writes}
   },
 };
 
-const groups: [string, string[]][] = [["Debrid Services", ["torbox", "realdebrid", "alldebrid", "usenet"]], ["Mounts", ["decypharr", "rdtclient", "torbox_mount"]], ["Indexers", ["prowlarr", "jackett", "nzbhydra2", "ratssearch", "byparr"]], ["Titles and Artwork", ["tmdb"]], ["Media Servers", ["plex", "emby", "jellyfin", "silo"]], ["Subtitles and Notifications", ["bazarr", "ntfy", "apprise"]]];
+const groups: [string, string[]][] = [["Debrid Services", ["torbox", "realdebrid", "alldebrid", "usenet"]], ["Mounts", ["decypharr", "rdtclient", "torbox_mount"]], ["Indexers", ["prowlarr", "jackett", "nzbhydra2", "ratssearch", "byparr"]], ["Titles and Artwork", ["tmdb", "omdb"]], ["Media Servers", ["plex", "emby", "jellyfin", "silo"]], ["Subtitles and Notifications", ["bazarr", "ntfy", "apprise"]]];
 
 // The same instructions as a page for the repository.
 export function page() {

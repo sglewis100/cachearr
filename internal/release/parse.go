@@ -28,6 +28,7 @@ type Info struct {
 	Upscaled   bool   // enlarged by software, so it's no better than the next lower resolution
 	Disc       bool   // a disc image or folder, not one video file
 	tags       string // everything after the title
+	ran        bool   // the year is the first of several, as in "(2019-20)"
 	since      int    // for a show, the year it started, where a first season gives it
 }
 

@@ -285,11 +285,18 @@ func Locate(list []adapter.File, f adapter.File) (best adapter.File, ok bool) {
 }
 
 // Chosen finds the files a person matched in a list of the same release.
-func Chosen(list []adapter.File, want map[Ref]adapter.File) map[Ref]adapter.File {
-	out := map[Ref]adapter.File{}
-	for r, f := range want {
-		if o, ok := Locate(list, f); ok {
-			out[r] = o
+// Of an episode in several, all have to be there.
+func Chosen(list []adapter.File, want map[Ref][]adapter.File) map[Ref][]adapter.File {
+	out := map[Ref][]adapter.File{}
+	for r, parts := range want {
+		var all []adapter.File
+		for _, f := range parts {
+			if o, ok := Locate(list, f); ok {
+				all = append(all, o)
+			}
+		}
+		if len(all) == len(parts) {
+			out[r] = all
 		}
 	}
 	return out

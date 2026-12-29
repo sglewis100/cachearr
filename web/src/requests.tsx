@@ -3,13 +3,13 @@ import { api, ApiError, message, useApi, type LibrarySettings, type User } from 
 import { anyRequest, findRequests, waitingTitles } from "./filter";
 import { Name } from "./log";
 import { can, Face, Facts, Poster, Quality, type Info } from "./movies";
-import { amounts, ShowFacts, type Info as ShowInfo } from "./shows";
+import { allAmounts, amounts, ShowFacts, type Info as ShowInfo } from "./shows";
 import { same, SaveLine, useUnsaved } from "./unsaved";
 import { person, requestState } from "./words";
 import { Check, Choice, Dialog, Input, moment, Problem, useAction } from "./ui";
 
 export type Kind = "movie" | "show";
-export type Request = { id: string; kind: Kind; tmdbId: number; title: string; year: number; poster: string; get: string; status: "pending" | "approved" | "declined"; state: "" | "ready" | "looking" | "waiting" | "removed"; reason: string; titleId: string; createdAt: number; decidedAt: number; decidedBy: string; decidedName?: string; decidedId?: string; userId?: string; username: string; name: string; mine: boolean };
+export type Request = { id: string; kind: Kind; tmdbId: number; title: string; year: number; poster: string; get: string; status: "pending" | "approved" | "declined"; state: "" | "ready" | "looking" | "waiting" | "later" | "removed"; reason: string; titleId: string; createdAt: number; decidedAt: number; decidedBy: string; decidedName?: string; decidedId?: string; userId?: string; username: string; name: string; mine: boolean };
 export type RequestPage = { list: Request[]; limit: number; used: number; auto: boolean };
 
 const nouns = { movie: "movie", show: "show" };
@@ -166,13 +166,14 @@ function Approve({ r, onClose }: { r: Request; onClose: () => void }) {
   const set = useApi<LibrarySettings>("/api/settings/library");
   const [profile, setProfile] = useState<string>();
   const [get, setGet] = useState(r.get);
+  const [now, setNow] = useState(true);
   const act = useAction();
   const value = profile ?? set.data?.profile;
   return (
     <Dialog title={`Approve ${full(r)}?`} onClose={onClose}>
-      <form onSubmit={act.submit(async () => { await api("POST", `/api/requests/${r.id}/approve`, { profile: value, get }); onClose(); })}>
-        <p>Cachearr adds it to the library and starts looking.</p>
-        {r.kind === "show" && <Choice label="Episodes to get" value={get} onChange={setGet} options={amounts} error={act.fields.get} />}
+      <form onSubmit={act.submit(async () => { await api("POST", `/api/requests/${r.id}/approve`, { profile: value, get, later: !now }); onClose(); })}>
+        <p>{now && get !== "none" ? "Cachearr adds it to the library and starts looking." : "Cachearr only adds it to the library. You pick what to get on its page."}</p>
+        {r.kind === "show" ? <Choice label="Episodes to get" value={get} onChange={setGet} options={allAmounts} error={act.fields.get} /> : <Check label="Get this movie" checked={now} onChange={setNow} />}
         {value && <Quality value={value} onChange={setProfile} error={act.fields.profile} />}
         {(act.error || set.error) && <Problem>{act.error || set.error}</Problem>}
         <div className="buttons"><button type="submit" className="primary" disabled={act.busy || !value}>{act.busy ? "Adding…" : "Approve"}</button><button type="button" onClick={onClose}>Cancel</button></div>

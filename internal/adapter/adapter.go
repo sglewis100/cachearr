@@ -21,6 +21,7 @@ const (
 	Subtitles   Kind = "subtitles"
 	MediaServer Kind = "media_server"
 	Metadata    Kind = "metadata"
+	Ratings     Kind = "ratings" // what other sites think of a title
 	Notifier    Kind = "notifier"
 	Manager     Kind = "manager" // another app whose library can be imported
 	Storage     Kind = "storage" // where copies of Cachearr's own data are kept

@@ -38,7 +38,7 @@ func (s *Service) Calendar(ctx context.Context, from, to string) ([]Date, error)
 	}
 	out := []Date{}
 	movies, err := s.db.QueryContext(ctx, `SELECT m.id,m.title,m.status,d.key,d.value FROM movies m, json_each(m.data) d
-		WHERE d.key IN ('cinema','digital','physical') AND d.value BETWEEN ? AND ?`, from, to)
+		WHERE (m.wanted=1 OR m.link<>'') AND d.key IN ('cinema','digital','physical') AND d.value BETWEEN ? AND ?`, from, to)
 	if err != nil {
 		return nil, err
 	}

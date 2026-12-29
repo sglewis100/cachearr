@@ -1,7 +1,7 @@
 import { brightness } from "./words";
 import { useEffect, useMemo, useState } from "react";
 import { api, useApi, type Activity, type LibrarySettings, type Point, type Profile, type User } from "./api";
-import { Choice, Confirm, Dialog, Input, moment, Problem, useAction } from "./ui";
+import { Check, Choice, Confirm, Dialog, Input, moment, Problem, useAction } from "./ui";
 import { Browse } from "./browse";
 import { anyRelease, pick, providers, type Entry } from "./filter";
 import { type Backup, BackupList, FileState, Fix, type Coming, type Look, Looking, NextLook, OnItsWay, backupsFound } from "./health";
@@ -18,12 +18,12 @@ export type Info = { tmdbId: number; title: string; listedTitle?: string; origin
   cast?: { name: string; role?: string; photo?: string }[]; collection?: { id: number; name: string } };
 type Found = Info & { id?: string };
 type Related = { collection: string; parts: Found[]; recommended: Found[] };
-type Movie = { id: string; createdAt: number; file?: Entry["file"] | null; addedBy?: string; status: "waiting" | "wanted" | "working" | "available"; note: string; profile: string; misses: number; searchedAt: number; nextAt: number; info: Info };
+type Movie = { id: string; createdAt: number; file?: Entry["file"] | null; addedBy?: string; status: "waiting" | "wanted" | "working" | "available" | "skipped"; note: string; profile: string; misses: number; searchedAt: number; nextAt: number; info: Info };
 export type Result = { hash: string; title: string; indexer: string; size: number; score: number; points: Point[]; service: string; reason: string; untried?: string };
-export type Copied = { service: string; title: string; hash: string; size: number; score: number; points: Point[]; manual: boolean; linkedAt: number; health: "" | "suspect" | "broken" | "wrong"; trouble: string; readAt: number };
+export type Copied = { service: string; title: string; hash: string; size: number; score: number; points: Point[]; manual: boolean; linkedAt: number; health: "" | "suspect" | "broken" | "wrong"; trouble: string; readAt: number; files?: number; doubt?: string };
 type Details = Movie & { coming: Coming; copy: null | Copied; target: number; better: boolean; backups: Backup[]; look: Look; results: Result[]; history: Activity[] };
 
-const states: Record<Movie["status"], [string, string]> = { available: ["Ready to watch", "ok"], working: ["Working on it", "accent"], wanted: ["Looking", "warning"], waiting: ["Not released yet", "unknown"] };
+const states: Record<Movie["status"], [string, string]> = { available: ["Ready to watch", "ok"], working: ["Working on it", "accent"], wanted: ["Looking", "warning"], waiting: ["Not released yet", "unknown"], skipped: ["Not wanted", "unknown"] };
 const State = ({ s, broken }: { s: Movie["status"]; broken?: boolean }) => { const [label, tone] = broken && s === "available" ? ["Broken file", "error"] : states[s]; return <span className={`status ${tone}`}>{label}</span>; };
 export const gb = (n: number) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n ? `${Math.max(1, Math.round(n / 1e6))} MB` : "Size not stated");
 export const can = (me: User, p: string) => !!me.permissions?.includes(p);
@@ -57,7 +57,7 @@ export function Movies({ me, go }: { me: User; go: (p: string) => void }) {
   const [shown, setShown] = useState<string[]>();
   const manage = can(me, "library.manage");
   const entries = useMemo(() => data?.map((m): Entry => ({ id: m.id, title: m.info.title, names: [m.info.originalTitle ?? "", ...(m.info.aliases ?? []), m.info.collection?.name ?? "", ...(m.info.directors ?? []), ...(m.info.cast ?? []).map((p) => p.name)], year: m.info.year, minutes: m.info.runtime ?? 0,
-    genres: m.info.genres ?? [], rating: m.info.rating ?? "", votes: m.info.score ?? 0, status: m.status === "available" ? "ready" : m.status === "waiting" ? "unreleased" : "missing", file: m.file ?? undefined, broken: m.file?.broken, better: m.file?.better, added: m.createdAt, addedBy: m.addedBy ?? "" })) ?? [], [data]);
+    genres: m.info.genres ?? [], rating: m.info.rating ?? "", votes: m.info.score ?? 0, status: m.status === "available" ? "ready" : m.status === "waiting" ? "unreleased" : m.status === "skipped" ? "unwanted" : "missing", file: m.file ?? undefined, broken: m.file?.broken, better: m.file?.better, added: m.createdAt, addedBy: m.addedBy ?? "" })) ?? [], [data]);
   const byId = new Map(data?.map((m) => [m.id, m]));
   const ask = !manage && can(me, "requests.create");
   const add = <button className="primary" disabled={!set.data || set.data.missing.includes("TMDB")} onClick={() => setAdding("")}>{ask ? "Request a movie" : "Add movie"}</button>;
@@ -117,15 +117,61 @@ function AddAll({ name, movies, profile: start, onClose }: { name: string; movie
   );
 }
 
-// Movies that go with the one on screen. Those already in the library open, and others can be added.
-function Shelf({ movies, here, verb, go, onAdd }: { movies: Found[]; here: string; verb: "Add" | "Request" | ""; go: (p: string) => void; onAdd: (m: Info) => void }) {
+export type ScoresOf = { imdb: number; votes: number; critics: number | null } | null;
+type Rated = { score?: number; votes?: number };
+
+// What people think of a title: TMDB's own score, and those of other sites if OMDb is connected.
+export function Scores({ i, path, known }: { i: Rated; path?: string; known?: ScoresOf }) {
+  const own = useApi<{ scores: ScoresOf }>(path ? `${path}/scores` : "", "integrations"), more = known ?? own.data?.scores;
+  const votes = (n: number) => `${n.toLocaleString()} ${n === 1 ? "vote" : "votes"}`;
+  if (!i.votes && !more) return null;
   return (
-    <ul className="shelf">{movies.map((m) => (
-      <li key={m.tmdbId}>
-        <Poster info={m} size="w185" /><strong>{m.title}</strong><span className="muted">{m.year || "No date yet"}</span>
-        {m.id === here ? <span className="muted">This movie</span> : m.id ? <button aria-label={`Open ${m.title}`} onClick={() => go(`/movies/${m.id}`)}>Open</button> : verb && <button aria-label={`${verb} ${m.title}`} onClick={() => onAdd(m)}>{verb}</button>}
-      </li>
-    ))}</ul>
+    <p className="ratings">
+      {!!i.votes && <span><strong>{Math.round((i.score ?? 0) * 10)}%</strong> <span className="muted">user score from {votes(i.votes)}{more && " on TMDB"}</span></span>}
+      {!!more?.imdb && <span><strong>{more.imdb.toFixed(1)}</strong> <span className="muted">of 10 on IMDb{more.votes > 0 && ` from ${votes(more.votes)}`}</span></span>}
+      {more?.critics != null && <span><strong>{more.critics}%</strong> <span className="muted">of critics on Rotten Tomatoes</span></span>}
+    </p>
+  );
+}
+
+type Peek = Info & { first?: string; networks?: string[]; creators?: string[] };
+
+// Everything about a title that isn't in the library, without adding it.
+function Look({ kind, title, verb, go, onAdd, onClose }: { kind: "movies" | "shows"; title: Found; verb: "Add" | "Request" | ""; go: (p: string) => void; onAdd: (m: Info) => void; onClose: () => void }) {
+  const { data, error } = useApi<{ id: string; info: Peek; scores: ScoresOf }>(`/api/describe/${kind}/${title.tmdbId}`, "none");
+  const i = data?.info, id = data?.id || title.id;
+  const facts = i && [i.year || "No date yet", i.runtime && (i.runtime < 60 ? `${i.runtime} min` : `${Math.floor(i.runtime / 60)} hr ${i.runtime % 60} min`), i.genres?.join(", ")].filter(Boolean).join(" · ");
+  return (
+    <Dialog read title={title.title} onClose={onClose}>
+      {error ? <Problem>{error}</Problem> : !i ? <p role="status"><span className="spinner" aria-hidden="true" />Getting the details.</p> : <div className="about">
+        <Poster info={i} size="w342" />
+        <div>
+          {i.tagline && <p className="tagline">{i.tagline}</p>}
+          <p className="muted">{i.rating && <span className="rating" aria-label={`Rated ${i.rating}`}>{i.rating}</span>}{facts}</p>
+          <Scores i={i} known={data.scores} />
+          <p className="overview">{i.overview || "TMDB has no description of it."}</p>
+          <dl className="facts">{([["Director", i.directors?.join(", ")], ["Created by", i.creators?.join(", ")], ["Network", i.networks?.join(", ")], ["Release date", i.cinema && date(i.cinema)], ["First aired", i.first && date(i.first)], ["Cast", i.cast?.slice(0, 6).map((p) => p.name).join(", ")]] as const).map(([k, v]) => v && <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
+        </div>
+      </div>}
+      <div className="buttons">{id ? <button className="primary" onClick={() => go(`/${kind}/${id}`)}>Open</button> : verb && <button className="primary" onClick={() => { onClose(); onAdd(i ?? title); }}>{verb === "Add" ? `Add ${kind === "movies" ? "movie" : "show"}` : "Request it"}</button>}<button onClick={onClose}>Close</button></div>
+    </Dialog>
+  );
+}
+
+// Titles that go with the one on screen. The poster and title show more about one, and the button adds it.
+export function Shelf({ kind, titles, here, verb, go, onAdd }: { kind: "movies" | "shows"; titles: Found[]; here: string; verb: "Add" | "Request" | ""; go: (p: string) => void; onAdd: (m: Info) => void }) {
+  const [look, setLook] = useState<Found>();
+  return (
+    <>
+      <ul className="shelf">{titles.map((m) => (
+        <li key={m.tmdbId}>
+          {m.id === here ? <><Poster info={m} size="w185" /><strong>{m.title}</strong></> : <button className="shelf-title" aria-haspopup={m.id ? undefined : "dialog"} aria-label={m.id ? `Open ${m.title}` : `About ${m.title}`} onClick={() => (m.id ? go(`/${kind}/${m.id}`) : setLook(m))}><Poster info={m} size="w185" /><strong>{m.title}</strong></button>}
+          <span className="muted">{m.year || "No date yet"}</span>
+          {m.id === here ? <span className="muted">This {kind === "movies" ? "movie" : "show"}</span> : m.id ? <button aria-label={`Open the page of ${m.title}`} onClick={() => go(`/${kind}/${m.id}`)}>Open</button> : verb && <button aria-label={`${verb} ${m.title}`} onClick={() => onAdd(m)}>{verb}</button>}
+        </li>
+      ))}</ul>
+      {look && <Look {...{ kind, verb, go, onAdd }} title={look} onClose={() => setLook(undefined)} />}
+    </>
   );
 }
 
@@ -162,15 +208,17 @@ export function AddMovie({ profile: start, pick, find = "", once, go, onClose }:
   const [picked, setPicked] = useState(pick);
   const [added, setAdded] = useState<Found[]>([]);
   const [profile, setProfile] = useState(start);
+  const [now, setNow] = useState(true);
   const act = useAction();
   const look = async () => { if (q.trim()) setFound(await api("GET", `/api/lookup/movies?q=${encodeURIComponent(q.trim())}`)); };
   useEffect(() => { if (find) void act.run(look); }, []);
   if (picked)
     return (
       <Dialog key="pick" title={`Add ${picked.title}?`} onClose={onClose}>
-        <form onSubmit={act.submit(async () => { const m = await api<Movie>("POST", "/api/movies", { tmdbId: picked.tmdbId, profile }); if (pick) return onClose(); if (once) return go(`/movies/${m.id}`); setAdded([{ ...picked, id: m.id }, ...added]); setQ(""); setFound(undefined); setPicked(undefined); })}>
+        <form onSubmit={act.submit(async () => { const m = await api<Movie>("POST", "/api/movies", { tmdbId: picked.tmdbId, profile, later: !now }); if (pick) return onClose(); if (once) return go(`/movies/${m.id}`); setAdded([{ ...picked, id: m.id }, ...added]); setQ(""); setFound(undefined); setPicked(undefined); })}>
           <div className="picked"><Poster info={picked} size="w185" /><div><strong>{picked.title} {picked.year ? `(${picked.year})` : ""}</strong><p className="muted">{picked.overview}</p></div></div>
           <Quality value={profile} onChange={setProfile} error={act.fields.profile} />
+          <div><Check label="Get this movie" checked={now} onChange={setNow} />{!now && <p className="help">It's only added. Nothing is searched or downloaded until you pick a release with Interactive search, or tick this on its page.</p>}</div>
           {act.error && <Problem>{act.error}</Problem>}
           <div className="buttons"><button type="submit" className="primary" disabled={act.busy}>{act.busy ? "Adding…" : "Add movie"}</button><button type="button" onClick={() => (pick ? onClose() : setPicked(undefined))}>{pick ? "Cancel" : "Back"}</button></div>
         </form>
@@ -293,12 +341,13 @@ export function MoviePage({ id, me, go }: { id: string; me: User; go: (p: string
           <Name info={i} />
           {i.tagline && <p className="tagline">{i.tagline}</p>}
           <p className="muted">{i.rating && <span className="rating" aria-label={`Rated ${i.rating}`}>{i.rating}</span>}{facts}</p>
-          {!!i.votes && <p><strong>{Math.round((i.score ?? 0) * 10)}%</strong> <span className="muted">user score from {i.votes.toLocaleString()} {i.votes === 1 ? "vote" : "votes"}</span></p>}
+          <Scores i={i} path={`/api/movies/${id}`} />
           <div aria-live="polite"><State s={m.status} broken={m.copy?.health === "broken" || m.copy?.health === "wrong"} />{m.coming && !working && !starting ? <p><OnItsWay coming={m.coming} manage={manage} /></p> : m.note && !(manage && (starting || working || finished)) && <p>{m.note}</p>}{m.status === "wanted" && !starting && <NextLook at={m.nextAt} what={m.coming ? "check" : "search"} soon="within a minute" />}</div>
           <p className="overview">{m.info.overview}</p>
           <Facts i={i} />
           {manage && <div className="controls">
             <Quality value={m.profile} onChange={(profile) => act.run(async () => { await api("PATCH", `/api/movies/${id}`, { profile }); await reload(); })} />
+            {!m.copy && <Check label="Get this movie" checked={m.status !== "skipped"} disabled={act.busy || starting || working} onChange={(wanted) => act.run(async () => { await api("PUT", `/api/movies/${id}/wanted`, { wanted }); await reload(); })} />}
             <div className="buttons"><button disabled={act.busy || meta.busy || starting || working || !!m.coming} onClick={() => act.run(() => search())}>{starting || working ? "Searching…" : "Search now"}</button>{meta.button(act.busy || starting || working)}<CheckFolder kind="movies" id={id} title={i.title} disabled={act.busy || starting || working} reload={reload} /><Interactive kind="movies" id={id} title={i.title} words={[i.title, i.year].filter(Boolean).join(" ")} reload={reload} />{others}</div>
             <div role="status" className="progress">{meta.note}{progress}{!starting && !working && (!finished || m.look?.working) && <Looking look={m.look} />}</div>
             {(act.error || meta.error) && <Problem>{act.error || meta.error}</Problem>}
@@ -308,10 +357,10 @@ export function MoviePage({ id, me, go }: { id: string; me: User; go: (p: string
       </div>
       {!!i.cast?.length && <section><h2>Cast</h2><ul className="cast">{i.cast.map((p, n) => <li key={n}><Face photo={p.photo} /><span><strong>{p.name}</strong>{p.role && <span className="muted">{p.role}</span>}</span></li>)}</ul></section>}
       {more?.collection && <section><h2>{more.collection}</h2><p className="muted">{lacking.length ? `You have ${more.parts.length - lacking.length} of ${more.parts.length}.` : `You have all ${more.parts.length}.`}</p>
-        <Shelf movies={more.parts} here={id} verb={manage ? "Add" : can(me, "requests.create") ? "Request" : ""} go={go} onAdd={setAdding} />
+        <Shelf kind="movies" titles={more.parts} here={id} verb={manage ? "Add" : can(me, "requests.create") ? "Request" : ""} go={go} onAdd={setAdding} />
         {manage && lacking.length > 1 && <button onClick={() => setCompleting(true)}>Add the {lacking.length} missing</button>}</section>}
       {m.copy && <section><h2>Current File</h2><p className="release">{m.copy.title}</p><p className="muted">{gb(m.copy.size)} on {m.copy.service}, linked {moment(m.copy.linkedAt)}{m.copy.manual ? ", chosen by hand" : ", the best match when it was linked"}</p><FileState copy={m.copy} /><BackupList backups={m.backups} /><Points points={m.copy.points} score={m.copy.score} />{m.better && <p className="muted">Good enough is {m.target} points, so a better release may replace this one.</p>}</section>}
-      {!!more?.recommended.length && <section><h2>You Might Also Like</h2><Shelf movies={more.recommended} here={id} verb={manage ? "Add" : can(me, "requests.create") ? "Request" : ""} go={go} onAdd={setAdding} /></section>}
+      {!!more?.recommended.length && <section><h2>You Might Also Like</h2><Shelf kind="movies" titles={more.recommended} here={id} verb={manage ? "Add" : can(me, "requests.create") ? "Request" : ""} go={go} onAdd={setAdding} /></section>}
       {related.error && <p className="muted">Collections and recommendations aren't available right now. {related.error}</p>}
       {!!i.keywords?.length && <section><h2>Keywords</h2><ul className="tags">{i.keywords.map((k) => <li key={k}>{k}</li>)}</ul></section>}
       {open === "results" && <Dialog read title={`Search Results for ${i.title}`} onClose={() => setOpen(undefined)}>

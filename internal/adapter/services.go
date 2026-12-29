@@ -399,3 +399,23 @@ type Store interface {
 	Get(ctx context.Context, name string) (io.ReadCloser, error)
 	Delete(ctx context.Context, name string) error
 }
+
+// Scores are what others think of a title. Zero, or no critics, means that isn't known.
+type Scores struct {
+	IMDB    float64 `json:"imdb"` // of 10
+	Votes   int     `json:"votes"`
+	Critics *int    `json:"critics"` // Rotten Tomatoes' percentage
+}
+
+// OrNil leaves out scores that say nothing.
+func (s *Scores) OrNil() *Scores {
+	if s == nil || s.IMDB == 0 && s.Critics == nil {
+		return nil
+	}
+	return s
+}
+
+// Rater knows the scores of a title by its IMDb number, or returns nil.
+type Rater interface {
+	Scores(ctx context.Context, imdb string) (*Scores, error)
+}

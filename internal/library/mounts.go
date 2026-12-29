@@ -85,23 +85,25 @@ type moved struct {
 	size             int64
 	serviceID        string
 	hash, title      string
+	parts            []piece
 }
 
 func (s *Service) everyFile(ctx context.Context) ([]*moved, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT 0,0,m.id,m.link,c.target,c.size,c.service_id,c.hash,c.title FROM movies m JOIN copies c ON c.movie_id=m.id AND c.current=1 WHERE m.link<>'' AND c.service_id<>''
-		UNION ALL SELECT DISTINCT 1,0,e.show_id,e.link,c.target,c.size,c.service_id,c.hash,c.title FROM episodes e
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT 0,0,m.id,m.link,c.target,c.size,c.service_id,c.hash,c.title,'' FROM movies m JOIN copies c ON c.movie_id=m.id AND c.current=1 WHERE m.link<>'' AND c.service_id<>''
+		UNION ALL SELECT DISTINCT 1,0,e.show_id,e.link,c.target,c.size,c.service_id,c.hash,c.title,c.parts FROM episodes e
 			JOIN episode_copies c ON c.show_id=e.show_id AND c.season=e.season AND c.number=e.number AND c.current=1 WHERE e.link<>'' AND c.service_id<>''
-		UNION ALL SELECT 0,id,title_id,'',target,size,service_id,hash,title FROM backups`)
+		UNION ALL SELECT 0,id,title_id,'',target,size,service_id,hash,title,parts FROM backups`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var out []*moved
 	for rows.Next() {
-		f := &moved{}
-		if err := rows.Scan(&f.show, &f.spare, &f.id, &f.link, &f.target, &f.size, &f.serviceID, &f.hash, &f.title); err != nil {
+		f, parts := &moved{}, ""
+		if err := rows.Scan(&f.show, &f.spare, &f.id, &f.link, &f.target, &f.size, &f.serviceID, &f.hash, &f.title, &parts); err != nil {
 			return nil, err
 		}
+		f.parts = unpacked(parts)
 		out = append(out, f)
 	}
 	return out, rows.Err()
@@ -268,24 +270,15 @@ func (s *Service) rehome(ctx context.Context, m adapter.Mounter, service string,
 	}
 	proven := false
 	for n, f := range group {
-		var same *adapter.File
-		for i, x := range list {
-			if x.Size != f.size || filepath.Base(x.Name) != filepath.Base(f.target) {
-				continue
-			}
-			if whole := strings.HasSuffix(f.target, "/"+x.Name); same == nil || whole && len(x.Name) > len(same.Name) {
-				same = &list[i]
-			}
-		}
-		if same == nil {
+		target, parts, ok := f.within(dir, list)
+		if !ok {
 			left, sure = append(left, f), true
 			continue
 		}
-		target := filepath.Join(dir, same.Name)
 		// Backups of one release are the same item, so reading one of them is enough.
 		if f.spare == 0 || !proven {
 			var no *adapter.Refused
-			if err := prove(ctx, target); errors.As(err, &no) {
+			if err := proveParts(ctx, target, parts); errors.As(err, &no) {
 				left, sure = append(left, f), true
 				continue
 			} else if err != nil {
@@ -293,7 +286,7 @@ func (s *Service) rehome(ctx context.Context, m adapter.Mounter, service string,
 			}
 			proven = true
 		}
-		ok, err := s.repoint(ctx, f, target)
+		ok, err := s.repoint(ctx, f, target, parts)
 		if err != nil {
 			return append(left, group[n:]...), false, err
 		}
@@ -304,12 +297,43 @@ func (s *Service) rehome(ctx context.Context, m adapter.Mounter, service string,
 	return left, sure, nil
 }
 
+// within finds a file, and the parts that go with it, among those of its release in another mount.
+func (f *moved) within(dir string, list []adapter.File) (target string, parts []piece, ok bool) {
+	find := func(target string, size int64) string {
+		var same *adapter.File
+		for i, x := range list {
+			if x.Size != size || filepath.Base(x.Name) != filepath.Base(target) {
+				continue
+			}
+			if whole := strings.HasSuffix(target, "/"+x.Name); same == nil || whole && len(x.Name) > len(same.Name) {
+				same = &list[i]
+			}
+		}
+		if same == nil {
+			return ""
+		}
+		return filepath.Join(dir, same.Name)
+	}
+	if len(f.parts) == 0 {
+		target = find(f.target, f.size)
+		return target, nil, target != ""
+	}
+	for _, p := range f.parts {
+		to := find(p.Target, p.Size)
+		if to == "" {
+			return "", nil, false
+		}
+		parts = append(parts, piece{to, p.Size})
+	}
+	return parts[0].Target, parts, true
+}
+
 // repoint gives one file its new path. A linked file may be playing: it's the same file, and what's open
 // stays open. It returns false if something else is being done to the title.
-func (s *Service) repoint(ctx context.Context, f *moved, target string) (bool, error) {
-	const set = " SET target=?,check_at=CASE WHEN health='' THEN check_at ELSE 0 END WHERE target=?" // those in trouble are read again right away
+func (s *Service) repoint(ctx context.Context, f *moved, target string, parts []piece) (bool, error) {
+	set := " SET target=?,check_at=CASE WHEN health='' THEN check_at ELSE 0 END WHERE target=?" // those in trouble are read again right away
 	if f.spare > 0 {
-		_, err := s.db.ExecContext(ctx, "UPDATE backups"+set+" AND id=?", target, f.target, f.spare)
+		_, err := s.db.ExecContext(ctx, "UPDATE backups"+partsSet(set)+" AND id=?", target, packed(parts), f.target, f.spare)
 		return err == nil, err
 	}
 	s.moving.Lock()
@@ -327,13 +351,19 @@ func (s *Service) repoint(ctx context.Context, f *moved, target string) (bool, e
 	if err := s.db.QueryRowContext(inner, "SELECT COUNT(*) FROM "+table+" WHERE target=? AND "+owner+"=? AND current=1", f.target, f.id).Scan(&still); err != nil || still == 0 {
 		return still == 0 && err == nil, err
 	}
-	if err := files.Link(target, f.link); err != nil {
+	if err := linkAll(target, f.link, parts); err != nil {
 		s.log.Warn("a link couldn't be moved to the new mount", "link", f.link, "error", err)
 		return false, nil
 	}
-	_, err := s.db.ExecContext(context.WithoutCancel(inner), "UPDATE "+table+set+" AND "+owner+"=? AND current=1", target, f.target, f.id)
+	args := []any{target, f.target, f.id}
+	if f.show {
+		set, args = partsSet(set), []any{target, packed(parts), f.target, f.id}
+	}
+	_, err := s.db.ExecContext(context.WithoutCancel(inner), "UPDATE "+table+set+" AND "+owner+"=? AND current=1", args...)
 	return err == nil, err
 }
+
+func partsSet(set string) string { return strings.Replace(set, "target=?,", "target=?,parts=?,", 1) }
 
 // MountsChanged looks at the files soon after someone changed the mounts.
 func (s *Service) MountsChanged(ctx context.Context) error {

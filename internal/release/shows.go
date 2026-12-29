@@ -3,6 +3,7 @@ package release
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"path"
 	"slices"
 	"strconv"
@@ -44,7 +45,7 @@ type Series struct {
 	// Picked means a person chose the release, so its numbers are taken at their word.
 	Picked bool
 	// Matched is what a person said about the files of releases, by their titles.
-	Matched map[string]map[Ref]adapter.File
+	Matched map[string]map[Ref][]adapter.File
 	// Names are releases that showed which order they follow. See Learn.
 	Names   []string
 	orders  map[string]map[Ref]Ref  // by where releases come from: what their numbers mean
@@ -54,6 +55,8 @@ type Series struct {
 	looks   *sync.Map               // what Look said before
 	called  map[string]bool         // its names, comparable
 	longest int
+	stories map[string]story // titles that are only a part of an episode
+	plain   bool             // only TMDB's own numbers count
 }
 
 type file = adapter.File
@@ -71,6 +74,7 @@ func NewSeries(show *adapter.Show, kind string, slots []Slot) *Series {
 	}
 	s := &Series{Show: show, Kind: kind, Slots: slots}
 	s.called, s.longest = s.calls()
+	s.tell()
 	return s
 }
 
@@ -127,7 +131,8 @@ var (
 	digits     = re(`\d+`)
 	article    = re(`^(?:the|an?) `)
 	onlyExtras = re(`^[\s\-]*(?:dvd |bluray |blu-ray )?(?:extras?|bonus(?: features| disc)?|featurettes?)\b(?: only)?(?:$|[\s\-]*(?:dvd|bd|blu|web|hdtv|\d{3,4}p|x26|xvid))`)
-	lastYear   = re(`^(.*\S)[\s\[(]+((?:19|20)\d\d)[\s\])]*$`)
+	lastYear   = re(`^(.*\S)[\s\[(]+((?:19|20)\d\d)(?: ?- ?(?:(?:19|20)?\d\d)?)?[\s\])]*$`) // "(2019-20)" too
+	yearSpan   = re(`(?:19|20)\d\d ?- ?(?:(?:19|20)?\d\d)?[\s\])]*$`)
 	country    = re(`^(.*\S)[\s\[(]+(us|usa|uk|gb|au|nz|ca|ie|jp|kr)[\s\])]*$`)
 	leading    = re(`^(\d{1,3})(?:\b|v\d)`)
 	named      = re(`\b(?:e|ep|episode) ?(\d{1,3})\b`)
@@ -239,7 +244,7 @@ func parseShow(name string, known func(flat string) int) (Info, Numbers) {
 		i.Title = strings.Trim(m[1], " -([{")
 	}
 	if m := lastYear.FindStringSubmatch(i.Title); m != nil {
-		i.Year = number(m[2])
+		i.Year, i.ran = number(m[2]), yearSpan.MatchString(i.Title)
 	} else if m := started.FindStringSubmatch(flat[end:]); m != nil && len(n.Seasons) > 0 && n.Seasons[0] == 1 {
 		i.since = number(m[1])
 	}
@@ -364,6 +369,9 @@ func (s *Series) named(i Info, sameID bool) (why string, unsure bool) {
 	default:
 		return "The title doesn't match.", false
 	}
+	if i.ran && i.Year > s.Year+1 && !slices.ContainsFunc(s.Namesakes, func(x adapter.Namesake) bool { return near(i.Year, x.Year) }) {
+		return "", false // the years of these seasons, as no other show began then
+	}
 	if i.Year != 0 && (i.Year < s.Year-1 || i.Year > s.Year+1) && !sameID {
 		return fmt.Sprintf("This is the %d show, not the %d one.", i.Year, s.Year), false
 	}
@@ -390,6 +398,11 @@ func (s *Series) Judge(r adapter.Release, p Profile, languages []string) (Verdic
 		} else {
 			unnamed = s.titled()
 		}
+	}
+	piece, split := s.story(r.Title)
+	split = split && len(n.Episodes) == 1
+	if split {
+		refs, how, unnamed = []Ref{piece.Ref}, bySaid, false
 	}
 	aired, minutes := 0, 0
 	for _, ref := range refs {
@@ -427,6 +440,8 @@ func (s *Series) Judge(r adapter.Release, p Profile, languages []string) (Verdic
 		v.Rejected = why
 	case bigger >= 0:
 		v.Rejected = "This could be " + sameName(rivals[bigger]) + ". The release doesn't say which one it is."
+	case split && piece.part > 1:
+		v.Rejected = onlyPart(piece.part, piece.of)
 	case n.none() && len(refs) == 0:
 		v.Rejected = "The name doesn't say which episode it is."
 	case len(n.Seasons) > 0 && s.extras(r.Title):
@@ -453,6 +468,9 @@ func (s *Series) Judge(r adapter.Release, p Profile, languages []string) (Verdic
 	}
 	if v.Rejected == "" && how == byDoubt {
 		v.Points = append(v.Points, Point{"Episode Order", "Releases number this season in different ways", -orderPoints, 0})
+	}
+	if v.Rejected == "" && split {
+		v.Points = append(v.Points, Point{"Episode Parts", onlyPart(piece.part, piece.of), -orderPoints, 0})
 	}
 	if rivals = append(rivals, close...); v.Rejected == "" && len(rivals) > 0 {
 		v.Points = append(v.Points, Point{"Title", "Could be " + sameName(rivals[0]), -namesakePoints, 0})
@@ -489,24 +507,31 @@ func or0(n, def int) int {
 
 // Files finds the video file for each episode in a release.
 func (s *Series) Files(files []adapter.File, title string) map[Ref]adapter.File {
-	found, _ := s.files(files, title)
-	return found
+	return s.Sort(files, title).Files
 }
+
+// Sort is Files with the episodes that are in several files.
+func (s *Series) Sort(files []adapter.File, title string) *Sorted { return s.files(files, title) }
 
 // ByNumber is Files by TMDB's own order, whatever other releases say.
 func (s *Series) ByNumber(files []adapter.File, title string) map[Ref]adapter.File {
 	plain := *s
-	plain.orders, plain.mixed, plain.Matched = nil, nil, nil
+	plain.orders, plain.mixed, plain.Matched, plain.stories, plain.plain = nil, nil, nil, nil, true
 	return plain.Files(files, title)
 }
 
-func (s *Series) files(files []file, title string) (map[Ref]file, map[Ref]bool) {
+func (s *Series) files(files []file, title string) *Sorted {
+	sorted := newSorted()
 	if said := Chosen(files, s.Matched[title]); len(said) > 0 {
-		return said, nil
+		for r, list := range said {
+			if sorted.Files[r] = list[0]; len(list) > 1 {
+				sorted.Parts[r] = list
+			}
+		}
+		return sorted
 	}
 	release, whole := s.parse(title)
-	doubts := map[Ref]bool{}
-	out := map[Ref]adapter.File{}
+	out, doubts := sorted.Files, sorted.doubts
 	var videos []adapter.File
 	for _, f := range files {
 		dir, file := path.Split(f.Name)
@@ -519,9 +544,18 @@ func (s *Series) files(files []file, title string) (map[Ref]file, map[Ref]bool) 
 			videos = append(videos, f)
 		}
 	}
-	if s.longer(videos) {
-		return out, nil
+	if x := s.byCount(videos, whole); x != nil && !s.plain {
+		return x
 	}
+	if s.longer(videos) {
+		return sorted
+	}
+	if sorted.Strange = s.strange(videos); sorted.Strange && len(s.Namesakes) > 0 && !s.Picked {
+		return sorted // another show of the same name
+	}
+	all := len(videos)
+	videos = s.apportion(sorted, videos)
+	parts := maps.Clone(out)
 	// Releases of the same show may count its episodes differently, as on DVD. The titles tell.
 	titles, against := map[Ref]bool{}, 0
 	unsure := map[Ref]bool{} // those that go by a number only
@@ -563,7 +597,7 @@ func (s *Series) files(files []file, title string) (map[Ref]file, map[Ref]bool) 
 			refs = nil
 			if r, ok := s.special(base); ok {
 				refs = []Ref{r}
-			} else if r, ok := s.special(title); ok && len(videos) == 1 {
+			} else if r, ok := s.special(title); ok && all == 1 {
 				refs = []Ref{r}
 			}
 		}
@@ -572,13 +606,21 @@ func (s *Series) files(files []file, title string) (map[Ref]file, map[Ref]bool) 
 		refs, how := s.find(base, cmp.Or(i.shop(), release.origin(), i.origin()), n, means, refs)
 		sure := how >= byOrder
 		if how == byOrder {
-		} else if sure && len(was) == 1 && was[0] != refs[0] {
+		} else if sure && len(was) == 1 && !slices.Contains(refs, was[0]) {
 			against++
 		} else if sure {
 			against--
 		}
 		for _, r := range refs {
 			old, ok := out[r]
+			if _, in := parts[r]; in { // a whole one is better than a part, but not than all parts
+				if len(sorted.Parts[r]) > 0 || !sure {
+					continue
+				}
+				delete(parts, r)
+				delete(sorted.Part, r)
+				ok = false
+			}
 			if !ok || sure && !titles[r] || sure == titles[r] && f.Size > old.Size {
 				out[r], titles[r] = f, sure
 			}
@@ -594,12 +636,12 @@ func (s *Series) files(files []file, title string) (map[Ref]file, map[Ref]bool) 
 		}
 	}
 	// One video in a release that names its episodes needs no numbers of its own.
-	if len(out) == 0 && len(videos) == 1 && (len(whole.Episodes) > 0 || whole.Date != "" || len(whole.Running) > 0) {
+	if len(out) == 0 && all == 1 && len(videos) == 1 && (len(whole.Episodes) > 0 || whole.Date != "" || len(whole.Running) > 0) {
 		for _, r := range s.covers(whole) {
 			out[r] = videos[0]
 		}
 	}
-	return out, doubts
+	return sorted
 }
 
 // bare returns the number in a file's name that doesn't say what it counts, as in "27 - Title".
@@ -787,7 +829,7 @@ func (s *Series) byTitle(name string, n Numbers, refs []Ref) (_ []Ref, sure bool
 	}
 	said := map[string]bool{}
 	for _, t := range []string{after, firstTag.Split(after, 2)[0], whole, text, strings.FieldsFunc(text+" ", func(r rune) bool { return r == '(' || r == '[' })[0]} {
-		if k := titleKey(strings.Trim(t, " -.")); len(k) >= 4 {
+		if k := titleKey(strings.Trim(t, " -.")); len(k) >= 4 || len(k) >= 2 && len(n.Episodes) == 1 && t == text { // "Dax" and "Q2"
 			said[k] = true
 		}
 	}

@@ -74,6 +74,7 @@ type World struct {
 	AskedMovies []string         // movie searches, in order
 	Aliases     []string         // other names of Open Show, and of every movie
 	Twins       []map[string]any // more shows, as TMDB describes them
+	Long        map[int]int      // minutes of season 1's episodes that don't run 30
 }
 
 // Set changes the world while it's in use.
@@ -88,7 +89,11 @@ func (w *World) episodes(season int) (out []map[string]any) {
 		w.Start = time.Now()
 	}
 	add := func(n int, title string, at time.Time) {
-		out = append(out, map[string]any{"season_number": season, "episode_number": n, "name": title, "overview": "Something happens.", "air_date": at.Format("2006-01-02"), "runtime": 30, "at": at})
+		runtime := 30
+		if m := w.Long[n]; m > 0 && season == 1 {
+			runtime = m
+		}
+		out = append(out, map[string]any{"season_number": season, "episode_number": n, "name": title, "overview": "Something happens.", "air_date": at.Format("2006-01-02"), "runtime": runtime, "at": at})
 	}
 	switch season {
 	case 0:

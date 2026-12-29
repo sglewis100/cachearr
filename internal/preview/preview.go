@@ -443,3 +443,46 @@ func (m *Maker) tidy(most int) {
 		}
 	}
 }
+
+// texts are the kinds of subtitles that can be read as words. Others are pictures.
+var texts = []string{"subrip", "ass", "ssa", "mov_text", "webvtt", "text"}
+
+const (
+	wordsSpots  = 5
+	wordsBudget = 200e6 // bytes to read at most
+)
+
+// Words reads what's said at a few points of a file from its own subtitles, or "" if it has none.
+func (m *Maker) Words(ctx context.Context, path string, x *Info) (string, error) {
+	n := slices.IndexFunc(x.Subtitles, func(t Track) bool {
+		return slices.Contains(texts, t.Codec) && (t.Language == "eng" || t.Language == "en") && !strings.Contains(strings.ToLower(t.Title), "forced")
+	})
+	if n < 0 || x.Seconds < 300 {
+		return "", nil
+	}
+	file, err := os.Stat(path)
+	if err != nil {
+		return "", err
+	}
+	// Reading a minute of subtitles means reading that minute of the whole file, from a debrid service. So
+	// the bigger a file, the less of it, and nothing of those where it would be too little to tell.
+	long := min(60, wordsBudget/wordsSpots/(float64(file.Size())/x.Seconds))
+	if long < 20 {
+		return "", nil
+	}
+	var all strings.Builder
+	err = limited(ctx, time.Minute, func(ctx context.Context) error {
+		for k := range wordsSpots {
+			at := x.Seconds * float64(2*k+1) / (2 * wordsSpots)
+			args := slices.Concat([]string{"-nostdin", "-v", "error", "-ss", strconv.FormatFloat(at, 'f', 0, 64), "-t", strconv.FormatFloat(long, 'f', 0, 64)}, input(path), []string{"-map", fmt.Sprintf("0:%d", x.Subtitles[n].index), "-f", "srt", "pipe:1"})
+			out, err := m.run(ctx, "ffmpeg", args...)
+			if err != nil {
+				return err
+			}
+			all.Write(out)
+			all.WriteByte('\n')
+		}
+		return nil
+	})
+	return all.String(), err
+}

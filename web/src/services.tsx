@@ -12,6 +12,7 @@ import { AdapterField, Check, Confirm, Dialog, HealthNote, Input, moment, Proble
 const kinds: { kind: string; path: string; tab?: string; title: string; about: string; add: string; one?: boolean }[] = [
   { kind: "debrid", path: "/settings/services", tab: "Debrid", title: "Debrid Services", about: "TorBox is asked what it has cached. Real-Debrid and AllDebrid can't say, so Cachearr tries the best few releases there. Each one also needs a mount. Your own Usenet provider can be used through Decypharr as well.", add: "Add debrid service" },
   { kind: "metadata", path: "/settings/services/details", title: "Movie Details", about: "Titles, release dates and artwork.", add: "Add TMDB", one: true },
+  { kind: "ratings", path: "/settings/services/scores", title: "Scores", about: "Adds IMDb's score and Rotten Tomatoes' critics to the pages of your movies and shows. TMDB's own score is always there.", add: "Add OMDb", one: true },
   { kind: "indexer", path: "/settings/services/indexers", title: "Indexers", about: "Where Cachearr searches for releases. If you add several, it searches them all.", add: "Add indexer" },
   { kind: "mount", path: "/settings/services/mounts", title: "Mounts", about: "Show cached releases as files that your media server can play. TorBox's own WebDAV is needed for Usenet releases.", add: "Add mount" },
   { kind: "media_server", path: "/settings/services/media-servers", title: "Media Servers", about: "Told about each new title as soon as it's linked, and asked what's playing before a file is replaced.", add: "Add media server" },

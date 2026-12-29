@@ -49,6 +49,8 @@ type FindResult struct {
 	Seeders int    `json:"seeders"` //
 	Posted  int64  `json:"posted"`  // 0 if the indexer didn't say
 	Current bool   `json:"current"` // it's in use for this title
+	Extent  string `json:"extent"`  // series, season or episodes, or empty if its name doesn't say
+	Seasons []int  `json:"seasons"` // those it has whole
 }
 
 // Opened is a release whose files are known, with Cachearr's guess of what they are.
@@ -65,7 +67,8 @@ type OpenFile struct {
 	Name     string `json:"name"`
 	Size     int64  `json:"size"`
 	Season   int    `json:"season"`
-	Episodes []int  `json:"episodes"` // empty when Cachearr isn't sure
+	Episodes []int  `json:"episodes"`       // empty when Cachearr isn't sure
+	Part     int    `json:"part,omitempty"` // of an episode in several files
 	Movie    bool   `json:"movie"`
 }
 
@@ -73,6 +76,7 @@ type OpenFile struct {
 type Used struct {
 	Linked int         `json:"linked"`
 	Failed []NotLinked `json:"failed"`
+	Wrong  []int64     `json:"wrong"` // backups that likely hold what the new files replaced
 }
 
 type NotLinked struct {
@@ -250,7 +254,7 @@ func (s *Service) findAll(ctx context.Context, f *handSearch) error {
 }
 
 func (s *Service) findRow(t *tools, n int, c *candidate) FindResult {
-	r := FindResult{Key: n, Usenet: c.r.Usenet, Seeders: c.r.Seeders, Posted: c.r.Posted, Covers: release.Label(c.refs),
+	r := FindResult{Key: n, Usenet: c.r.Usenet, Seeders: c.r.Seeders, Posted: c.r.Posted, Covers: release.Label(c.refs), Extent: c.extent, Seasons: append([]int{}, c.seasons...),
 		Result: Result{Hash: c.r.Hash, Title: c.r.Title, Indexer: c.r.Indexer, Size: cmp.Or(c.r.Size, c.size), Score: c.score, Points: append([]release.Point{}, c.v.Points...), Reason: c.v.Rejected, Untried: names(c.untried)}}
 	switch {
 	case c.service != nil && c.service != t.own:
@@ -292,7 +296,9 @@ func (s *Service) judgeFor(ctx context.Context, kind, id string) (judge func(ada
 	series := s.series(ctx, x, all)
 	judge = func(r adapter.Release) *candidate {
 		v, refs := series.Judge(r, p, []string{"en"})
-		return &candidate{r: r, v: v, refs: refs}
+		c := &candidate{r: r, v: v, refs: refs}
+		c.extent, c.seasons = series.Extent(r.Title)
+		return c
 	}
 	return judge, func(list []*candidate) {
 		var titles []string
@@ -486,7 +492,7 @@ func either(list []string) string {
 
 // suggest lists the videos in a release, with what each most likely is.
 func (s *Service) suggest(ctx context.Context, f *handSearch, c *candidate, files []adapter.File) (list, plain []OpenFile, _ error) {
-	refs, numbers := map[string][]release.Ref{}, map[string][]release.Ref{}
+	refs, numbers, parts := map[string][]release.Ref{}, map[string][]release.Ref{}, map[string]int{}
 	if f.kind == naming.Movies {
 		m, err := s.get(ctx, f.id)
 		if err != nil {
@@ -507,9 +513,15 @@ func (s *Service) suggest(ctx context.Context, f *handSearch, c *candidate, file
 		series := s.series(ctx, x, all)
 		series.Picked = true
 		used := map[release.Ref]bool{}
-		for r, v := range series.Files(files, c.r.Title) {
-			refs[v.Name] = append(refs[v.Name], r)
+		sorted := series.Sort(files, c.r.Title)
+		for r, v := range sorted.Files {
 			used[r] = true
+			if len(sorted.Parts[r]) == 0 {
+				refs[v.Name] = append(refs[v.Name], r)
+			}
+			for n, v := range sorted.Parts[r] {
+				refs[v.Name], parts[v.Name] = []release.Ref{r}, n+1
+			}
 		}
 		for _, v := range files { // the person sees these before anything is linked
 			if r, ok := series.Mentions(v.Name); ok && len(refs[v.Name]) == 0 && !used[r] && release.IsVideo(v.Name) {
@@ -520,23 +532,25 @@ func (s *Service) suggest(ctx context.Context, f *handSearch, c *candidate, file
 			numbers[v.Name] = append(numbers[v.Name], r)
 		}
 	}
-	list = f.listed(files, refs)
+	list = f.listed(files, refs, parts)
 	if len(numbers) > 0 {
-		plain = f.listed(files, numbers)
-		if slices.EqualFunc(list, plain, func(a, b OpenFile) bool { return a.Season == b.Season && slices.Equal(a.Episodes, b.Episodes) }) {
+		plain = f.listed(files, numbers, nil)
+		if slices.EqualFunc(list, plain, func(a, b OpenFile) bool {
+			return a.Season == b.Season && a.Part == b.Part && slices.Equal(a.Episodes, b.Episodes)
+		}) {
 			plain = nil
 		}
 	}
 	return list, plain, nil
 }
 
-func (f *handSearch) listed(files []adapter.File, refs map[string][]release.Ref) []OpenFile {
+func (f *handSearch) listed(files []adapter.File, refs map[string][]release.Ref, parts map[string]int) []OpenFile {
 	out := []OpenFile{}
 	for _, v := range files {
 		if !release.IsVideo(v.Name) {
 			continue
 		}
-		o := OpenFile{Name: v.Name, Size: v.Size, Episodes: []int{}}
+		o := OpenFile{Name: v.Name, Size: v.Size, Episodes: []int{}, Part: parts[v.Name]}
 		list := refs[v.Name]
 		slices.SortFunc(list, release.Ref.Compare)
 		for _, r := range list {
@@ -599,7 +613,7 @@ func (s *Service) UseFind(ctx context.Context, actor, kind, id, find string, u U
 	if !ok {
 		return nil, &Stop{"Choose the release again first."}
 	}
-	want := map[release.Ref]adapter.File{}
+	want, order := map[release.Ref][]adapter.File{}, map[release.Ref][]int{}
 	for _, o := range u.Files {
 		n := slices.IndexFunc(files, func(v adapter.File) bool { return v.Name == o.Name })
 		if n < 0 || !release.IsVideo(o.Name) {
@@ -615,11 +629,24 @@ func (s *Service) UseFind(ctx context.Context, actor, kind, id, find string, u U
 			}
 		}
 		for _, r := range refs {
-			if _, twice := want[r]; twice {
-				return nil, integrations.FieldErrors{"files": "Two files are set to the same thing. Leave one of them out."}
+			if len(refs) > 1 && o.Part > 0 {
+				return nil, integrations.FieldErrors{"files": "A file that is a part can only be of one episode."}
 			}
-			want[r] = files[n]
+			want[r], order[r] = append(want[r], files[n]), append(order[r], o.Part)
 		}
+	}
+	for r, list := range want {
+		if len(list) == 1 {
+			continue
+		}
+		sorted := make([]adapter.File, len(list))
+		for n, p := range order[r] {
+			if p < 1 || p > len(list) || sorted[p-1].Name != "" {
+				return nil, integrations.FieldErrors{"files": "Two files are set to the same thing. Leave one of them out, or number them as parts of the episode."}
+			}
+			sorted[p-1] = list[n]
+		}
+		want[r] = sorted
 	}
 	if len(want) == 0 {
 		return nil, integrations.FieldErrors{"files": "Choose what at least one file is."}
@@ -673,7 +700,7 @@ func episodeOf(all []*Season, r release.Ref) (*Season, *Episode) {
 	return nil, nil
 }
 
-func (s *Service) useChosen(ctx context.Context, f *handSearch, c *candidate, actor string, want map[release.Ref]adapter.File, anyway bool) (*Used, error) {
+func (s *Service) useChosen(ctx context.Context, f *handSearch, c *candidate, actor string, want map[release.Ref][]adapter.File, anyway bool) (*Used, error) {
 	f.set(func(v *Find) { v.Progress = "Waiting for another search of this title to finish." })
 	outer := ctx
 	ctx, leave, err := s.claim(ctx, f.id, false)
@@ -690,23 +717,36 @@ func (s *Service) useChosen(ctx context.Context, f *handSearch, c *candidate, ac
 	// The mount may name its folders differently than the service did.
 	type found struct {
 		file adapter.File
+		held
 		refs []release.Ref
 		err  error
 	}
 	byName := map[string]*found{}
-	done := &Used{Failed: []NotLinked{}}
+	done := &Used{Failed: []NotLinked{}, Wrong: []int64{}}
 	var missed []string
-	for r, v := range want {
-		m, ok := release.Locate(list, v)
-		if !ok {
-			if !slices.Contains(missed, v.Name) {
-				missed = append(missed, v.Name)
-				done.Failed = append(done.Failed, NotLinked{v.Name, "It isn't in the mount."})
+	for r, parts := range want {
+		var here []adapter.File
+		size := int64(0)
+		for _, v := range parts {
+			m, ok := release.Locate(list, v)
+			if !ok {
+				if !slices.Contains(missed, v.Name) {
+					missed = append(missed, v.Name)
+					done.Failed = append(done.Failed, NotLinked{v.Name, "It isn't in the mount."})
+				}
+				continue
 			}
+			here, size = append(here, m), size+m.Size
+		}
+		if len(here) < len(parts) {
 			continue
 		}
+		m := here[0]
 		if byName[m.Name] == nil {
-			byName[m.Name] = &found{file: m}
+			byName[m.Name] = &found{file: m, held: held{size: size}}
+			if len(here) > 1 {
+				byName[m.Name].parts = piecesOf(dir, here)
+			}
 		}
 		byName[m.Name].refs = append(byName[m.Name].refs, r)
 	}
@@ -716,7 +756,7 @@ func (s *Service) useChosen(ctx context.Context, f *handSearch, c *candidate, ac
 		wg.Go(func() {
 			slots <- struct{}{}
 			defer func() { <-slots }()
-			x.err = prove(ctx, filepath.Join(dir, x.file.Name))
+			x.err = proveParts(ctx, filepath.Join(dir, x.file.Name), x.parts)
 		})
 	}
 	wg.Wait()
@@ -762,7 +802,7 @@ func (s *Service) useChosen(ctx context.Context, f *handSearch, c *candidate, ac
 		h := &hunt{Service: s, q: showRequest{ID: f.id, Hash: c.r.Hash, Actor: actor, Anyway: anyway}, x: x, t: f.t, left: map[release.Ref]*Episode{}}
 		// One season at a time, since each has its own folder.
 		bySeason := map[int][]string{}
-		groups, sizes := map[string][]*Episode{}, map[string]int64{}
+		groups, about, was := map[string][]*Episode{}, map[string]held{}, map[release.Ref]string{}
 		for _, name := range names {
 			for _, r := range byName[name].refs {
 				season, e := episodeOf(all, r)
@@ -771,17 +811,20 @@ func (s *Service) useChosen(ctx context.Context, f *handSearch, c *candidate, ac
 				}
 				h.season = season
 				groups[name] = append(groups[name], e)
+				if e.Copy != nil {
+					was[r] = e.Copy.target
+				}
 				if err := forget(ctx, s.db, x.ID, r); err != nil {
 					return nil, err
 				}
 			}
-			sizes[name] = byName[name].file.Size
+			about[name] = byName[name].held
 			n := groups[name][0].Season
 			bySeason[n] = append(bySeason[n], name)
 		}
 		for n, names := range bySeason {
 			h.season = all[slices.IndexFunc(all, func(o *Season) bool { return o.Number == n })]
-			if err := h.place(ctx, c, dir, names, groups, sizes, added, "show.linked"); err != nil {
+			if err := h.place(ctx, c, dir, names, groups, about, added, "show.linked"); err != nil {
 				return nil, err
 			}
 			note := fmt.Sprintf("Linked %d episodes from the release you matched.", countOf(names, groups))
@@ -794,6 +837,9 @@ func (s *Service) useChosen(ctx context.Context, f *handSearch, c *candidate, ac
 		}
 		if len(bySeason) == 1 {
 			look.Season = h.season.Number
+		}
+		if done.Wrong, err = s.wrongBackups(ctx, f.id, was); err != nil {
+			return nil, err
 		}
 	}
 	free()
@@ -808,32 +854,36 @@ func countOf(names []string, groups map[string][]*Episode) (n int) {
 }
 
 // remember keeps what a person said about a release's files, for its other copies and for repairs.
-func (s *Service) remember(ctx context.Context, id, title string, want map[release.Ref]adapter.File) error {
+func (s *Service) remember(ctx context.Context, id, title string, want map[release.Ref][]adapter.File) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	for r, f := range want {
-		if _, err := tx.ExecContext(ctx, "DELETE FROM matched WHERE title_id=? AND release=? AND file=?", id, title, f.Name); err != nil {
-			return err
+	for r, list := range want {
+		for _, f := range list {
+			if _, err := tx.ExecContext(ctx, "DELETE FROM matched WHERE title_id=? AND release=? AND file=?", id, title, f.Name); err != nil {
+				return err
+			}
 		}
 		if _, err := tx.ExecContext(ctx, "DELETE FROM matched WHERE title_id=? AND release=? AND season=? AND number=?", id, title, r.Season, r.Number); err != nil {
 			return err
 		}
 	}
-	for r, f := range want {
-		if _, err := tx.ExecContext(ctx, "INSERT INTO matched(title_id,release,file,size,season,number) VALUES(?,?,?,?,?,?)", id, title, f.Name, f.Size, r.Season, r.Number); err != nil {
-			return err
+	for r, list := range want {
+		for n, f := range list {
+			if _, err := tx.ExecContext(ctx, "INSERT INTO matched(title_id,release,file,size,season,number,part) VALUES(?,?,?,?,?,?,?)", id, title, f.Name, f.Size, r.Season, r.Number, n+1); err != nil {
+				return err
+			}
 		}
 	}
 	return tx.Commit()
 }
 
 // choices are what people said before about releases of a title.
-func (s *Service) choices(ctx context.Context, id string) map[string]map[release.Ref]adapter.File {
-	out := map[string]map[release.Ref]adapter.File{}
-	rows, err := s.db.QueryContext(ctx, "SELECT release,file,size,season,number FROM matched WHERE title_id=?", id)
+func (s *Service) choices(ctx context.Context, id string) map[string]map[release.Ref][]adapter.File {
+	out := map[string]map[release.Ref][]adapter.File{}
+	rows, err := s.db.QueryContext(ctx, "SELECT release,file,size,season,number FROM matched WHERE title_id=? ORDER BY part", id)
 	if err != nil {
 		s.log.Error("could not read matched files", "error", err)
 		return out
@@ -848,9 +898,9 @@ func (s *Service) choices(ctx context.Context, id string) map[string]map[release
 			return out
 		}
 		if out[title] == nil {
-			out[title] = map[release.Ref]adapter.File{}
+			out[title] = map[release.Ref][]adapter.File{}
 		}
-		out[title][r] = f
+		out[title][r] = append(out[title][r], f)
 	}
 	return out
 }
@@ -858,7 +908,7 @@ func (s *Service) choices(ctx context.Context, id string) map[string]map[release
 // movieFile picks the movie from a release's files, going by what a person said if they did.
 func (s *Service) movieFile(ctx context.Context, m *Movie, list []adapter.File, title string) (adapter.File, string) {
 	if f, ok := release.Chosen(list, s.choices(ctx, m.ID)[title])[release.Ref{}]; ok {
-		return f, ""
+		return f[0], ""
 	}
 	return release.MainVideo(list, &m.Info)
 }

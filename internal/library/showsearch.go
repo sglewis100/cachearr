@@ -224,7 +224,9 @@ func (s *Service) searchEpisodes(ctx context.Context, q showRequest) (again bool
 		return false, err
 	}
 	count, y := counting(ctx)
+	count, bad := collecting(count)
 	more, rest, err := s.searchSeason(count, q, x)
+	bad.write(ctx, s, q.ID, x.Info.Title)
 	y.report(ctx, s.log, x.Info.Title, q.Actor != "", err)
 	if err := errors.Join(err, s.trim(ctx, x)); err != nil {
 		return false, err
@@ -892,13 +894,9 @@ func (h *hunt) lookAs(ctx context.Context, names []string, words ...string) erro
 	fresh = append(fresh, h.relearn(ctx, fresh)...)
 	h.t.wanted, h.t.pick = h.missing(), h.q.Hash
 	if err := h.checkCache(ctx, h.t, fresh, func(c *candidate, list []adapter.File) string {
-		found := h.series.Files(list, c.r.Title)
-		if len(found) == 0 {
+		c.sort(h.series.Sort(list, c.r.Title))
+		if len(c.refs) == 0 {
 			return "Its files don't match these episodes."
-		}
-		c.refs = nil
-		for r := range found {
-			c.refs = append(c.refs, r)
 		}
 		if h.q.Hash == "" {
 			c.without(h.wrongs)
@@ -950,7 +948,7 @@ func (h *hunt) assign(ctx context.Context) error {
 			}
 			n, slow := 0, len(h.coming) > 0 && h.t.slow(c)
 			for _, r := range c.refs {
-				if e := h.left[r]; e != nil && (!c.last || h.asked[r] || h.q.Hash != "") && !(slow && h.coming[r] != nil) && h.improves(ctx, c, e) {
+				if e := h.left[r]; e != nil && (!c.last || h.asked[r] || h.q.Hash != "") && !(slow && h.coming[r] != nil) && h.improves(ctx, c, e, c.split[r]) {
 					n++
 				}
 			}
@@ -1033,7 +1031,7 @@ func (h *hunt) assign(ctx context.Context) error {
 }
 
 // improves reports whether a release may replace what an episode has now.
-func (h *hunt) improves(ctx context.Context, c *candidate, e *Episode) bool {
+func (h *hunt) improves(ctx context.Context, c *candidate, e *Episode, parts int) bool {
 	if h.q.Hash == "" && h.wrongs[e.ref()][c.r.Hash] {
 		return false
 	}
@@ -1043,8 +1041,9 @@ func (h *hunt) improves(ctx context.Context, c *candidate, e *Episode) bool {
 	if h.q.Hash != "" {
 		return h.q.Anyway || e.Copy.bad() || !h.hold(ctx, e)
 	}
+	half := parts > 1 && len(e.Copy.parts) == 0 && e.Copy.sure < 2 // what's there may be the first part alone
 	if c.r.Hash == e.Copy.Hash && !e.Copy.bad() {
-		return false
+		return half && !h.hold(ctx, e)
 	}
 	bad, known := h.broken[e.ref()]
 	if !known {
@@ -1064,6 +1063,9 @@ func (h *hunt) improves(ctx context.Context, c *candidate, e *Episode) bool {
 	now := v.Score() + h.held(e.Copy)
 	if v.Rejected != "" && e.Copy.Manual {
 		now = 100
+	}
+	if e.Copy.Doubt != "" && !e.Copy.Manual { // something that fits is worth more
+		now -= 2 * betterBy
 	}
 	return !c.last && c.hope() >= now+betterBy && !h.hold(ctx, e)
 }
@@ -1087,12 +1089,13 @@ func (h *hunt) take(ctx context.Context, c *candidate) error {
 	}
 	// Usually one file holds one episode, but some hold two.
 	groups := map[string][]*Episode{}
-	sizes := map[string]int64{}
-	found := h.series.Files(list, c.r.Title)
+	about := map[string]held{}
+	sorted := h.series.Sort(list, c.r.Title)
+	found := sorted.Files
 	for r, f := range found {
-		if e := h.left[r]; e != nil && h.improves(ctx, c, e) {
+		if e := h.left[r]; e != nil && h.improves(ctx, c, e, len(sorted.Parts[r])) {
 			groups[f.Name] = append(groups[f.Name], e)
-			sizes[f.Name] = f.Size
+			about[f.Name] = holding(dir, sorted, r)
 		}
 	}
 	for r := range found {
@@ -1114,7 +1117,7 @@ func (h *hunt) take(ctx context.Context, c *candidate) error {
 		wg.Go(func() {
 			slots <- struct{}{}
 			defer func() { <-slots }()
-			err := prove(ctx, filepath.Join(dir, name))
+			err := proveParts(ctx, filepath.Join(dir, name), about[name].parts)
 			mu.Lock()
 			defer mu.Unlock()
 			var no *adapter.Refused
@@ -1136,11 +1139,18 @@ func (h *hunt) take(ctx context.Context, c *candidate) error {
 	}) {
 		event = "show.upgraded"
 	}
-	return h.place(ctx, c, dir, names, groups, sizes, added, event)
+	seen, err := h.sample(ctx, dir, names, groups, about)
+	if err != nil {
+		return err
+	}
+	if err := h.place(ctx, c, dir, names, groups, about, added, event); err != nil {
+		return err
+	}
+	return h.measure(ctx, h.x, slices.Concat(slices.Collect(maps.Values(groups))...), seen)
 }
 
 // place links files that were just proven, and records them.
-func (h *hunt) place(ctx context.Context, c *candidate, dir string, names []string, groups map[string][]*Episode, sizes map[string]int64, added bool, event string) error {
+func (h *hunt) place(ctx context.Context, c *candidate, dir string, names []string, groups map[string][]*Episode, about map[string]held, added bool, event string) error {
 	keep := h.keepsBackups(ctx)
 	// From here on, finish even if the show is being removed: a half-made link would be left behind.
 	outer := ctx
@@ -1155,7 +1165,7 @@ func (h *hunt) place(ctx context.Context, c *candidate, dir string, names []stri
 	for _, name := range names {
 		es := groups[name]
 		slices.SortFunc(es, func(a, b *Episode) int { return a.Number - b.Number })
-		path, err := h.link(ctx, es, filepath.Join(dir, name), c)
+		path, err := h.link(ctx, es, filepath.Join(dir, name), c, about[name].parts)
 		if err != nil {
 			return err
 		}
@@ -1164,7 +1174,7 @@ func (h *hunt) place(ctx context.Context, c *candidate, dir string, names []stri
 				stale[e.link] = true
 				moved[e.link] = path
 			}
-			if e.link != "" && e.Copy != nil && (e.Copy.Title != c.r.Title || filepath.Base(e.Copy.target) != filepath.Base(name)) {
+			if e.link != "" && e.Copy != nil && (e.Copy.Title != c.r.Title || filepath.Base(e.Copy.target) != filepath.Base(name) || len(e.Copy.parts) != len(about[name].parts)) {
 				changed[path] = true
 			}
 			links[e] = path
@@ -1187,11 +1197,11 @@ func (h *hunt) place(ctx context.Context, c *candidate, dir string, names []stri
 			if err := h.demote(ctx, tx, "episode_copies", "show_id", h.x.ID, e.ref(), c.service.ID, keep); err != nil {
 				return err
 			}
-			if _, err := tx.ExecContext(ctx, "INSERT INTO episode_copies(show_id,season,number,service_id,service,hash,title,target,size,score,points,manual,added,linked_at,ok_at,looked_at,check_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-				h.x.ID, e.Season, e.Number, c.service.ID, c.service.Name, c.r.Hash, c.r.Title, filepath.Join(dir, name), sizes[name], c.score, string(points), h.q.Hash != "", added, now, now, now, now+24*3600); err != nil {
+			if _, err := tx.ExecContext(ctx, "INSERT INTO episode_copies(show_id,season,number,service_id,service,hash,title,target,size,score,points,manual,added,linked_at,ok_at,looked_at,check_at,parts,sure,doubt) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+				h.x.ID, e.Season, e.Number, c.service.ID, c.service.Name, c.r.Hash, c.r.Title, filepath.Join(dir, name), about[name].size, c.score, string(points), h.q.Hash != "", added, now, now, now, now+24*3600, packed(about[name].parts), about[name].sure, about[name].doubt); err != nil {
 				return err
 			}
-			size := sizes[name]
+			size := about[name].size
 			if n > 0 || event == "show.switched" || h.q.Order { // one file with several episodes, or one that came in as a backup before
 				size = 0
 			}
@@ -1253,7 +1263,7 @@ var plainTitle = regexp.MustCompile(`(?i)^(tba|tbd|episode \d+)?$`)
 
 // link puts the file in the library, keeping its name where possible. Titles get corrected after
 // airing, and a new name could cost people what they've watched.
-func (h *hunt) link(ctx context.Context, es []*Episode, target string, c *candidate) (string, error) {
+func (h *hunt) link(ctx context.Context, es []*Episode, target string, c *candidate, parts []piece) (string, error) {
 	p, err := h.naming(ctx, naming.Shows)
 	if err != nil {
 		return "", err
@@ -1295,12 +1305,12 @@ func (h *hunt) link(ctx context.Context, es []*Episode, target string, c *candid
 		h.log.Error("could not create a show's folder", "error", err)
 		return "", &Stop{"Cachearr can't write to the shows folder. Check its permissions."}
 	}
-	new := &fileFacts{c.r.Title, target, c.service.Name}
+	new := &fileFacts{c.r.Title, target, c.service.Name, len(parts) > 1}
 	path := nameFor(p, dir, new.into(facts), es[0].Copy.facts().into(was), es[0].link, filepath.Ext(target))
 	if used[path] {
-		path = strings.TrimSuffix(path, filepath.Ext(path)) + " - " + naming.Code(facts.Season, facts.Episodes) + filepath.Ext(path)
+		path = filepath.Join(filepath.Dir(path), coded(strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)), new.into(facts))+filepath.Ext(path))
 	}
-	if err := files.Link(target, path); err != nil {
+	if err := linkAll(target, path, parts); err != nil {
 		h.log.Error("could not link an episode", "error", err)
 		return "", &Stop{"Cachearr couldn't create the link. A real file may already be there, or the folder may be read-only."}
 	}

@@ -15,7 +15,6 @@ import (
 
 	"cachearr/internal/adapter"
 	"cachearr/internal/events"
-	"cachearr/internal/files"
 	"cachearr/internal/integrations"
 	"cachearr/internal/jobs"
 	"cachearr/internal/release"
@@ -53,10 +52,12 @@ type Backup struct {
 	since, looked, due int64
 	trouble            string
 	passes             int
+	parts              []piece
+	sure               bool
 }
 
 func (s *Service) backups(ctx context.Context, where string, args ...any) ([]*Backup, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT b.id,b.season,b.number,b.service_id,b.service,b.hash,b.title,b.target,b.size,b.score,b.points,b.added,b.health,b.trouble,b.since,b.ok_at,b.looked_at,b.check_at,b.passes
+	rows, err := s.db.QueryContext(ctx, `SELECT b.id,b.season,b.number,b.service_id,b.service,b.hash,b.title,b.target,b.size,b.score,b.points,b.added,b.health,b.trouble,b.since,b.ok_at,b.looked_at,b.check_at,b.passes,b.parts,b.sure
 		FROM backups b WHERE `+where+` ORDER BY b.season,b.number,b.score DESC`, args...)
 	if err != nil {
 		return nil, err
@@ -64,11 +65,12 @@ func (s *Service) backups(ctx context.Context, where string, args ...any) ([]*Ba
 	defer rows.Close()
 	var out []*Backup
 	for rows.Next() {
-		b := &Backup{}
+		b, parts := &Backup{}, ""
 		if err := rows.Scan(&b.row, &b.ref.Season, &b.ref.Number, &b.serviceID, &b.Service, &b.hash, &b.Title, &b.target, &b.Size, &b.Score, &b.points, &b.added,
-			&b.health, &b.trouble, &b.since, &b.ReadAt, &b.looked, &b.due, &b.passes); err != nil {
+			&b.health, &b.trouble, &b.since, &b.ReadAt, &b.looked, &b.due, &b.passes, &parts, &b.sure); err != nil {
 			return nil, err
 		}
+		b.parts = unpacked(parts)
 		out = append(out, b)
 	}
 	return out, rows.Err()
@@ -90,6 +92,7 @@ type slot struct {
 type unit struct {
 	show     bool
 	id, name string
+	language string // the original one
 	season   int
 	slots    []*slot
 	next     int64
@@ -98,7 +101,7 @@ type unit struct {
 
 	wrongs map[release.Ref]map[string]bool // releases a person reported
 	judge  func(adapter.Release) *candidate
-	match  func([]adapter.File, string) map[release.Ref]adapter.File
+	match  func([]adapter.File, string) *release.Sorted
 	ask    func(ctx context.Context) ([]*candidate, error)
 	found  []*candidate // what the indexers have, asked once
 	asked  bool
@@ -438,6 +441,8 @@ func (s *Service) seeking(name string) {
 
 // fillUnit looks for all the backups one title lacks, and decides when to look again.
 func (s *Service) fillUnit(ctx context.Context, t *tools, u *unit, services []integrations.Ready, mode string) error {
+	ctx, bad := collecting(ctx)
+	defer func() { bad.write(ctx, s, u.id, u.name) }()
 	err := s.prepare(ctx, t, u, services, mode)
 	var trouble *remote.Outage
 	left := false
@@ -506,6 +511,7 @@ func (s *Service) prepare(ctx context.Context, t *tools, u *unit, services []int
 		if err != nil {
 			return err
 		}
+		u.language = m.Info.Language
 		p, _, err := s.findProfile(ctx, m.Profile)
 		if err != nil {
 			return err
@@ -513,11 +519,12 @@ func (s *Service) prepare(ctx context.Context, t *tools, u *unit, services []int
 		u.judge = func(r adapter.Release) *candidate {
 			return &candidate{r: r, v: release.Judge(r, &m.Info, p, []string{"en"}), refs: []release.Ref{{}}}
 		}
-		u.match = func(list []adapter.File, title string) map[release.Ref]adapter.File {
+		u.match = func(list []adapter.File, title string) *release.Sorted {
+			out := &release.Sorted{}
 			if f, why := s.movieFile(ctx, m, list, title); why == "" {
-				return map[release.Ref]adapter.File{{}: f}
+				out.Files = map[release.Ref]adapter.File{{}: f}
 			}
-			return nil
+			return out
 		}
 		u.ask = func(ctx context.Context) ([]*candidate, error) {
 			return s.gather(ctx, t, func(x adapter.IndexerService) ([]adapter.Release, error) {
@@ -539,11 +546,12 @@ func (s *Service) prepare(ctx context.Context, t *tools, u *unit, services []int
 		return err
 	}
 	series := s.series(ctx, x, all)
+	u.language = x.Info.Language
 	u.judge = func(r adapter.Release) *candidate {
 		v, refs := series.Judge(r, p, []string{"en"})
 		return &candidate{r: r, v: v, refs: refs}
 	}
-	u.match = series.Files
+	u.match = series.Sort
 	u.ask = func(ctx context.Context) ([]*candidate, error) {
 		var lacking []*Episode
 		for _, season := range all {
@@ -688,7 +696,7 @@ func (s *Service) fillOn(ctx context.Context, t *tools, u *unit, d integrations.
 func (s *Service) fillFrom(ctx context.Context, t, only *tools, u *unit, d integrations.Ready, mode string, list []*candidate) (left bool, _ error) {
 	only.wanted = u.missing(u.lacking(d.ID, mode))
 	if err := s.checkCache(ctx, only, list, func(c *candidate, files []adapter.File) string {
-		found := u.match(files, c.r.Title)
+		found := u.match(files, c.r.Title).Files
 		if len(found) == 0 {
 			return "Its files don't match."
 		}
@@ -798,14 +806,16 @@ func (s *Service) fetchBackup(ctx context.Context, t, only *tools, u *unit, d in
 	}
 	type file struct {
 		adapter.File
+		held
 		slots []*slot
 		err   error
 	}
 	byName := map[string]*file{}
-	found, worse := u.match(list, c.r.Title), false
+	sorted, worse := u.match(list, c.r.Title), false
+	found := sorted.Files
 	for _, x := range lacking {
 		f, ok := found[x.ref]
-		if !ok || u.wrongs[x.ref][c.r.Hash] {
+		if !ok || u.wrongs[x.ref][c.r.Hash] || sorted.Part[x.ref] != "" { // a part alone is no backup of the whole
 			continue
 		}
 		if !x.suits(d.ID, c) {
@@ -813,7 +823,7 @@ func (s *Service) fetchBackup(ctx context.Context, t, only *tools, u *unit, d in
 			continue
 		}
 		if byName[f.Name] == nil {
-			byName[f.Name] = &file{File: f}
+			byName[f.Name] = &file{File: f, held: holding(dir, sorted, x.ref)}
 		}
 		byName[f.Name].slots = append(byName[f.Name].slots, x)
 	}
@@ -832,12 +842,20 @@ func (s *Service) fetchBackup(ctx context.Context, t, only *tools, u *unit, d in
 		wg.Go(func() {
 			slots <- struct{}{}
 			defer func() { <-slots }()
-			f.err = prove(ctx, filepath.Join(dir, f.Name))
+			f.err = proveParts(ctx, filepath.Join(dir, f.Name), f.parts)
 		})
 	}
 	wg.Wait()
 	if ctx.Err() != nil {
 		return ctx.Err()
+	}
+	for _, f := range byName { // one is enough to tell a release's language
+		if f.err == nil && !slices.ContainsFunc(f.slots, func(x *slot) bool { return x.hash == c.r.Hash }) {
+			if _, err := s.listen(ctx, filepath.Join(dir, f.Name), u.language); err != nil {
+				return err
+			}
+			break
+		}
 	}
 	points, _ := json.Marshal(append([]release.Point{}, c.v.Points...))
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -857,12 +875,12 @@ func (s *Service) fetchBackup(ctx context.Context, t, only *tools, u *unit, d in
 			}
 			continue
 		}
-		size := f.Size // counted once for a file with several episodes
+		size := f.size // counted once for a file with several episodes
 		for _, x := range f.slots {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO backups(title_id,season,number,service_id,service,hash,title,target,size,score,points,added,ok_at,looked_at,check_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+			if _, err := tx.ExecContext(ctx, `INSERT INTO backups(title_id,season,number,service_id,service,hash,title,target,size,score,points,added,ok_at,looked_at,check_at,parts,sure) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 				ON CONFLICT(title_id,season,number,service_id) DO UPDATE SET service=excluded.service,hash=excluded.hash,title=excluded.title,target=excluded.target,size=excluded.size,score=excluded.score,points=excluded.points,
-				added=excluded.added,health='',trouble='',since=0,ok_at=excluded.ok_at,looked_at=excluded.looked_at,check_at=excluded.check_at,passes=0`,
-				u.id, x.ref.Season, x.ref.Number, d.ID, d.Name, c.r.Hash, c.r.Title, filepath.Join(dir, f.Name), f.Size, c.score, string(points), added, now, now, now+7*24*3600); err != nil {
+				added=excluded.added,health='',trouble='',since=0,ok_at=excluded.ok_at,looked_at=excluded.looked_at,check_at=excluded.check_at,passes=0,parts=excluded.parts,sure=excluded.sure`,
+				u.id, x.ref.Season, x.ref.Number, d.ID, d.Name, c.r.Hash, c.r.Title, filepath.Join(dir, f.Name), f.size, c.score, string(points), added, now, now, now+7*24*3600, packed(f.parts), f.sure); err != nil {
 				return err
 			}
 			if err := arrive(ctx, tx, now, u.show, u.id, x.ref, true, size); err != nil {
@@ -908,7 +926,7 @@ func (s *Service) fetchBackup(ctx context.Context, t, only *tools, u *unit, d in
 
 // spareFiles lists the backups the way linked files are listed, so they get the same checks.
 func (s *Service) spareFiles(ctx context.Context) ([]*linked, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT b.id,h.id IS NOT NULL,b.title_id,COALESCE(m.title,h.title),b.season,b.number,b.target,b.service_id,b.service,b.hash,b.title,b.health,b.trouble,b.since,b.ok_at,b.looked_at,b.check_at,b.passes
+	rows, err := s.db.QueryContext(ctx, `SELECT b.id,h.id IS NOT NULL,b.title_id,COALESCE(m.title,h.title),b.season,b.number,b.target,b.service_id,b.service,b.hash,b.title,b.health,b.trouble,b.since,b.ok_at,b.looked_at,b.check_at,b.passes,b.parts
 		FROM backups b LEFT JOIN movies m ON m.id=b.title_id LEFT JOIN shows h ON h.id=b.title_id WHERE m.id IS NOT NULL OR h.id IS NOT NULL ORDER BY b.id`)
 	if err != nil {
 		return nil, err
@@ -916,12 +934,12 @@ func (s *Service) spareFiles(ctx context.Context) ([]*linked, error) {
 	defer rows.Close()
 	var out []*linked
 	for rows.Next() {
-		f, r := &linked{}, release.Ref{}
+		f, r, parts := &linked{}, release.Ref{}, ""
 		if err := rows.Scan(&f.spare, &f.show, &f.id, &f.name, &r.Season, &r.Number, &f.target, &f.serviceID, &f.service, &f.hash, &f.title,
-			&f.health, &f.trouble, &f.since, &f.okAt, &f.lookedAt, &f.dueAt, &f.passes); err != nil {
+			&f.health, &f.trouble, &f.since, &f.okAt, &f.lookedAt, &f.dueAt, &f.passes, &parts); err != nil {
 			return nil, err
 		}
-		f.link, f.season = f.target, r.Season
+		f.link, f.season, f.parts = f.target, r.Season, unpacked(parts)
 		if f.show {
 			f.refs = []release.Ref{r}
 		}
@@ -953,7 +971,7 @@ func (s *Service) takeOver(ctx context.Context, id string, ref release.Ref, hash
 	}
 	slices.SortStableFunc(list, func(a, b *Backup) int { return cmp.Compare(first(a), first(b)) })
 	for _, b := range list {
-		err := files.Prove(ctx, b.target)
+		err := proveAll(ctx, b.target, b.parts)
 		if err == nil {
 			return b, nil
 		}
@@ -990,7 +1008,7 @@ func (h *hunt) switchOver(ctx context.Context) error {
 		b      *Backup
 		names  []string
 		groups map[string][]*Episode
-		sizes  map[string]int64
+		about  map[string]held
 	}
 	byRelease := map[string]*group{}
 	var order []string
@@ -1005,13 +1023,13 @@ func (h *hunt) switchOver(ctx context.Context) error {
 		key := b.serviceID + b.hash
 		g := byRelease[key]
 		if g == nil {
-			g = &group{b: b, groups: map[string][]*Episode{}, sizes: map[string]int64{}}
+			g = &group{b: b, groups: map[string][]*Episode{}, about: map[string]held{}}
 			byRelease[key], order = g, append(order, key)
 		}
 		if g.groups[b.target] == nil {
 			g.names = append(g.names, b.target)
 		}
-		g.groups[b.target], g.sizes[b.target] = append(g.groups[b.target], e), b.Size
+		g.groups[b.target], g.about[b.target] = append(g.groups[b.target], e), held{size: b.Size, parts: b.parts, sure: b.sure}
 	}
 	if len(order) == 0 {
 		return nil
@@ -1023,7 +1041,7 @@ func (h *hunt) switchOver(ctx context.Context) error {
 	h.t = &tools{set: set}
 	for _, key := range order {
 		g := byRelease[key]
-		if err := h.place(ctx, g.b.candidate(), "", g.names, g.groups, g.sizes, g.b.added, "show.switched"); err != nil {
+		if err := h.place(ctx, g.b.candidate(), "", g.names, g.groups, g.about, g.b.added, "show.switched"); err != nil {
 			return err
 		}
 	}
@@ -1038,12 +1056,17 @@ func (s *Service) demote(ctx context.Context, tx execer, table, owner, id string
 		where, args = where+" AND season=? AND number=?", append(args, ref.Season, ref.Number)
 	}
 	var err error
-	if keep {
-		_, err = tx.ExecContext(ctx, fmt.Sprintf(`INSERT INTO backups(title_id,season,number,service_id,service,hash,title,target,size,score,points,added,ok_at,looked_at,check_at,passes)
-			SELECT %s,%d,%d,service_id,service,hash,title,target,size,score,points,added,ok_at,looked_at,check_at,passes FROM %s WHERE %s AND current=1 AND health='' AND service_id<>'' AND service_id NOT IN (SELECT id FROM integrations WHERE type='usenet') AND service_id<>?
-			ON CONFLICT(title_id,season,number,service_id) DO NOTHING`, owner, ref.Season, ref.Number, table, where), append(slices.Clone(args), service)...)
+	more, more2 := "", ""
+	if table == "episode_copies" {
+		more, more2 = ",parts,sure", ",parts,MIN(sure,1)"
+		where += " AND doubt=''" // what may be the wrong episode is no backup
 	}
-	_, err1 := tx.ExecContext(ctx, "UPDATE "+table+" SET current=0 WHERE "+where, args...)
+	if keep {
+		_, err = tx.ExecContext(ctx, fmt.Sprintf(`INSERT INTO backups(title_id,season,number,service_id,service,hash,title,target,size,score,points,added,ok_at,looked_at,check_at,passes%s)
+			SELECT %s,%d,%d,service_id,service,hash,title,target,size,score,points,added,ok_at,looked_at,check_at,passes%s FROM %s WHERE %s AND current=1 AND health='' AND service_id<>'' AND service_id NOT IN (SELECT id FROM integrations WHERE type='usenet') AND service_id<>?
+			ON CONFLICT(title_id,season,number,service_id) DO NOTHING`, more, owner, ref.Season, ref.Number, more2, table, where), append(slices.Clone(args), service)...)
+	}
+	_, err1 := tx.ExecContext(ctx, "UPDATE "+table+" SET current=0 WHERE "+strings.TrimSuffix(where, " AND doubt=''"), args...)
 	_, err2 := tx.ExecContext(ctx, "DELETE FROM backups WHERE title_id=? AND season=? AND number=? AND service_id=?", id, ref.Season, ref.Number, service)
 	_, err3 := tx.ExecContext(ctx, "DELETE FROM backup_searches WHERE title_id=? AND season=?", id, ref.Season)
 	return errors.Join(err, err1, err2, err3)

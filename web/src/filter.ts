@@ -1,7 +1,7 @@
 // Searching, filtering and sorting for movies and TV shows.
 export type Entry = {
   id: string; title: string; names: string[]; year: number; minutes: number; genres: string[];
-  rating: string; votes: number; status: "ready" | "missing" | "unreleased"; added: number; addedBy: string;
+  rating: string; votes: number; status: "ready" | "missing" | "unreleased" | "unwanted"; added: number; addedBy: string;
   broken?: boolean; better?: boolean;
   has?: string[]; // for shows, whose episodes can be in several states at once
   files?: { service: string; resolution: number; score: number }[]; // for shows

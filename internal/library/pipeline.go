@@ -49,7 +49,21 @@ type candidate struct {
 	have    bool                   // it does
 	last    bool                   // only for when nothing cached will do
 	files   []adapter.File         // as the service's cache lists them
+	extent  string                 // how much of a show it has, by its name
+	seasons []int                  // that it has whole
+	split   map[release.Ref]int    // how many files make up an episode, where it's more than one
 	nofile  string                 // why its file couldn't be downloaded
+}
+
+// sort notes which episodes a release has, now that its files are known.
+func (c *candidate) sort(x *release.Sorted) {
+	c.refs, c.split = nil, map[release.Ref]int{}
+	for r := range x.Files {
+		c.refs = append(c.refs, r)
+	}
+	for r, list := range x.Parts {
+		c.split[r] = len(list)
+	}
 }
 
 // tools are the services one search needs.
@@ -145,9 +159,11 @@ func (s *Service) search(ctx context.Context, q request) error {
 		s.quiet(q.ID) // what the last search for backups found
 	}
 	count, y := counting(ctx)
+	count, bad := collecting(count)
 	err := s.searchMovie(count, q)
 	var title, note string
 	if y.goal > 0 && s.db.QueryRowContext(ctx, "SELECT json_extract(data,'$.title'),note FROM movies WHERE id=?", q.ID).Scan(&title, &note) == nil {
+		bad.write(ctx, s, q.ID, title)
 		y.note = note
 		y.report(ctx, s.log, title, q.Actor != "", err)
 	}
@@ -182,7 +198,7 @@ func (s *Service) searchMovie(ctx context.Context, q request) error {
 			return s.ended(ctx, m, err)
 		}
 	} else if !q.Manual {
-		if m.link != "" {
+		if m.link != "" || m.Status == "skipped" {
 			return nil
 		}
 		set, err := s.Settings(ctx)
@@ -457,7 +473,7 @@ func (s *Service) failed(ctx context.Context, c *candidate, err error, id, title
 		return nil
 	}
 	if no.Passing {
-		return events.AddFor(ctx, s.db, id, events.System, "movie.release_failed", title, c.r.Title+": "+no.Message)
+		return s.skipped(ctx, id, title, c.r.Title, no.Message)
 	}
 	if no.Broken {
 		// A full cache or a mount in trouble makes good releases look bad, so other files are tried first.
@@ -469,7 +485,7 @@ func (s *Service) failed(ctx context.Context, c *candidate, err error, id, title
 		if err := strike(ctx, s.db, c.service.Type, c.r.Hash, c.r.Title, no.Message, false, s.Now()); err != nil {
 			return err
 		}
-		return events.AddFor(ctx, s.db, id, events.System, "movie.release_failed", title, c.r.Title+": "+no.Message)
+		return s.skipped(ctx, id, title, c.r.Title, no.Message)
 	}
 	until := s.Now().Add(24 * time.Hour).Unix()
 	if no.Days > 0 {
@@ -487,7 +503,7 @@ func (s *Service) failed(ctx context.Context, c *candidate, err error, id, title
 			return err
 		}
 	}
-	return events.AddFor(ctx, s.db, id, events.System, "movie.release_failed", title, c.r.Title+": "+no.Message)
+	return s.skipped(ctx, id, title, c.r.Title, no.Message)
 }
 
 // worth scores the current file by today's preferences, which may have changed since it was linked.
@@ -924,6 +940,11 @@ func (s *Service) take(ctx context.Context, t *tools, m *Movie, c *candidate, q 
 	if err := prove(ctx, target); err != nil {
 		return err
 	}
+	if q.Hash == "" {
+		if _, err := s.listen(ctx, target, m.Info.Language); err != nil {
+			return err
+		}
+	}
 	event := "movie.linked"
 	if !q.Anyway && !q.Repair {
 		if old, err := s.current(ctx, m.ID); err != nil {
@@ -955,7 +976,7 @@ func (s *Service) place(ctx context.Context, t *tools, m *Movie, c *candidate, t
 	if err != nil {
 		return err
 	}
-	if err := s.link(ctx, t.set, m, target, &fileFacts{c.r.Title, target, c.service.Name}, before.facts()); err != nil {
+	if err := s.link(ctx, t.set, m, target, &fileFacts{c.r.Title, target, c.service.Name, false}, before.facts()); err != nil {
 		return err
 	}
 	points, _ := json.Marshal(c.v.Points)
@@ -978,7 +999,7 @@ func (s *Service) place(ctx context.Context, t *tools, m *Movie, c *candidate, t
 	if err := arrive(ctx, tx, now, false, m.ID, release.Ref{}, false, size); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, "UPDATE movies SET status='available', note='', misses=0, searched_at=?, next_at=0, folder=?, link=? WHERE id=?", now, m.folder, m.link, m.ID); err != nil {
+	if _, err := tx.ExecContext(ctx, "UPDATE movies SET wanted=1, status='available', note='', misses=0, searched_at=?, next_at=0, folder=?, link=? WHERE id=?", now, m.folder, m.link, m.ID); err != nil {
 		return err
 	}
 	actor := events.System

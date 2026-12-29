@@ -227,6 +227,43 @@ func (s *Server) routes() []route {
 			return s.Library.Related(r.Context(), r.PathValue("id"))
 		}},
 		{"PATCH", "/api/movies/{id}", auth.ManageLibrary, s.changeMovie},
+		{"PUT", "/api/movies/{id}/wanted", auth.ManageLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
+			b, err := read[struct {
+				Wanted bool `json:"wanted"`
+			}](r)
+			if err != nil {
+				return nil, err
+			}
+			return s.Library.WantMovie(r.Context(), r.user.Username, r.PathValue("id"), b.Wanted)
+		}},
+		{"GET", "/api/movies/{id}/scores", auth.ViewLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
+			x, err := s.Library.ScoresOf(r.Context(), "movies", r.PathValue("id"))
+			return map[string]any{"scores": x}, err
+		}},
+		{"GET", "/api/shows/{id}/scores", auth.ViewLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
+			x, err := s.Library.ScoresOf(r.Context(), "shows", r.PathValue("id"))
+			return map[string]any{"scores": x}, err
+		}},
+		{"GET", "/api/describe/{kind}/{tmdb}", auth.CreateRequests, func(_ http.ResponseWriter, r *request) (any, error) {
+			kind := map[string]string{"movies": "movie", "shows": "show"}[r.PathValue("kind")]
+			n, err := strconv.Atoi(r.PathValue("tmdb"))
+			if kind == "" || err != nil || n <= 0 {
+				return nil, errBadRequest
+			}
+			t, err := s.Library.Describe(r.Context(), kind, n)
+			if err != nil {
+				return nil, err
+			}
+			imdb := ""
+			switch x := t.Info.(type) {
+			case *adapter.Movie:
+				imdb = x.IMDB
+			case *adapter.Show:
+				imdb = x.IMDB
+			}
+			scores, err := s.Library.Scores(r.Context(), imdb)
+			return map[string]any{"id": t.ID, "info": t.Info, "scores": scores}, err
+		}},
 		{"DELETE", "/api/movies/{id}", auth.ManageLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
 			return done{true}, s.Library.Remove(r.Context(), r.user.Username, r.PathValue("id"))
 		}},
@@ -275,6 +312,28 @@ func (s *Server) routes() []route {
 				return nil, err
 			}
 			return done{true}, s.Library.SettleGone(r.Context(), r.user.Username, "movies", r.PathValue("id"), b)
+		}},
+		{"POST", "/api/movies/{id}/folder/apply", auth.ManageLibrary, s.applyFolder("movies")},
+		{"POST", "/api/shows/{id}/folder/apply", auth.ManageLibrary, s.applyFolder("shows")},
+		{"POST", "/api/shows/{id}/backups/forget", auth.ManageLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
+			b, err := read[struct {
+				IDs []int64 `json:"ids"`
+			}](r)
+			if err != nil {
+				return nil, err
+			}
+			n, err := s.Library.ForgetBackups(r.Context(), r.user.Username, r.PathValue("id"), b.IDs)
+			return map[string]int{"forgotten": n}, err
+		}},
+		{"POST", "/api/shows/{id}/confirm", auth.ManageLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
+			b, err := read[struct {
+				Season int `json:"season"`
+				Number int `json:"number"`
+			}](r)
+			if err != nil {
+				return nil, err
+			}
+			return done{true}, s.Library.Confirm(r.Context(), r.user.Username, r.PathValue("id"), b.Season, b.Number)
 		}},
 		{"GET", "/api/shows/{id}/folder", auth.ManageLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
 			return s.Library.CheckFolder(r.Context(), "shows", r.PathValue("id"))
@@ -1123,11 +1182,16 @@ func (s *Server) addMovie(_ http.ResponseWriter, r *request) (any, error) {
 	b, err := read[struct {
 		TMDB    int    `json:"tmdbId"`
 		Profile string `json:"profile"`
+		Later   bool   `json:"later"` // only add it, and don't look for it
 	}](r)
 	if err != nil {
 		return nil, err
 	}
-	m, err := s.Library.Add(r.Context(), r.user.Username, b.TMDB, b.Profile)
+	add := s.Library.Add
+	if b.Later {
+		add = s.Library.AddOnly
+	}
+	m, err := add(r.Context(), r.user.Username, b.TMDB, b.Profile)
 	if err != nil {
 		return nil, err
 	}
@@ -1326,6 +1390,17 @@ func (s *Server) find(kind string) handler {
 			return nil, err
 		}
 		return s.Library.StartFind(r.Context(), kind, r.PathValue("id"), b.Words)
+	}
+}
+
+// applyFolder settles what a person ticked after checking a folder, several files at a time.
+func (s *Server) applyFolder(kind string) handler {
+	return func(_ http.ResponseWriter, r *request) (any, error) {
+		b, err := read[library.ApplyFolder](r)
+		if err != nil {
+			return nil, err
+		}
+		return s.Library.ApplyFolder(r.Context(), r.user.Username, kind, r.PathValue("id"), b)
 	}
 }
 

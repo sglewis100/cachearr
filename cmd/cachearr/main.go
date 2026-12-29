@@ -38,6 +38,7 @@ import (
 	"cachearr/internal/mediaserver"
 	"cachearr/internal/notify"
 	"cachearr/internal/nzbhydra"
+	"cachearr/internal/omdb"
 	"cachearr/internal/prowlarr"
 	"cachearr/internal/ratssearch"
 	"cachearr/internal/rdtclient"
@@ -187,6 +188,7 @@ func run(ctx context.Context, log *slog.Logger, addr, data string) (again bool, 
 	debrid.Register(reg, fakes)
 	debrid.RegisterMount(reg, fakes)
 	tmdb.Register(reg, fakes["tmdb"])
+	omdb.Register(reg, fakes["omdb"])
 	prowlarr.Register(reg)
 	jackett.Register(reg)
 	bazarr.Register(reg)

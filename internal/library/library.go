@@ -94,7 +94,10 @@ type Service struct {
 	Fresh     time.Duration    // how long that counts
 	filling   sync.Mutex       // held while looking for backups
 	Clips     *preview.Maker
-	Pause     time.Duration // before reading a file again that failed
+	Probe     func(ctx context.Context, path string) (*preview.Info, error) // reads what a file says about itself
+	Pause     time.Duration                                                 // before reading a file again that failed
+	scoresAt  time.Time                                                     // when scores may be asked for again after a failure, guarded by mu
+	proven    map[string]time.Time                                          // files that Check folder read a moment ago, guarded by mu
 }
 
 // work is the one thing being done to a movie. Removing the movie cancels it.
@@ -105,7 +108,8 @@ type work struct {
 }
 
 func New(db *sql.DB, conn *integrations.Service, q *jobs.Queue, hub *live.Hub, log *slog.Logger, art string) *Service {
-	s := &Service{db: db, conn: conn, queue: q, hub: hub, log: log, art: art, Now: time.Now, Usual: DefaultFolder, UsualShows: DefaultShows, Wait: 2 * time.Minute, Pause: 5 * time.Second, Fresh: 4 * time.Second, Clips: preview.New(filepath.Join(filepath.Dir(art), "preview")), busy: map[string]*work{}, whole: map[string]bool{}, looks: map[string]Look{}, early: map[string]*ahead{}, learned: map[string]*release.Series{}, related: map[int]lists{}}
+	s := &Service{db: db, conn: conn, queue: q, hub: hub, log: log, art: art, Now: time.Now, Usual: DefaultFolder, UsualShows: DefaultShows, Wait: 2 * time.Minute, Pause: 5 * time.Second, Fresh: 4 * time.Second, Clips: preview.New(filepath.Join(filepath.Dir(art), "preview")), busy: map[string]*work{}, whole: map[string]bool{}, looks: map[string]Look{}, early: map[string]*ahead{}, learned: map[string]*release.Series{}, related: map[int]lists{}, proven: map[string]time.Time{}}
+	s.Probe = s.Clips.Look
 	q.Handle(jobSearch, func(ctx context.Context, p json.RawMessage) error {
 		var a request
 		if err := json.Unmarshal(p, &a); err != nil {
@@ -427,9 +431,14 @@ type Copy struct {
 	LinkedAt int64           `json:"linkedAt"`
 	Health   string          `json:"health"` // empty if fine, or suspect, broken or wrong
 	Trouble  string          `json:"trouble"`
-	ReadAt   int64           `json:"readAt"` // when it was last read successfully
+	ReadAt   int64           `json:"readAt"`            // when it was last read successfully
+	Files    int             `json:"files,omitempty"`   // how many there are, if it's more than one
+	Seconds  int             `json:"seconds,omitempty"` // how long it runs, if that's known
+	Doubt    string          `json:"doubt,omitempty"`   // why someone should check that it's the right episode
 
 	target string
+	parts  []piece
+	sure   int
 }
 
 type Result struct {
@@ -456,7 +465,7 @@ type Details struct {
 	History []events.Event `json:"history"`
 }
 
-const columns = "id,status,note,profile,misses,searched_at,next_at,created_at,data,folder,link"
+const columns = "id,CASE WHEN wanted=0 AND link='' AND status IN ('waiting','wanted') THEN 'skipped' ELSE status END,note,profile,misses,searched_at,next_at,created_at,data,folder,link"
 
 func scan(row interface{ Scan(...any) error }) (*Movie, error) {
 	m := &Movie{}
@@ -802,14 +811,60 @@ func (p *passing) Unwrap() []error { return []error{p.stop, p.cause} }
 
 // Imported adds a movie from another app. It's looked for after anything people ask for here.
 func (s *Service) Imported(ctx context.Context, actor string, tmdb int, profile string) (*Movie, error) {
-	return s.add(ctx, actor, tmdb, profile, "movie.imported", importPriority)
+	return s.add(ctx, actor, tmdb, profile, "movie.imported", importPriority, true)
 }
 
 func (s *Service) Add(ctx context.Context, actor string, tmdb int, profile string) (*Movie, error) {
-	return s.add(ctx, actor, tmdb, profile, "movie.added", 5)
+	return s.add(ctx, actor, tmdb, profile, "movie.added", 5, true)
 }
 
-func (s *Service) add(ctx context.Context, actor string, tmdb int, profile, event string, priority int) (*Movie, error) {
+// AddOnly adds a movie without looking for it. A person picks its release, or asks for it later.
+func (s *Service) AddOnly(ctx context.Context, actor string, tmdb int, profile string) (*Movie, error) {
+	return s.add(ctx, actor, tmdb, profile, "movie.added", 5, false)
+}
+
+const notWanted = "Cachearr isn't looking for this one. Pick a release with Interactive search, or tick “Get this movie”."
+
+// WantMovie says whether to look for a movie that has no file.
+func (s *Service) WantMovie(ctx context.Context, actor, id string, want bool) (*Movie, error) {
+	m, err := s.get(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if m.link != "" {
+		return nil, &Stop{"It has a file already."}
+	}
+	if m.Status == "working" {
+		return nil, &Stop{"A search is running. Try again when it's done."}
+	}
+	if want == (m.Status != "skipped") {
+		return m, nil
+	}
+	set, err := s.Settings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	status, note, next := s.plan(&m.Info, set)
+	event := "movie.wanted"
+	if !want {
+		note, event = notWanted, "movie.unwanted"
+	}
+	if _, err := s.db.ExecContext(ctx, "UPDATE movies SET wanted=?,status=?,note=?,misses=0,next_at=? WHERE id=?", want, status, note, next, id); err != nil {
+		return nil, err
+	}
+	if err := events.AddFor(ctx, s.db, id, actor, event, m.Info.Title, ""); err != nil {
+		return nil, err
+	}
+	s.hub.Publish(Topic)
+	if want && status == "wanted" {
+		if err := s.enqueue(ctx, request{ID: id}, 10); err != nil {
+			return nil, err
+		}
+	}
+	return s.get(ctx, id)
+}
+
+func (s *Service) add(ctx context.Context, actor string, tmdb int, profile, event string, priority int, want bool) (*Movie, error) {
 	if _, ok, err := s.findProfile(ctx, profile); err != nil {
 		return nil, err
 	} else if !ok {
@@ -833,14 +888,17 @@ func (s *Service) add(ctx context.Context, actor string, tmdb int, profile, even
 	id := rand.Text()
 	data, _ := json.Marshal(info)
 	status, note, next := s.plan(info, set)
+	if !want {
+		note = notWanted
+	}
 	now := s.Now().Unix()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
-	r, err := tx.ExecContext(ctx, "INSERT INTO movies(id,tmdb_id,title,year,data,profile,status,note,next_at,refreshed_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",
-		id, info.TMDB, info.Title, info.Year, string(data), profile, status, note, next, now, now)
+	r, err := tx.ExecContext(ctx, "INSERT INTO movies(id,tmdb_id,title,year,data,profile,status,note,next_at,refreshed_at,created_at,wanted) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",
+		id, info.TMDB, info.Title, info.Year, string(data), profile, status, note, next, now, now, want)
 	if err != nil {
 		return nil, err
 	}
@@ -854,7 +912,7 @@ func (s *Service) add(ctx context.Context, actor string, tmdb int, profile, even
 		return nil, err
 	}
 	s.hub.Publish(Topic)
-	if status == "wanted" {
+	if want && status == "wanted" {
 		if err := s.enqueue(ctx, request{ID: id}, priority); err != nil {
 			return nil, err
 		}
@@ -917,7 +975,7 @@ func (s *Service) SetProfile(ctx context.Context, actor, id, profile string) (*M
 			return nil, err
 		}
 		s.hub.Publish(Topic)
-		if m.Status != "waiting" { // see whether the new choice changes the pick
+		if m.Status != "waiting" && m.Status != "skipped" { // see whether the new choice changes the pick
 			if err := s.enqueue(ctx, request{ID: id, Manual: true}, 10); err != nil {
 				return nil, err
 			}
@@ -971,6 +1029,11 @@ func (s *Service) Search(ctx context.Context, actor, id, hash string, anyway boo
 			return err
 		} else if !anyway && c != nil && !c.bad() && s.holdMovie(ctx, m, request{}) {
 			return errPlaying
+		}
+	}
+	if m.Status == "skipped" && hash == "" { // looking for it is wanting it
+		if _, err := s.db.ExecContext(ctx, "UPDATE movies SET wanted=1 WHERE id=?", id); err != nil {
+			return err
 		}
 	}
 	// Shown at once, so the page reacts even if other searches are ahead in line.
@@ -1035,7 +1098,7 @@ func (s *Service) Remove(ctx context.Context, actor, id string) error {
 // due queues movies whose next search has come.
 func (s *Service) due(ctx context.Context) error {
 	now := s.Now().Unix()
-	list, err := s.list(ctx, "WHERE status IN ('waiting','wanted') AND next_at<=? ORDER BY next_at LIMIT 20", now)
+	list, err := s.list(ctx, "WHERE wanted=1 AND status IN ('waiting','wanted') AND next_at<=? ORDER BY next_at LIMIT 20", now)
 	if err != nil {
 		return err
 	}

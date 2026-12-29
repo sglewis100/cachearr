@@ -262,6 +262,12 @@ func (s *Series) find(name, of string, n, at Numbers, refs []Ref) ([]Ref, basis)
 	if refs, sure := s.byTitle(name, n, refs); sure {
 		return refs, bySaid
 	}
+	if y, ok := s.story(name); ok && len(n.Episodes) == 1 {
+		if y.part > 1 { // whatever its number is on TMDB, it isn't that one
+			return nil, bySaid
+		}
+		return []Ref{y.Ref}, bySaid
+	}
 	if s.Kind != "standard" || len(s.orders) == 0 || n.Date != "" || n.Whole {
 		return refs, byNumber
 	}
@@ -332,10 +338,10 @@ func (s *Series) Look(name, title string) (refs []Ref, doubt bool) {
 			return x.(look).refs, x.(look).doubt
 		}
 	}
-	found, doubts := s.files([]file{{Name: name, Size: 1}}, title)
-	for r := range found {
+	found := s.files([]file{{Name: name, Size: 1}}, title)
+	for r := range found.Files {
 		refs = append(refs, r)
-		doubt = doubt || doubts[r]
+		doubt = doubt || found.doubts[r]
 	}
 	if s.looks != nil {
 		s.looks.Store(key, look{refs, doubt})

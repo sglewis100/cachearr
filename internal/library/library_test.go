@@ -355,6 +355,12 @@ func TestBadReleasesAreSkipped(t *testing.T) {
 	if !strings.Contains(reasons[hash("a")], "allow") || !strings.Contains(reasons[hash("b")], "read") || !strings.Contains(reasons[hash("e")], "archive") {
 		t.Error(reasons)
 	}
+	var lines int // the archive was never tried, so only the other two count
+	var detail string
+	h.db.QueryRow("SELECT COUNT(*),MAX(detail) FROM events WHERE action IN ('movie.release_failed','movie.releases_failed')").Scan(&lines, &detail)
+	if lines != 1 || !strings.HasPrefix(detail, "2\n") || strings.Count(detail, "(1)") != 2 {
+		t.Errorf("one search should log one line for what it skipped: %d, %q", lines, detail)
+	}
 	// Refused for policy reasons: never offered to that service again, however long passes or whoever asks.
 	h.Now = func() time.Time { return time.Now().AddDate(5, 0, 0) }
 	h.w.Set(func(w *fake.World) { w.Releases[0].AddError = "" })

@@ -256,17 +256,23 @@ func movieFacts(m *adapter.Movie) naming.Facts {
 
 func (f *fileFacts) into(x naming.Facts) naming.Facts {
 	x.Release, x.File, x.Service = f.title, stem(f.target), f.service
+	if x.Part = 0; f.split {
+		x.Part = 1
+	}
 	return x
 }
 
 // fileFacts is where a name's quality comes from.
-type fileFacts struct{ title, target, service string }
+type fileFacts struct {
+	title, target, service string
+	split                  bool // there are more files
+}
 
 func (c *Copy) facts() *fileFacts {
 	if c == nil {
 		return &fileFacts{}
 	}
-	return &fileFacts{c.Title, c.target, c.Service}
+	return &fileFacts{c.Title, c.target, c.Service, len(c.parts) > 1}
 }
 
 func showFacts(x *adapter.Show) naming.Facts {
@@ -378,12 +384,21 @@ func (t *titled) wants(p naming.Profile) nameSet {
 		}
 		name, ext := p.FileName(f.facts), strings.ToLower(filepath.Ext(f.link))
 		if used[filepath.Join(dir, name)] {
-			name += " - " + naming.Code(f.facts.Season, f.facts.Episodes)
+			name = coded(name, f.facts)
 		}
 		used[filepath.Join(dir, name)] = true
 		out.Links[f.key] = filepath.Join(dir, name+ext)
 	}
 	return out
+}
+
+// coded adds the episode's number to a name that another file has already.
+func coded(name string, f naming.Facts) string {
+	end := ""
+	if at := strings.LastIndex(name, " - pt"); f.Part > 0 && at > 0 {
+		name, end = name[:at], name[at:]
+	}
+	return name + " - " + naming.Code(f.Season, f.Episodes) + end
 }
 
 // Rename is one name before and after, relative to the library folder.
@@ -819,9 +834,16 @@ func (t *titled) move(to nameSet) (n int, failed error) {
 			continue
 		}
 		if old {
+			others := otherParts(f.link)
 			err := os.MkdirAll(filepath.Dir(path), 0o775)
 			if err == nil {
 				err = os.Rename(f.link, path)
+			}
+			for n, p := range others {
+				if to := partLink(path, n, p); err == nil && to != path && !there(to) {
+					err = os.Rename(p, to)
+				}
+				follow(p, partLink(path, n, p))
 			}
 			if err != nil {
 				failed = &Stop{filepath.Base(f.link) + " couldn't be renamed: " + reason(err)}
@@ -910,7 +932,7 @@ func (s *Service) keepNames(ctx context.Context, t *titled, before nameSet) erro
 // unless the name says something about the release.
 func nameFor(p naming.Profile, dir string, new, old naming.Facts, link, ext string) string {
 	name := p.FileName(new)
-	if link != "" && strings.EqualFold(filepath.Ext(link), ext) && slices.Equal(new.Episodes, old.Episodes) {
+	if link != "" && strings.EqualFold(filepath.Ext(link), ext) && slices.Equal(new.Episodes, old.Episodes) && new.Part == old.Part {
 		was := new
 		was.Release, was.File, was.Service = old.Release, old.File, old.Service
 		if p.FileName(was) == name {

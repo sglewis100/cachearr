@@ -155,7 +155,7 @@ func TestFixOrderOfSingleReleases(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := h1.place(t.Context(), c, dir, r.Files, map[string][]*Episode{r.Files[0]: {h1.season.Episodes[n-1]}}, map[string]int64{r.Files[0]: 5}, added, "show.linked"); err != nil {
+		if err := h1.place(t.Context(), c, dir, r.Files, map[string][]*Episode{r.Files[0]: {h1.season.Episodes[n-1]}}, map[string]held{r.Files[0]: {size: 5}}, added, "show.linked"); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -83,6 +83,7 @@ type Facts struct {
 	Release string // its full name
 	File    string // the video's own name in the release, without its extension
 	Service string
+	Part    int // of an episode in several files, or 0
 }
 
 // Part is something a pattern can hold, for the builder.
@@ -586,6 +587,30 @@ func Code(season int, episodes []int) string {
 
 // FileName names a video, without its extension.
 func (p Profile) FileName(f Facts) string {
+	if f.Part == 0 {
+		return p.fileName(f)
+	}
+	return Parted(p.fileName(f), f.Part)
+}
+
+// partIn is how media servers find the number of a part. They take the first one in a name.
+var partIn = regexp.MustCompile(`(?i)((?:^|[.\-_\s])(?:cd|disc|part|part|pt)[._\-\s]?)(\d{1,2})($|[.\-_\s])`)
+
+// Parted ends a name with the number of a part. A "Part 2" in the episode's title is written out, so
+// it isn't taken for that number.
+func Parted(name string, n int) string {
+	name = partIn.ReplaceAllStringFunc(name, func(s string) string {
+		m := partIn.FindStringSubmatch(s)
+		words := []string{"Zero", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"}
+		if k, _ := strconv.Atoi(m[2]); k < len(words) {
+			return m[1] + words[k] + m[3]
+		}
+		return m[1] + "No" + m[2] + m[3]
+	})
+	return name + " - pt" + strconv.Itoa(n)
+}
+
+func (p Profile) fileName(f Facts) string {
 	n := p.with(f)
 	s := n.name(p.File)
 	if p.Kind == Shows && s != "" && f.Aired == "" && p.uses("airdate") && !p.uses("episode") {

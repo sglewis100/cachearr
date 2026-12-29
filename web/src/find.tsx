@@ -1,15 +1,16 @@
 import { useEffect, useState } from "react";
 import { api, ApiError, message, type Point } from "./api";
-import { age, anyFind, clash, type Matched, shortNames, sift, tooOld } from "./match";
+import { age, anyFind, clash, type Matched, sharing, shortNames, sift, tooOld, twiceText } from "./match";
+import { WrongBackups } from "./wrong";
 import { Check, Choice, Dialog, Input, Problem, useAction } from "./ui";
 import { gb, Points } from "./movies";
 
-type Row = { key: number; title: string; indexer: string; size: number; score: number; points: Point[]; service: string; untried?: string; reason: string; covers: string; state: "cached" | "untried" | "own" | "unchecked" | "uncached"; usenet: boolean; seeders: number; posted: number; current: boolean };
+type Row = { key: number; title: string; indexer: string; size: number; score: number; points: Point[]; service: string; untried?: string; reason: string; covers: string; state: "cached" | "untried" | "own" | "unchecked" | "uncached"; usenet: boolean; seeders: number; posted: number; current: boolean; extent: string; seasons: number[] };
 type Opened = { key: number; title: string; where: string; added: boolean; files: Matched[]; byNumber?: Matched[] };
-type Find = { id: string; words: string; working: "" | "search" | "open" | "use"; progress: string; error: string; results: Row[]; opened: Opened | null; done: { linked: number; failed: { name: string; reason: string }[] } | null };
+type Find = { id: string; words: string; working: "" | "search" | "open" | "use"; progress: string; error: string; results: Row[]; opened: Opened | null; done: { linked: number; failed: { name: string; reason: string }[]; wrong: number[] } | null };
 type Season = { number: number; episodes: { number: number; title: string }[] };
 type Kind = "movies" | "shows";
-type Props = { kind: Kind; id: string; title: string; words: string; seasons?: Season[]; disabled?: boolean; reload: () => Promise<unknown> };
+type Props = { kind: Kind; id: string; title: string; words: string; season?: number; seasons?: Season[]; disabled?: boolean; reload: () => Promise<unknown> };
 
 const two = (n: number) => String(n).padStart(2, "0");
 const code = (season: number, list: number[]) => `S${two(season)}${list.map((n) => `E${two(n)}`).join("")}`;
@@ -25,7 +26,7 @@ export function Interactive(p: Props) {
   );
 }
 
-function Finder({ kind, id, title, words: start, seasons = [], reload, onClose }: Props & { onClose: () => void }) {
+function Finder({ kind, id, title, words: start, season = 0, seasons = [], reload, onClose }: Props & { onClose: () => void }) {
   const [words, setWords] = useState(start);
   const [find, setFind] = useState<Find>();
   const [lost, setLost] = useState("");
@@ -63,6 +64,7 @@ function Finder({ kind, id, title, words: start, seasons = [], reload, onClose }
     <Dialog key="done" title="Match the Files" onClose={close} wide>
       <div role="status"><p><strong className={`status ${find.done.failed.length ? "warning" : "ok"}`}>{find.done.failed.length ? "Done, except for some files." : "Done."}</strong> {kind === "movies" ? "The movie is linked." : `Linked ${find.done.linked} ${find.done.linked === 1 ? "episode" : "episodes"}.`} Cachearr looks for backup copies by itself.</p></div>
       {find.done.failed.length > 0 && <ul className="rows">{find.done.failed.map((x) => <li key={x.name}><strong>{x.name}</strong><span className="problem">{x.reason}</span></li>)}</ul>}
+      {find.done.wrong.length > 0 && <WrongBackups show={id} ids={find.done.wrong} />}
       <div className="buttons"><button className="primary" onClick={close}>Close</button><button onClick={() => setFind({ ...find, done: null })}>Back to the results</button></div>
     </Dialog>
   );
@@ -74,7 +76,7 @@ function Finder({ kind, id, title, words: start, seasons = [], reload, onClose }
       </form>
       {status}
       {trouble && last === undefined && <Problem>{trouble}</Problem>}
-      {find && working !== "search" && <List rows={find.results} busy={!!working || act.busy} pending={working === "open" ? last : undefined} failed={last} problem={trouble || ""} onLook={look} />}
+      {find && working !== "search" && <List kind={kind} season={season} rows={find.results} busy={!!working || act.busy} pending={working === "open" ? last : undefined} failed={last} problem={trouble || ""} onLook={look} />}
     </Dialog>
   );
 }
@@ -83,21 +85,24 @@ const marks: Record<Row["state"], string> = { cached: "ok", untried: "warning", 
 const where = (r: Row) => r.state === "cached" ? `Cached on ${r.service}` : r.state === "untried" ? `Not tried yet on ${r.untried}` : r.state === "own" ? "Usenet, not checked yet" : r.state === "unchecked" ? (r.usenet ? "Usenet, not looked up yet" : "Not checked yet") : "Not cached";
 const verbs: Record<Row["state"], string> = { cached: "See files", untried: "Try this", own: "Check this", unchecked: "Check this", uncached: "" };
 
-function List({ rows, busy, pending, failed, problem, onLook }: { rows: Row[]; busy: boolean; pending?: number; failed?: number; problem: string; onLook: (r: Row) => void }) {
+function List({ kind, season, rows, busy, pending, failed, problem, onLook }: { kind: Kind; season: number; rows: Row[]; busy: boolean; pending?: number; failed?: number; problem: string; onLook: (r: Row) => void }) {
   const [f, setF] = useState(anyFind);
   const [most, setMost] = useState(50);
   const set = (k: keyof typeof f) => (v: string) => { setF({ ...f, [k]: v }); setMost(50); };
-  const shown = sift(rows, f), now = Date.now() / 1000;
+  const shown = sift(rows, f, season), now = Date.now() / 1000;
   if (!rows.length) return <p className="muted">The indexers found nothing. Try fewer words, or another name.</p>;
   return (
     <div className="found-releases">
       <div className="release-bar">
         <Input label="Search these results" type="search" value={f.text} onChange={set("text")} />
-        <Choice label="Show" value={f.state} onChange={set("state")} options={[{ value: "", label: "Everything" }, { value: "cached", label: "Cached" }, { value: "untried", label: "Not tried yet" }, { value: "usenet", label: "Usenet" }, { value: "uncached", label: "Not cached" }]} />
-        <Choice label="Quality" value={f.quality} onChange={set("quality")} options={[{ value: "", label: "Any quality" }, { value: "4k", label: "4K" }, { value: "1080p", label: "1080p" }, { value: "720p", label: "720p" }, { value: "other", label: "Other" }]} />
         <Choice label="Sort" value={f.order} onChange={set("order")} options={[{ value: "", label: "Best first" }, { value: "size", label: "Largest first" }, { value: "small", label: "Smallest first" }, { value: "new", label: "Newest first" }, { value: "name", label: "Name" }]} />
+        <Choice label="Show" value={f.state} onChange={set("state")} options={[{ value: "", label: "Everything" }, { value: "cached", label: "Cached" }, { value: "untried", label: "Not tried yet" }, { value: "uncached", label: "Not cached" }]} />
+        <Choice label="Type" value={f.type} onChange={set("type")} options={[{ value: "", label: "Any type" }, { value: "torrent", label: "Torrent only" }, { value: "usenet", label: "Usenet only" }]} />
+        {kind === "shows" && <Choice label="Contains" value={f.contains} onChange={set("contains")} options={[{ value: "", label: "Anything" }, { value: "series", label: "Whole series" }, { value: "season", label: season ? `Whole season ${season}` : "Whole season" }, { value: "episodes", label: "Single episodes" }]} />}
+        <Choice label="Quality" value={f.quality} onChange={set("quality")} options={[{ value: "", label: "Any quality" }, { value: "4k", label: "4K" }, { value: "1080p", label: "1080p" }, { value: "720p", label: "720p" }, { value: "other", label: "Other" }]} />
       </div>
-      <p role="status" className="muted">{shown.length ? `${shown.length} of ${rows.length} ${rows.length === 1 ? "release" : "releases"}` : "No releases match."}</p>
+      <p role="status" className="muted">{shown.length ? `${shown.length} of ${rows.length} ${rows.length === 1 ? "release" : "releases"}` : `None of the ${rows.length} releases match these filters.`}</p>
+      {!shown.length && <div className="buttons"><button onClick={() => { setF({ ...anyFind, order: f.order }); setMost(50); }}>Show them all</button></div>}
       {shown.length > 0 && <ul className="releases">{shown.slice(0, most).map((r) => (
         <li key={r.key}>
           <div>
@@ -119,12 +124,17 @@ function List({ rows, busy, pending, failed, problem, onLook }: { rows: Row[]; b
   );
 }
 
+// Which part of an episode a file is, when several files are set to the same one.
+export const PartOf = ({ value, most, onChange }: { value?: number; most: number; onChange: (n: number) => void }) => (
+  <Choice label="Part" value={value ? String(value) : ""} onChange={(v) => onChange(Number(v))} options={[{ value: "", label: "Choose the part" }, ...Array.from({ length: Math.max(most, value ?? 0) }, (_, n) => ({ value: String(n + 1), label: `Part ${n + 1}` }))]} />
+);
+
 function Match({ kind, seasons, opened, busy, onBack, onUse }: { kind: Kind; seasons: Season[]; opened: Opened; busy: boolean; onBack: () => void; onUse: (files: Matched[], anyway: boolean) => Promise<void> }) {
   const [files, setFiles] = useState(opened.files);
   const [order, setOrder] = useState("releases");
   const act = useAction();
   const change = (n: number, x: Partial<Matched>) => setFiles(files.map((f, i) => (i === n ? { ...f, ...x } : f)));
-  const taken = files.filter((f) => f.movie || f.episodes.length > 0), twice = clash(files), count = taken.reduce((n, f) => n + (f.movie ? 1 : f.episodes.length), 0);
+  const taken = files.filter((f) => f.movie || f.episodes.length > 0), twice = clash(files), shared = sharing(files), count = kind === "movies" ? taken.length : new Set(taken.flatMap((f) => f.episodes.map((e) => `${f.season}/${e}`))).size;
   const all = seasons.flatMap((s) => s.episodes.map((e) => ({ value: `${s.number}/${e.number}`, label: `${code(s.number, [e.number])}${e.title ? ` ${e.title}` : ""}` })));
   const playing = act.fields.playing, short = shortNames(files.map((f) => f.name));
   const use = (anyway: boolean) => act.run(() => onUse(taken, anyway));
@@ -141,10 +151,11 @@ function Match({ kind, seasons, opened, busy, onBack, onUse }: { kind: Kind; sea
             <strong>{short[n]}</strong><span className="muted">{gb(f.size)}</span>
             {kind === "movies" ? <Check label="This is the movie" checked={f.movie} onChange={(movie) => setFiles(files.map((x, i) => ({ ...x, movie: i === n && movie })))} />
               : <Choice label="Episode" value={now} onChange={(v) => { const [s, e] = v.split("/"); change(n, v ? { season: Number(s), episodes: e!.split("+").map(Number) } : { episodes: [] }); }} options={[{ value: "", label: "Leave this file out" }, ...several, ...all]} />}
+            {f.episodes.length === 1 && [...shared.values()].some((l) => l.includes(f)) && <PartOf value={f.part} most={[...shared.values()].find((l) => l.includes(f))!.length} onChange={(part) => change(n, { part })} />}
           </div></li>
         );
       })}</ul>
-      {twice && <Problem>Two files are set to {twice}. Keep one, and leave the other out.</Problem>}
+      {twice && <Problem>{twiceText(twice)}</Problem>}
       {playing && <Problem>{playing}</Problem>}
       {(act.error || act.fields.files) && <Problem>{act.error || act.fields.files}</Problem>}
       <div className="buttons">
