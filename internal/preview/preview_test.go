@@ -78,7 +78,7 @@ func TestPicksTheCardAndFallsBack(t *testing.T) {
 			return c.fails == "" || !slices.ContainsFunc(strings.Split(c.fails, "|"), func(f string) bool { return strings.Contains(a, f) })
 		})
 		card(t, m, c.vendor)
-		got, err := m.Make(t.Context(), "/m/a.mkv", x, 60, 1)
+		got, err := m.Make(t.Context(), "/m/a.mkv", x, 60, 1, Length)
 		if err != nil || got.With != c.with || !strings.Contains((*calls)[0], c.want) || !strings.Contains((*calls)[0], "-map 0:3 ") || !strings.Contains((*calls)[0], "-map 0:1 ") {
 			t.Errorf("%s: %+v %v %v", c.name, got, err, *calls)
 		}
@@ -102,7 +102,7 @@ func TestClips(t *testing.T) {
 	x, _ := parse([]byte(probe))
 	var ids []string
 	for range keep + 3 {
-		c, err := m.Make(t.Context(), "/m/a.mkv", x, 99999, 0)
+		c, err := m.Make(t.Context(), "/m/a.mkv", x, 99999, 0, Length)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -140,7 +140,7 @@ func TestWithoutFFmpeg(t *testing.T) {
 	if _, err := m.Look(t.Context(), "/m/a.mkv"); !errors.Is(err, ErrMissing) {
 		t.Error(err)
 	}
-	if _, err := m.Make(t.Context(), "/m/a.mkv", &Info{Height: 480}, 0, 0); !errors.Is(err, ErrMissing) {
+	if _, err := m.Make(t.Context(), "/m/a.mkv", &Info{Height: 480}, 0, 0, Long); !errors.Is(err, ErrMissing) {
 		t.Error(err)
 	}
 }

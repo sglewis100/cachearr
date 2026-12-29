@@ -147,6 +147,23 @@ func TestHalfIsCompleted(t *testing.T) {
 	h.db.Exec("UPDATE episode_copies SET parts='',seconds=0,check_at=0 WHERE number=4")
 	h.round()
 	h.both(d.ID)
+	check := func(want string) {
+		t.Helper()
+		if err := h.searchShow(t.Context(), showRequest{ID: d.ID, Season: 1, Episode: 4, Actor: "sam", Fix: "check"}); err != nil {
+			t.Fatal(err)
+		}
+		if e := h.finale(d.ID); !strings.Contains(e.Note, want) {
+			t.Errorf("%q", e.Note)
+		}
+	}
+	check("nothing changed")
+	// Asked by a person, it says what was added.
+	os.Rename(one, old)
+	os.Remove(two)
+	h.db.Exec("UPDATE episodes SET link=? WHERE show_id=? AND season=1 AND number=4", old, d.ID)
+	h.db.Exec("UPDATE episode_copies SET parts='' WHERE number=4")
+	check("now has all 2 parts")
+	h.both(d.ID)
 	h.exists(old, false)
 	if e := h.finale(d.ID); e.Copy.Files != 2 || e.Copy.Doubt != "" || e.Copy.Seconds != 3600 {
 		t.Errorf("%+v", e.Copy)

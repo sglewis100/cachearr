@@ -417,7 +417,7 @@ func (p *patrol) look(ctx context.Context, f *linked, now bool) (confirmed bool,
 		if err := p.mark(ctx, p.db, f); err != nil {
 			return false, err
 		}
-		if f.show && f.spare == 0 && f.seconds == 0 {
+		if f.show && (f.spare == 0 && f.seconds == 0 || now && len(f.parts) < 2) {
 			if err := p.gauge(ctx, f, now); err != nil {
 				p.log.Warn("could not look into a file", "release", f.title, "error", err)
 			}
@@ -866,7 +866,7 @@ func (s *Service) examine(ctx context.Context, actor, id string, season, number 
 	case err != nil:
 		return err
 	case f.err == nil:
-		return &Stop{"Every part of the file that was tried can be read, so nothing changed. If it's the wrong video or a bad copy, choose that under Fix."}
+		return &Stop{s.found(ctx, f)}
 	case sure:
 		if err := p.confirm(ctx, f); err != nil {
 			return err
@@ -874,6 +874,27 @@ func (s *Service) examine(ctx context.Context, actor, id string, season, number 
 	}
 	f.dueAt = s.Now().Add(time.Hour).Unix() // this search is the first attempt
 	return s.mark(ctx, s.db, f)
+}
+
+// found says what checking a file that can be read led to.
+func (s *Service) found(ctx context.Context, f *linked) string {
+	if f.show {
+		var parts, doubt string
+		var list []piece
+		err := s.db.QueryRowContext(ctx, "SELECT parts,doubt FROM episode_copies WHERE show_id=? AND season=? AND number=? AND current=1", f.id, f.season, f.refs[0].Number).Scan(&parts, &doubt)
+		if err == nil && parts != "" {
+			err = json.Unmarshal([]byte(parts), &list)
+		}
+		switch {
+		case err != nil:
+			s.log.Error("could not read what a check changed", "error", err)
+		case len(list) > max(1, len(f.parts)):
+			return fmt.Sprintf("The file can be read, but it was only part of the episode. The release has the rest, so the episode now has all %d parts.", len(list))
+		case doubt != "":
+			return "The file can be read and stays, but it may not be the right one. " + doubt
+		}
+	}
+	return "Every part of the file that was tried can be read, so nothing changed. If it's the wrong video or a bad copy, choose that under Fix."
 }
 
 // forget removes the backups that are the same release as a file reported as wrong.

@@ -413,3 +413,14 @@ func (h *hunt) dropWrongBackups(ctx context.Context, moved map[release.Ref]bool,
 	}
 	return nil
 }
+
+func readings(series *release.Series, all []*Season, target string) (out []Reading) {
+	for _, x := range series.Readings(target) {
+		for _, r := range x.Refs {
+			if _, e := episodeOf(all, r); e != nil {
+				out = append(out, Reading{append([]string{}, x.From...), x.Titled, r.Season, r.Number, e.Title, e.Overview})
+			}
+		}
+	}
+	return out
+}

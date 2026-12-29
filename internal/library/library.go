@@ -68,8 +68,8 @@ type Service struct {
 	Now        func() time.Time
 	Usual      string // the default movies folder
 	UsualShows string
-	Times      func(ctx context.Context, tvdb int, imdb string) (map[[2]int]tvmaze.Airing, error) // exact air times, or nil
-	Wait       time.Duration                                                                      // how long a new item may take to appear in the mount
+	Times      func(ctx context.Context, tvdb int, imdb string) ([]tvmaze.Airing, error) // exact air times and TVmaze's numbers, or nil
+	Wait       time.Duration                                                             // how long a new item may take to appear in the mount
 
 	mu      sync.Mutex
 	busy    map[string]*work
@@ -435,10 +435,22 @@ type Copy struct {
 	Files    int             `json:"files,omitempty"`   // how many there are, if it's more than one
 	Seconds  int             `json:"seconds,omitempty"` // how long it runs, if that's known
 	Doubt    string          `json:"doubt,omitempty"`   // why someone should check that it's the right episode
+	File     string          `json:"file,omitempty"`    // its name, for one to check
+	Readings []Reading       `json:"readings,omitempty"`
 
 	target string
 	parts  []piece
 	sure   int
+}
+
+// Reading is an episode that a file could be, going by its name.
+type Reading struct {
+	From     []string `json:"from"`   // the sites whose numbers say so
+	Titled   bool     `json:"titled"` // its title is in the name
+	Season   int      `json:"season"`
+	Number   int      `json:"number"`
+	Title    string   `json:"title"`
+	Overview string   `json:"overview"`
 }
 
 type Result struct {

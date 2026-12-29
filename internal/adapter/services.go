@@ -121,6 +121,30 @@ type Episode struct {
 	Runtime  int
 }
 
+// Order is another way to number a show's episodes than TMDB's own.
+type Order struct {
+	Source   string     `json:"source"` // who keeps it
+	Name     string     `json:"name"`
+	Aired    bool       `json:"aired,omitempty"` // its keeper's main order, which most releases follow
+	Episodes []Numbered `json:"episodes"`
+}
+
+// Numbered is an episode in such an order. The same one of TMDB's twice in a row means it's in parts.
+type Numbered struct {
+	Season  int    `json:"s"`
+	Number  int    `json:"n"`
+	Title   string `json:"t,omitempty"`
+	Aired   string `json:"d,omitempty"` // YYYY-MM-DD
+	Runtime int    `json:"m,omitempty"`
+	TMDB    []int  `json:"is,omitempty"` // its season and number on TMDB, if the order says so
+}
+
+// Orderer knows how another site numbers a show. It returns nothing for a show it doesn't have.
+type Orderer interface {
+	Service
+	Orders(ctx context.Context, tvdb int, imdb string) ([]Order, error)
+}
+
 type MetadataSource interface {
 	Service
 	SearchMovies(ctx context.Context, query string) ([]Movie, error)
@@ -133,6 +157,8 @@ type MetadataSource interface {
 	Show(ctx context.Context, id int) (*Show, []Episode, error)
 	// FindShow returns the number of a show that TheTVDB lists under another, or 0.
 	FindShow(ctx context.Context, tvdb int) (int, error)
+	// Orders returns the other orders that TMDB keeps for a show.
+	Orders(ctx context.Context, id int) ([]Order, error)
 	// Namesake gives what tells a show apart from others of its name, or nil if it's gone.
 	Namesake(ctx context.Context, id int) (*Namesake, error)
 	RecommendedShows(ctx context.Context, id int) ([]Show, error)

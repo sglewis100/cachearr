@@ -51,12 +51,17 @@ type Series struct {
 	orders  map[string]map[Ref]Ref  // by where releases come from: what their numbers mean
 	steady  map[string]map[Ref]bool // numbers known to mean the same as on TMDB
 	mixed   map[int]bool            // seasons that most number differently
+	torn    map[string]map[int]bool // seasons that releases from one place number in different ways
 	read    []string                // what Learn was given
 	looks   *sync.Map               // what Look said before
 	called  map[string]bool         // its names, comparable
 	longest int
 	stories map[string]story // titles that are only a part of an episode
 	plain   bool             // only TMDB's own numbers count
+	given   []adapter.Order  // see Consider
+	others  []*other
+	past    map[int]bool // seasons whose releases go past TMDB's last number, as in another order
+	pack    bool         // the files of a whole season are being sorted
 }
 
 type file = adapter.File
@@ -121,7 +126,7 @@ var (
 	running    = re(`(?: - | #| ep? ?| episode )(\d{1,4})(?:v\d)?(?:[ \[(]|$)`)
 	bare       = re(` (\d{2,4})(?:v\d)? ?[\[(]`)
 	complete   = re(`\b(?:the )?complete\b`)
-	firstTag   = re(tag.String()[4:] + `|\b(hdr|hdr10|dv|dovi|bd|bdrip|dts|ddp?a? ?[257] [01]|atmos|repack|proper)\b`)
+	firstTag   = re(tag.String()[4:] + `|\b(sdtv|hdr|hdr10|dv|dovi|bd|bdrip|dts|ddp?a? ?[257] [01]|atmos|repack|proper)\b`)
 	inFull     = re(`^(.*?\S)[\s\-(\[]+(?:the )?complete(?: series)?$`) // "complete", before the seasons
 	started    = re(`[\[(] ?((?:19|20)\d\d)(?: ?- ?(?:(?:19|20)?\d\d)?)? ?[\])]`)
 	numbered   = re(` *\((?:part |chapter |pt ?)?\d+\) *$`)
@@ -516,7 +521,7 @@ func (s *Series) Sort(files []adapter.File, title string) *Sorted { return s.fil
 // ByNumber is Files by TMDB's own order, whatever other releases say.
 func (s *Series) ByNumber(files []adapter.File, title string) map[Ref]adapter.File {
 	plain := *s
-	plain.orders, plain.mixed, plain.Matched, plain.stories, plain.plain = nil, nil, nil, nil, true
+	plain.orders, plain.mixed, plain.Matched, plain.stories, plain.others, plain.plain = nil, nil, nil, nil, nil, true
 	return plain.Files(files, title)
 }
 
@@ -546,6 +551,20 @@ func (s *Series) files(files []file, title string) *Sorted {
 	}
 	if x := s.byCount(videos, whole); x != nil && !s.plain {
 		return x
+	}
+	settled := map[Ref]bool{}
+	if !s.plain && s.Kind == "standard" && len(whole.Episodes) == 0 {
+		t := *s
+		t.pack, s = true, &t
+		if !s.strange(videos) {
+			videos = s.seasons(sorted, videos, whole, cmp.Or(release.shop(), release.origin()))
+		}
+		if len(videos) == 0 {
+			return sorted
+		}
+		for r := range sorted.Files {
+			settled[r] = true
+		}
 	}
 	if s.longer(videos) {
 		return sorted
@@ -612,6 +631,9 @@ func (s *Series) files(files []file, title string) *Sorted {
 			against--
 		}
 		for _, r := range refs {
+			if settled[r] {
+				continue
+			}
 			old, ok := out[r]
 			if _, in := parts[r]; in { // a whole one is better than a part, but not than all parts
 				if len(sorted.Parts[r]) > 0 || !sure {
@@ -625,7 +647,9 @@ func (s *Series) files(files []file, title string) *Sorted {
 				out[r], titles[r] = f, sure
 			}
 			unsure[r] = !titles[r]
-			doubts[r] = how == byDoubt && !titles[r]
+			if doubts[r] = how == byDoubt && !titles[r]; doubts[r] && !s.mixed[r.Season] && sorted.Part[r] == "" {
+				sorted.Part[r] = "Sites number this episode differently, and the file's name doesn't say which one it follows."
+			}
 		}
 	}
 	if against > 0 { // its numbers mean something else, so without a known title they say nothing

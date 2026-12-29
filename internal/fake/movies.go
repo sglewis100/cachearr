@@ -74,7 +74,9 @@ type World struct {
 	AskedMovies []string         // movie searches, in order
 	Aliases     []string         // other names of Open Show, and of every movie
 	Twins       []map[string]any // more shows, as TMDB describes them
-	Long        map[int]int      // minutes of season 1's episodes that don't run 30
+	TVDB        map[int][]string // titles by season as TheTVDB has them
+	AskedTVDB   int
+	Long        map[int]int // minutes of season 1's episodes that don't run 30
 }
 
 // Set changes the world while it's in use.
@@ -274,6 +276,7 @@ func (w *World) Handler() http.Handler {
 		send(rw, 200, obj{"tv_results": out, "movie_results": []any{}})
 	})
 	on("tmdb", "GET /3/tv/{id}/recommendations", key, func(rw http.ResponseWriter, r *http.Request) { send(rw, 200, obj{"results": []any{}}) })
+	on("tmdb", "GET /3/tv/{id}/episode_groups", key, func(rw http.ResponseWriter, r *http.Request) { send(rw, 200, obj{"results": []any{}}) })
 	on("tvmaze", "GET /lookup/shows", nil, func(rw http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("thetvdb") != "7777" {
 			rw.WriteHeader(404)
@@ -284,9 +287,30 @@ func (w *World) Handler() http.Handler {
 	on("tvmaze", "GET /shows/5/episodes", nil, func(rw http.ResponseWriter, r *http.Request) {
 		out := []any{}
 		for _, e := range w.episodes(2) {
-			out = append(out, obj{"season": 2, "number": e["episode_number"], "airstamp": e["at"].(time.Time).Format(time.RFC3339), "runtime": 30})
+			out = append(out, obj{"season": 2, "number": e["episode_number"], "name": e["name"], "airdate": e["air_date"], "airstamp": e["at"].(time.Time).Format(time.RFC3339), "runtime": 30})
 		}
 		send(rw, 200, out)
+	})
+	tvdbKey := func(r *http.Request) bool { return r.Header.Get("Authorization") == "Bearer tvdb-token" }
+	on("tvdb", "POST /login", nil, func(rw http.ResponseWriter, r *http.Request) {
+		var in struct{ APIKey, PIN string }
+		if json.NewDecoder(r.Body).Decode(&in); in.APIKey != "good" {
+			send(rw, 401, obj{"status": "failure", "message": "InvalidAPIKey", "data": nil})
+			return
+		}
+		send(rw, 200, obj{"status": "success", "data": obj{"token": "tvdb-token"}})
+	})
+	on("tvdb", "GET /series/{id}/episodes/{order}/eng", tvdbKey, func(rw http.ResponseWriter, r *http.Request) {
+		w.AskedTVDB++
+		out := []any{}
+		if r.PathValue("order") == "official" && r.PathValue("id") == "7777" {
+			for season, list := range w.TVDB {
+				for n, t := range list {
+					out = append(out, obj{"seasonNumber": season, "number": n + 1, "name": t})
+				}
+			}
+		}
+		send(rw, 200, obj{"status": "success", "data": obj{"episodes": out}, "links": obj{"next": nil}})
 	})
 	on("tmdb", "GET /t/p/{size}/{file}", nil, func(rw http.ResponseWriter, r *http.Request) {
 		if r.PathValue("file") == "logo.png" {

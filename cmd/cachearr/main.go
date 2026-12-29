@@ -48,6 +48,7 @@ import (
 	"cachearr/internal/silo"
 	"cachearr/internal/storage"
 	"cachearr/internal/tmdb"
+	"cachearr/internal/tvdb"
 	"cachearr/internal/tvmaze"
 	"cachearr/web"
 )
@@ -189,6 +190,7 @@ func run(ctx context.Context, log *slog.Logger, addr, data string) (again bool, 
 	debrid.RegisterMount(reg, fakes)
 	tmdb.Register(reg, fakes["tmdb"])
 	omdb.Register(reg, fakes["omdb"])
+	tvdb.Register(reg, fakes["tvdb"])
 	prowlarr.Register(reg)
 	jackett.Register(reg)
 	bazarr.Register(reg)

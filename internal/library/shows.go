@@ -355,7 +355,15 @@ func (s *Service) ShowDetails(ctx context.Context, id string) (*ShowDetails, err
 			}
 		}
 	}
-	odd := orders(s.series(ctx, x, d.Seasons), d.Seasons)
+	series := s.series(ctx, x, d.Seasons)
+	odd := orders(series, d.Seasons)
+	for _, season := range d.Seasons {
+		for _, e := range season.Episodes {
+			if e.Copy != nil && e.Copy.Doubt != "" && e.Copy.target != "" {
+				e.Copy.File, e.Copy.Readings = filepath.Base(e.Copy.target), readings(series, d.Seasons, e.Copy.target)
+			}
+		}
+	}
 	for _, season := range d.Seasons {
 		season.Order = odd[season.Number]
 	}
@@ -497,14 +505,14 @@ func (s *Service) RelatedShows(ctx context.Context, id string) ([]FoundShow, err
 }
 
 // fetchShow gets a show with its episodes, and notes other shows of the same name.
-func (s *Service) fetchShow(ctx context.Context, meta adapter.MetadataSource, tmdb int) (*adapter.Show, []*Episode, error) {
+func (s *Service) fetchShow(ctx context.Context, meta adapter.MetadataSource, tmdb int) (*adapter.Show, []*Episode, *adapter.Order, error) {
 	info, list, err := meta.Show(ctx, tmdb)
 	if err != nil || info == nil || info.Title == "" {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	same, err := meta.SearchShows(ctx, info.Title)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	info.Leading = true
 	for _, x := range same {
@@ -512,7 +520,7 @@ func (s *Service) fetchShow(ctx context.Context, meta adapter.MetadataSource, tm
 			n := &adapter.Namesake{Year: x.Year, Votes: x.Votes, First: x.First}
 			if len(info.Namesakes) < 10 { // a very common name isn't worth more questions
 				if n, err = meta.Namesake(ctx, x.TMDB); err != nil {
-					return nil, nil, err
+					return nil, nil, nil, err
 				} else if n == nil {
 					continue
 				}
@@ -521,10 +529,18 @@ func (s *Service) fetchShow(ctx context.Context, meta adapter.MetadataSource, tm
 			info.Leading = info.Leading && info.Votes >= x.Votes
 		}
 	}
-	var times map[[2]int]tvmaze.Airing
+	times := map[[2]int]tvmaze.Airing{}
+	var maze *adapter.Order
 	if s.Times != nil {
-		if times, err = s.Times(ctx, info.TVDB, info.IMDB); err != nil {
+		aired, err := s.Times(ctx, info.TVDB, info.IMDB)
+		if err != nil {
 			s.log.Warn("could not get air times, so dates are used", "error", err)
+		} else {
+			maze = &adapter.Order{Source: "TVmaze", Name: "Aired order", Aired: true}
+		}
+		for _, a := range aired {
+			times[[2]int{a.Season, a.Number}] = a
+			maze.Episodes = append(maze.Episodes, adapter.Numbered{Season: a.Season, Number: a.Number, Title: a.Title, Aired: a.Aired, Runtime: a.Runtime})
 		}
 	}
 	out := []*Episode{}
@@ -533,7 +549,7 @@ func (s *Service) fetchShow(ctx context.Context, meta adapter.MetadataSource, tm
 		x.AirAt = airs(e, times[[2]int{e.Season, e.Number}], info.Runtime)
 		out = append(out, x)
 	}
-	return info, out, nil
+	return info, out, maze, nil
 }
 
 // airs works out when an episode has finished airing. With only a date, it waits until that day
@@ -592,7 +608,7 @@ func (s *Service) AddShow(ctx context.Context, actor string, n NewShow) (*Show, 
 	if err != nil {
 		return nil, err
 	}
-	info, list, err := s.fetchShow(ctx, meta, n.TMDB)
+	info, list, maze, err := s.fetchShow(ctx, meta, n.TMDB)
 	if err != nil {
 		return nil, explain(err)
 	}
@@ -652,6 +668,7 @@ func (s *Service) AddShow(ctx context.Context, actor string, n NewShow) (*Show, 
 	if err := s.setAside(ctx, s.db, id); err != nil {
 		return nil, err
 	}
+	s.saveOrders(ctx, id, []*adapter.Order{maze})
 	s.hub.Publish(ShowTopic)
 	if n.Get != "none" {
 		if err := s.enqueueShow(ctx, showRequest{ID: id, Season: anySeason}, priority); err != nil {
@@ -960,7 +977,7 @@ func (s *Service) renewShow(ctx context.Context, meta adapter.MetadataSource, id
 	if err != nil {
 		return nil, err
 	}
-	info, list, err := s.fetchShow(ctx, meta, x.Info.TMDB)
+	info, list, maze, err := s.fetchShow(ctx, meta, x.Info.TMDB)
 	if err != nil {
 		return nil, err
 	}
@@ -1012,6 +1029,8 @@ func (s *Service) renewShow(ctx context.Context, meta adapter.MetadataSource, id
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
+	s.saveOrders(ctx, id, []*adapter.Order{maze})
+	s.askOrders(ctx, meta, id, info)
 	s.hub.Publish(ShowTopic)
 	if x.folder != "" {
 		changed := fmt.Sprint(*info) != fmt.Sprint(x.Info)

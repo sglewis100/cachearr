@@ -130,11 +130,18 @@ func (s *Series) claims(name string) (claim, bool) {
 // Learn works out the orders in use from the names of releases. It returns the names worth keeping,
 // one for each thing they show, and whether the orders are different now.
 func (s *Series) Learn(names []string) (kept []string, changed bool) {
-	was := s.orders
+	was, before := s.orders, s.past
 	s.read, s.looks = slices.Clone(names), &sync.Map{}
-	s.Names, s.orders, s.steady, s.mixed = nil, map[string]map[Ref]Ref{}, map[string]map[Ref]bool{}, map[int]bool{}
+	s.Names, s.orders, s.steady, s.mixed, s.torn = nil, map[string]map[Ref]Ref{}, map[string]map[Ref]bool{}, map[int]bool{}, map[string]map[int]bool{}
 	if s.Kind != "standard" {
 		return nil, false
+	}
+	s.past = map[int]bool{}
+	for _, name := range names {
+		if _, n := s.parse(name); len(n.Episodes) == 1 && s.beyond(Ref{n.Season, n.Episodes[0]}) && !s.past[n.Season] {
+			s.past[n.Season] = true
+			kept = append(kept, name)
+		}
 	}
 	seen := map[string]map[Ref]map[Ref]bool{}
 	votes := map[int]int{} // for another order than TMDB's, minus those for the same
@@ -152,7 +159,7 @@ func (s *Series) Learn(names []string) (kept []string, changed bool) {
 		}
 		if exact, again := seen[c.of][c.at][c.is]; !again || c.exact && !exact {
 			seen[c.of][c.at][c.is] = c.exact
-			if !again {
+			if !again && !slices.Contains(kept, name) {
 				kept = append(kept, name)
 			}
 		}
@@ -170,7 +177,12 @@ func (s *Series) Learn(names []string) (kept []string, changed bool) {
 		// One number is one episode, and the other way around. Where releases contradict each other, nobody knows.
 		order, exact, from := map[Ref]Ref{}, map[Ref]bool{}, map[Ref][]Ref{}
 		for at, says := range all {
-			if len(says) == 1 {
+			if len(says) > 1 {
+				if s.torn[of] == nil {
+					s.torn[of] = map[int]bool{}
+				}
+				s.torn[of][at.Season] = true
+			} else {
 				for is, ok := range says {
 					order[at], exact[at] = is, ok
 					from[is] = append(from[is], at)
@@ -216,18 +228,18 @@ func (s *Series) Learn(names []string) (kept []string, changed bool) {
 		}
 	}
 	s.Names = kept
-	same := func(a, b map[Ref]Ref) bool { return maps.Equal(a, b) }
-	return kept, !maps.EqualFunc(was, s.orders, same)
+	alike := func(a, b map[Ref]Ref) bool { return maps.Equal(a, b) }
+	return kept, !maps.EqualFunc(was, s.orders, alike) || !maps.Equal(before, s.past)
 }
 
 // LearnAs takes over what another copy of the same show learned from the same names, if nothing it
 // depends on has changed.
 func (s *Series) LearnAs(o *Series, names []string) bool {
-	if o == nil || o.Kind != s.Kind || o.Title != s.Title || o.Listed != s.Listed || o.Original != s.Original || o.Romaji != s.Romaji || o.Year != s.Year || !slices.Equal(o.Aliases, s.Aliases) || !slices.Equal(o.Countries, s.Countries) || !slices.Equal(o.read, names) || o.Picked != s.Picked || !reflect.DeepEqual(o.Matched, s.Matched) || len(o.Namesakes) != len(s.Namesakes) ||
+	if o == nil || o.Kind != s.Kind || o.Title != s.Title || o.Listed != s.Listed || o.Original != s.Original || o.Romaji != s.Romaji || o.Year != s.Year || !slices.Equal(o.Aliases, s.Aliases) || !slices.Equal(o.Countries, s.Countries) || !slices.Equal(o.read, names) || !reflect.DeepEqual(o.given, s.given) || o.Picked != s.Picked || !reflect.DeepEqual(o.Matched, s.Matched) || len(o.Namesakes) != len(s.Namesakes) ||
 		!slices.EqualFunc(o.Slots, s.Slots, func(a, b Slot) bool { return a.Ref == b.Ref && a.Title == b.Title }) {
 		return false
 	}
-	s.Names, s.orders, s.steady, s.mixed, s.read, s.looks = o.Names, o.orders, o.steady, o.mixed, o.read, o.looks
+	s.Names, s.orders, s.steady, s.mixed, s.read, s.looks, s.others, s.past, s.torn = o.Names, o.orders, o.steady, o.mixed, o.read, o.looks, o.others, o.past, o.torn
 	return true
 }
 
@@ -239,6 +251,13 @@ func (s *Series) Elsewhere(r Ref) (out []Ref) {
 	for _, order := range s.orders {
 		for at, is := range order {
 			if is == r && at != r && !slices.Contains(out, at) {
+				out = append(out, at)
+			}
+		}
+	}
+	for _, o := range s.others {
+		for at, h := range o.at {
+			if o.aired && h.part < 2 && h.refs[0] == r && at != r && !slices.Contains(out, at) {
 				out = append(out, at)
 			}
 		}
@@ -259,6 +278,9 @@ const (
 // find says which episodes a name stands for. N is what the name says itself, and at the numbers to
 // go by, which can come from its folder. Refs is what those mean on TMDB.
 func (s *Series) find(name, of string, n, at Numbers, refs []Ref) ([]Ref, basis) {
+	if r, ok := s.anthology(name, n); ok {
+		return []Ref{r}, bySaid
+	}
 	if refs, sure := s.byTitle(name, n, refs); sure {
 		return refs, bySaid
 	}
@@ -268,7 +290,33 @@ func (s *Series) find(name, of string, n, at Numbers, refs []Ref) ([]Ref, basis)
 		}
 		return []Ref{y.Ref}, bySaid
 	}
-	if s.Kind != "standard" || len(s.orders) == 0 || n.Date != "" || n.Whole {
+	if s.Kind != "standard" || n.Date != "" || n.Whole {
+		return refs, byNumber
+	}
+	if out, how := s.known(name, of, n, at, refs); how != byNumber || len(s.others) == 0 || s.pack && len(n.Episodes) < 2 || len(n.Episodes) == 0 || n.Season == 0 || s.learned(n.Season, of) {
+		return out, how
+	}
+	if len(n.Episodes) > 1 {
+		if r, ok := s.span(n); ok && (len(refs) == 0 || s.past[n.Season]) {
+			return []Ref{r}, byOrder
+		}
+		return refs, byNumber
+	}
+	h, ok := s.elsewhere(Ref{n.Season, n.Episodes[0]})
+	switch {
+	case !ok || slices.Equal(h.refs, refs):
+		return refs, byNumber
+	case len(refs) > 0 && !s.past[n.Season]:
+		return refs, byDoubt
+	case h.part > 1:
+		return nil, bySaid
+	}
+	return h.refs, byOrder
+}
+
+// known is what named releases showed about the numbers.
+func (s *Series) known(name, of string, n, at Numbers, refs []Ref) ([]Ref, basis) {
+	if len(s.orders) == 0 {
 		return refs, byNumber
 	}
 	order := s.orders[of]

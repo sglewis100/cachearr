@@ -206,6 +206,12 @@ form.narrow > fieldset legend { position: static; clip-path: none; width: auto; 
 .shelf .shelf-title:hover:not(:disabled) { background: none; }
 .shelf .shelf-title:hover strong { text-decoration: underline; }
 .ratings { display: flex; flex-wrap: wrap; gap: 0.125rem 1.25rem; }
+.clues { display: grid; gap: 0.375rem; }
+.clues ul { display: grid; gap: 0.5rem; padding-left: 1.25rem; list-style: disc; }
+.clues li p { margin-top: 0.125rem; }
+.service-more { display: grid; gap: 0.625rem; justify-items: start; margin-top: 1.5rem; padding-top: 1.25rem; border-top: 1px solid var(--line); }
+.service-more > .services { width: 100%; }
+.service-more h3 small { margin-left: 0.5rem; font-size: 0.875rem; font-weight: 400; color: var(--muted); }
 .doubt { display: grid; gap: 0.5rem; padding: 0.75rem 1rem; border-radius: 8px; background: var(--raised); }
 .tags { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .tags li { padding: 0.125rem 0.625rem; border: 1px solid var(--line); border-radius: 6px; font-size: 0.875rem; }

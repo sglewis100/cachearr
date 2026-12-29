@@ -12,7 +12,7 @@ import { Log, orders } from "./log";
 import { Added, can, Copied, date, Face, gb, Name, Points, Poster, Quality, Releases, Scores, SetupNote, Shelf, tongue, type Result } from "./movies";
 import { Ask } from "./requests";
 import { Check, Choice, Confirm, Dialog, Input, moment, Problem, useAction } from "./ui";
-import { outcome, tally, upcoming, counts } from "./words";
+import { listed, outcome, tally, upcoming, counts } from "./words";
 
 export type Info = { tmdbId: number; title: string; listedTitle?: string; originalTitle?: string; aliases?: string[]; year: number; first?: string; overview?: string; tagline?: string; runtime?: number; genres?: string[]; poster?: string; backdrop?: string; logo?: string; language?: string;
   rating?: string; score?: number; votes?: number; stage?: string; networks?: string[]; creators?: string[]; cast?: { name: string; role?: string; photo?: string }[]; keywords?: string[] };
@@ -166,7 +166,7 @@ function Search({ show, title, words, seasons, season, manage, look, reload, num
           {manage && number > 0 && copy && <button aria-haspopup="dialog" disabled={busy} onClick={() => setFixing(true)}>Fix</button>}
         </div>
       </div>
-      {viewing && <Preview what={code({ season: season.number, number })} path={`/api/shows/${show}`} query={`?season=${season.number}&episode=${number}`} busy={busy} onWrong={() => fix(true)} onClose={() => setViewing(false)} />}
+      {viewing && <Preview what={code({ season: season.number, number })} path={`/api/shows/${show}`} query={`?season=${season.number}&episode=${number}`} about={copy?.doubt && <Clues copy={copy} />} busy={busy} onWrong={() => fix(true)} onClose={() => setViewing(false)} />}
       {fixing && <Fix what={code({ season: season.number, number })} onFix={fix} onClose={() => setFixing(false)} />}
       {act.error && <Problem>{act.error}</Problem>}
       {open && <Dialog read title={`Search Results for ${number ? code({ season: season.number, number }) : seasonName(season.number)}`} onClose={() => setOpen(false)}>
@@ -277,7 +277,7 @@ function EpisodeRow({ e, ...shared }: Shared & { e: Episode }) {
       {open && <Dialog read title={`${code(e)}: ${e.title || `Episode ${e.number}`}`} onClose={() => setOpen(false)}><div className="episode-more">
         <p><span className={`status ${tone}`}>{label}</span> {e.copy?.health && `${e.copy.trouble} `}<span className="muted">{e.aired ? date(e.aired) : "No air date yet"}{e.runtime > 0 && ` · ${e.runtime} min`}</span></p>
         {e.overview && <p className="overview">{e.overview}</p>}
-        {e.copy?.doubt && !e.copy.health && <div className="doubt"><p><strong>Is this the right file?</strong> {e.copy.doubt}</p>{manage && <><p className="muted">Play a little of it with Preview, below. If it's wrong, choose Fix and report it, and Cachearr looks for another.</p><div className="buttons"><button disabled={act.busy} onClick={() => act.run(async () => { await api("POST", `/api/shows/${show}/confirm`, { season: e.season, number: e.number }); await reload(); })}>{act.busy ? "Saving…" : "It's the right one"}</button></div></>}</div>}
+        {e.copy?.doubt && !e.copy.health && <div className="doubt"><p><strong>Is this the right file?</strong> {e.copy.doubt}</p><Clues copy={e.copy} here={e} />{manage && <><p className="muted">Play some of it with Preview, below. If it's wrong, choose Fix and report it, and Cachearr looks for another.</p><div className="buttons"><button disabled={act.busy} onClick={() => act.run(async () => { await api("POST", `/api/shows/${show}/confirm`, { season: e.season, number: e.number }); await reload(); })}>{act.busy ? "Saving…" : "It's the right one"}</button></div></>}</div>}
         {soon && e.wanted && <p className="muted">Cachearr will start looking after it airs, from {moment(e.airAt)}.</p>}
         {e.older && <p className="muted">{e.copy ? `Older than the ${latest} this show keeps, so it will be removed once newer ones have files.` : `Older than the ${latest} this show keeps.`}</p>}
         {kept && <p className="muted">Always kept, on top of the {latest}.</p>}
@@ -295,6 +295,13 @@ function EpisodeRow({ e, ...shared }: Shared & { e: Episode }) {
       </div></Dialog>}
     </li>
   );
+}
+
+// What a doubtful file's name can mean, so a person knows what to look for in it.
+function Clues({ copy, here }: { copy: Copied; here?: { season: number; number: number } }) {
+  if (!copy.file) return null;
+  return <div className="clues"><p className="release">{copy.file}</p>{copy.readings && <><p className="muted">{copy.readings.length > 1 ? "Going by its name, it could be:" : "Going by its name, it is:"}</p><ul>{copy.readings.map((r) => (
+    <li key={r.from.join() + code(r)}><strong>{code(r)}: {r.title}</strong>{here && here.season === r.season && here.number === r.number && ", as linked"} <span className="muted">({[r.titled && "its title is in the name", r.from.length > 0 && `by the numbers of ${listed(r.from)}`].filter(Boolean).join(", and ")})</span>{r.overview && <p className="muted">{r.overview}</p>}</li>))}</ul></>}</div>;
 }
 
 // Says when a season's files may be with the wrong episodes, and puts them right.

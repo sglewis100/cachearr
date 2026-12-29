@@ -23,16 +23,19 @@ func New(override string) *Client {
 	return &Client{remote.New("TVmaze", override, false, nil)}
 }
 
-// Airing is when an episode starts, and how long it lasts.
+// Airing is an episode as TVmaze numbers it: when it starts, and how long it lasts.
 type Airing struct {
-	Starts  time.Time
-	Runtime int
+	Season, Number int
+	Title          string
+	Aired          string // YYYY-MM-DD
+	Starts         time.Time
+	Runtime        int
 }
 
 var place = regexp.MustCompile(`/shows/(\d+)$`)
 
-// Times returns the known air times by season and episode number. A show TVmaze doesn't have gives none.
-func (t *Client) Times(ctx context.Context, tvdb int, imdb string) (map[[2]int]Airing, error) {
+// Times returns the episodes in their order there. A show TVmaze doesn't have gives none.
+func (t *Client) Times(ctx context.Context, tvdb int, imdb string) ([]Airing, error) {
 	q := ""
 	switch {
 	case tvdb > 0:
@@ -53,16 +56,19 @@ func (t *Client) Times(ctx context.Context, tvdb int, imdb string) (map[[2]int]A
 	var list []struct {
 		Season  int    `json:"season"`
 		Number  int    `json:"number"`
+		Title   string `json:"name"`
+		Aired   string `json:"airdate"`
 		Starts  string `json:"airstamp"` // empty if unknown
 		Runtime int    `json:"runtime"`
 	}
 	if err := t.c.Need(t.c.JSON(ctx, "GET", "/shows/"+m[1]+"/episodes", nil, &list)); err != nil {
 		return nil, err
 	}
-	out := map[[2]int]Airing{}
+	var out []Airing
 	for _, e := range list {
-		if at, err := time.Parse(time.RFC3339, e.Starts); err == nil && e.Number > 0 {
-			out[[2]int{e.Season, e.Number}] = Airing{at, e.Runtime}
+		if e.Number > 0 {
+			at, _ := time.Parse(time.RFC3339, e.Starts)
+			out = append(out, Airing{e.Season, e.Number, e.Title, e.Aired, at, e.Runtime})
 		}
 	}
 	return out, nil

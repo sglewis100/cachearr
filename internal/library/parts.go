@@ -57,7 +57,7 @@ func piecesOf(dir string, list []adapter.File) (out []piece) {
 
 // holding describes the files that a release has for an episode.
 func holding(dir string, x *release.Sorted, r release.Ref) held {
-	return held{size: x.Size(r), parts: piecesOf(dir, x.Parts[r]), sure: x.Sure, doubt: x.Part[r]}
+	return held{size: x.Size(r), parts: piecesOf(dir, x.Parts[r]), sure: x.Told(r), doubt: x.Part[r]}
 }
 
 var firstPart = regexp.MustCompile(`^(.* - pt)1(\.[^.]+)$`)

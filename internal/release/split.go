@@ -71,6 +71,14 @@ func (s *Series) lengths(x *Slot) int {
 	return 1
 }
 
+// count is how many files an episode would be in, if each of its stories has its own.
+func (s *Series) count(x *Slot) int {
+	if n := len(slashed.Split(x.Title, -1)); n > 1 && n < 5 && x.Season > 0 && s.usual(x.Season) > 4 && float64(x.Runtime) > 1.6*float64(s.usual(x.Season)) {
+		return n
+	}
+	return s.lengths(x)
+}
+
 // tell prepares what the titles of files are compared with.
 func (s *Series) tell() {
 	s.stories = map[string]story{}
@@ -183,11 +191,15 @@ func (s *Series) alone(first file, videos []file) bool {
 type Sorted struct {
 	Files   map[Ref]adapter.File   // the first one of those in parts
 	Parts   map[Ref][]adapter.File // all files, in order, of an episode that has several
-	Part    map[Ref]string         // why an episode's file is only a part of it
+	Part    map[Ref]string         // why an episode's file should be checked, such as that it's only a part
 	Sure    bool                   // it took the whole release to tell; one file's name alone may mislead
 	Strange bool                   // the files have titles, and none is one of this show's episodes
 	doubts  map[Ref]bool
+	told    map[Ref]bool // like Sure, for one episode
 }
+
+// Told reports whether it took the whole release to tell which file is an episode.
+func (x *Sorted) Told(r Ref) bool { return x.Sure || x.told[r] }
 
 // Size is how much there is of an episode.
 func (x *Sorted) Size(r Ref) int64 {
@@ -199,7 +211,7 @@ func (x *Sorted) Size(r Ref) int64 {
 }
 
 func newSorted() *Sorted {
-	return &Sorted{Files: map[Ref]file{}, Parts: map[Ref][]file{}, Part: map[Ref]string{}, doubts: map[Ref]bool{}}
+	return &Sorted{Files: map[Ref]file{}, Parts: map[Ref][]file{}, Part: map[Ref]string{}, doubts: map[Ref]bool{}, told: map[Ref]bool{}}
 }
 
 func stemOf(f file) string { return strings.TrimSuffix(path.Base(f.Name), path.Ext(f.Name)) }
@@ -289,7 +301,7 @@ func (s *Series) byCount(videos []file, whole Numbers) *Sorted {
 		if !x.Aired || x.Runtime == 0 {
 			return nil
 		}
-		k := s.lengths(x)
+		k := s.count(x)
 		var list []file
 		for range k {
 			f, ok := by[next]
@@ -414,4 +426,77 @@ func (s *Series) Says(name string) string {
 		return ""
 	}
 	return fmt.Sprint("number ", n.Season, n.Episodes)
+}
+
+// seasons sorts the files of each season that's numbered from its start in an order other than TMDB's, and
+// returns the rest.
+func (s *Series) seasons(out *Sorted, videos []file, whole Numbers, origin string) (rest []file) {
+	by, unclear := map[int]map[int]file{}, map[int]bool{}
+	in := map[string]int{}
+	for _, f := range videos {
+		_, base := tidy(stemOf(f))
+		n := s.numbers(base)
+		season := n.Season
+		if len(n.Episodes) != 1 {
+			at := s.bare(base, n)
+			if len(at) != 1 || len(whole.Seasons) != 1 || !n.none() && len(n.Running) == 0 {
+				if season > 0 { // a file with two numbers: they aren't one for each
+					unclear[season] = true
+				} else {
+					return videos
+				}
+				continue
+			}
+			season, n.Episodes = whole.Seasons[0], at
+		}
+		if season == 0 {
+			continue
+		}
+		if by[season] == nil {
+			by[season] = map[int]file{}
+		}
+		if _, twice := by[season][n.Episodes[0]]; twice {
+			unclear[season] = true
+		}
+		by[season][n.Episodes[0]], in[f.Name] = f, season
+	}
+	done := map[int]bool{}
+	for season, list := range by {
+		if unclear[season] || s.slot(Ref{season, 1}) == nil {
+			continue
+		}
+		x := s.follow(list, season, origin)
+		if x == nil {
+			continue
+		}
+		done[season] = true
+		for r, f := range x.Files {
+			if _, twice := out.Files[r]; twice {
+				continue
+			}
+			out.Files[r], out.told[r] = f, x.Sure
+			if x.Parts[r] != nil {
+				out.Parts[r] = x.Parts[r]
+			}
+			if x.Part[r] != "" {
+				out.Part[r] = x.Part[r]
+			}
+		}
+	}
+	for _, f := range videos {
+		if n, ok := in[f.Name]; !ok || !done[n] {
+			rest = append(rest, f)
+		}
+	}
+	return rest
+}
+
+// learned reports whether named releases from the same place showed their own order for a season.
+func (s *Series) learned(season int, origin string) bool {
+	for at := range s.orders[origin] {
+		if at.Season == season {
+			return true
+		}
+	}
+	return false
 }

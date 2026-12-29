@@ -268,6 +268,7 @@ func (s *Service) searchSeason(ctx context.Context, q showRequest, x *Show) (aga
 	if q.Season == anySeason && x.Kind != "daily" {
 		h.following = afterwards(all, h.season, due)
 	}
+	s.freshOrders(ctx, x)
 	h.series = s.series(ctx, x, all)
 	h.series.Picked = h.q.Hash != ""
 	if q.Order {
@@ -390,13 +391,15 @@ func (s *Service) series(ctx context.Context, x *Show, all []*Season) *release.S
 	}
 	out := release.NewSeries(&x.Info, x.Kind, slots)
 	out.Matched = s.choices(ctx, x.ID)
-	names := s.namedReleases(ctx, x.ID)
+	names, given := s.namedReleases(ctx, x.ID), s.otherOrders(ctx, x.ID)
+	out.Given(given)
 	s.mu.Lock()
 	before := s.learned[x.ID]
 	s.mu.Unlock()
 	if out.LearnAs(before, names) {
 		return out
 	}
+	out.Consider(given)
 	out.Learn(names)
 	known := *out // a search changes its own
 	s.mu.Lock()

@@ -189,6 +189,11 @@ ${fuse}
     name: "TMDB", links: [["Sign up", "https://www.themoviedb.org/signup"], ["Get your API key", "https://www.themoviedb.org/settings/api"]],
     steps: ["Create a free account and confirm your email address.", "Open the API page in your account settings and request a key for personal use.", "Copy the API key. The longer read access token works too."],
   },
+  tvdb: {
+    name: "TheTVDB", links: [["Get a key", "https://www.thetvdb.com/dashboard/account/apikey"], ["How its keys work", "https://www.thetvdb.com/api-information"]],
+    note: "Optional. Releases often follow TheTVDB's numbers, which split or join some episodes differently than TMDB. With its list, Cachearr can tell which episode such a file really is, and names it the TMDB way. Without a key it uses TVmaze's list, which needs none but covers less. TheTVDB is sent only a show's number.",
+    steps: ["Create an account and sign in.", "Open **API Keys** in your dashboard and create a v4 key for yourself. Say that it's for personal use with Cachearr.", "Copy the key and enter it here.", "If you chose end-user subscriptions as the way it's paid for, enter the PIN from your TheTVDB subscription too. Otherwise leave the PIN empty."],
+  },
   omdb: {
     name: "OMDb", links: [["Get a key", "https://www.omdbapi.com/apikey.aspx"]],
     steps: ["Choose the **free** account, and enter your email address and what the key is for.", "Open the email from OMDb and follow its link to turn the key on.", "Copy the key from that email."],
@@ -291,7 +296,7 @@ ${writes}
   },
 };
 
-const groups: [string, string[]][] = [["Debrid Services", ["torbox", "realdebrid", "alldebrid", "usenet"]], ["Mounts", ["decypharr", "rdtclient", "torbox_mount"]], ["Indexers", ["prowlarr", "jackett", "nzbhydra2", "ratssearch", "byparr"]], ["Titles and Artwork", ["tmdb", "omdb"]], ["Media Servers", ["plex", "emby", "jellyfin", "silo"]], ["Subtitles and Notifications", ["bazarr", "ntfy", "apprise"]]];
+const groups: [string, string[]][] = [["Debrid Services", ["torbox", "realdebrid", "alldebrid", "usenet"]], ["Mounts", ["decypharr", "rdtclient", "torbox_mount"]], ["Indexers", ["prowlarr", "jackett", "nzbhydra2", "ratssearch", "byparr"]], ["Metadata", ["tmdb", "tvdb", "omdb"]], ["Media Servers", ["plex", "emby", "jellyfin", "silo"]], ["Subtitles and Notifications", ["bazarr", "ntfy", "apprise"]]];
 
 // The same instructions as a page for the repository.
 export function page() {

@@ -252,7 +252,7 @@ func heard(i Info, original string, languages []string) bool {
 	return false
 }
 
-var videoExt = []string{".mkv", ".mp4", ".m4v", ".avi", ".ts", ".m2ts", ".mov", ".wmv", ".webm"}
+var videoExt = []string{".mkv", ".mp4", ".m4v", ".avi", ".ts", ".m2ts", ".mov", ".wmv", ".webm", ".mpg", ".mpeg"}
 
 func isVideo(name string) bool {
 	n := strings.ToLower(name)

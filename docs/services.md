@@ -246,7 +246,7 @@ Some indexers are behind Cloudflare, which Prowlarr and Jackett can't get past a
 2. Give the same tag to each indexer that needs it. The others don't use Byparr.
 3. In Jackett, enter that address as the **FlareSolverr API URL** in its settings instead.
 
-## Titles and Artwork
+## Metadata
 
 ### TMDB
 
@@ -255,6 +255,17 @@ Some indexers are behind Cloudflare, which Prowlarr and Jackett can't get past a
 1. Create a free account and confirm your email address.
 2. Open the API page in your account settings and request a key for personal use.
 3. Copy the API key. The longer read access token works too.
+
+### TheTVDB
+
+Optional. Releases often follow TheTVDB's numbers, which split or join some episodes differently than TMDB. With its list, Cachearr can tell which episode such a file really is, and names it the TMDB way. Without a key it uses TVmaze's list, which needs none but covers less. TheTVDB is sent only a show's number.
+
+[Get a key](https://www.thetvdb.com/dashboard/account/apikey) · [How its keys work](https://www.thetvdb.com/api-information)
+
+1. Create an account and sign in.
+2. Open **API Keys** in your dashboard and create a v4 key for yourself. Say that it's for personal use with Cachearr.
+3. Copy the key and enter it here.
+4. If you chose end-user subscriptions as the way it's paid for, enter the PIN from your TheTVDB subscription too. Otherwise leave the PIN empty.
 
 ### OMDb
 

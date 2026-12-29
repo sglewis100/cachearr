@@ -25,6 +25,7 @@ import (
 	"cachearr/internal/secret"
 	"cachearr/internal/silo"
 	"cachearr/internal/tmdb"
+	"cachearr/internal/tvdb"
 	"cachearr/internal/tvmaze"
 )
 
@@ -61,6 +62,7 @@ func newHome(t *testing.T, releases ...fake.Release) *home {
 	debrid.Register(reg, map[string]string{"torbox": srv.URL, "realdebrid": srv.URL, "alldebrid": srv.URL})
 	debrid.RegisterMount(reg, map[string]string{"torbox": srv.URL})
 	tmdb.Register(reg, srv.URL)
+	tvdb.Register(reg, srv.URL)
 	prowlarr.Register(reg)
 	ratssearch.Register(reg)
 	decypharr.Register(reg)

@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, message, useApi } from "./api";
-import { Choice, Dialog, Problem, useAction } from "./ui";
+import { Check, Choice, Dialog, Problem, useAction } from "./ui";
 import { clock, language, lengthNote } from "./words";
 
 type Track = { language: string; title: string; codec: string; channels?: number };
@@ -11,10 +11,11 @@ const sound = (t: Track) => [language(t.language) || "Unknown language", t.codec
 const places: [string, number][] = [["Start", 0], ["Quarter", 0.25], ["Middle", 0.5], ["Three quarters", 0.75], ["Near the end", 0.95]];
 
 // Plays short clips from anywhere in a file. path is the movie's or show's address in the API.
-export function Preview({ what, path, query = "", busy, onWrong, onClose }: { what: string; path: string; query?: string; busy: boolean; onWrong: () => Promise<unknown>; onClose: () => void }) {
+export function Preview({ what, path, query = "", about, busy, onWrong, onClose }: { what: string; path: string; query?: string; about?: ReactNode; busy: boolean; onWrong: () => Promise<unknown>; onClose: () => void }) {
   const { data: i, error: unread } = useApi<Info>(`${path}/preview${query}`);
   const [at, setAt] = useState<number>();
   const [audio, setAudio] = useState(0);
+  const [long, setLong] = useState(false);
   const [clip, setClip] = useState<Clip>();
   const [error, setError] = useState("");
   const [waited, setWaited] = useState(0);
@@ -28,24 +29,26 @@ export function Preview({ what, path, query = "", busy, onWrong, onClose }: { wh
     const stop = new AbortController(), began = Date.now();
     setClip(undefined); setError(""); setWaited(0);
     const tick = setInterval(() => setWaited(Math.round((Date.now() - began) / 1000)), 1000);
-    api<Clip>("POST", `${path}/preview${query}`, { at: start, audio }, stop.signal)
+    api<Clip>("POST", `${path}/preview${query}`, { at: start, audio, long }, stop.signal)
       .then((c) => { if (!stop.signal.aborted) setClip(c); }, (e) => { if (!stop.signal.aborted) setError(message(e)); })
       .finally(() => clearInterval(tick));
     return () => { stop.abort(); clearInterval(tick); };
-  }, [path, query, start, audio]);
+  }, [path, query, start, audio, long]);
 
   if (!i) return <Dialog read title={`Preview of ${what}`} onClose={onClose}>{unread ? <Problem>{unread}</Problem> : <p role="status"><span className="spinner" aria-hidden="true" />Opening the file.</p>}</Dialog>;
-  const note = lengthNote(i.seconds, i.minutes), next = (clip?.at ?? 0) + i.length;
+  const note = lengthNote(i.seconds, i.minutes), length = long ? 60 : i.length, next = (clip?.at ?? 0) + length;
   return (
     <Dialog read title={`Preview of ${what}`} onClose={onClose}>
       <div className="screen">
         {clip ? <video key={clip.id} ref={player} src={`/api/clips/${clip.id}`} controls autoPlay playsInline onError={() => { setClip(undefined); setError("This browser couldn't play the clip."); }} />
-          : <div role="status">{error ? <p className="problem">{error}</p> : <p><span className="spinner" aria-hidden="true" />Making a {i.length}-second clip from {clock(start ?? 0)}.{waited >= 5 && ` ${waited} seconds so far. Large files take longer.`}</p>}</div>}
+          : <div role="status">{error ? <p className="problem">{error}</p> : <p><span className="spinner" aria-hidden="true" />Making a {length}-second clip from {clock(start ?? 0)}.{waited >= 5 && ` ${waited} seconds so far. Large files take longer.`}</p>}</div>}
       </div>
       <div className="buttons" role="group" aria-label="Part of the video">
         {places.map(([name, share]) => { const t = Math.floor(share * i.seconds); return <button key={name} aria-pressed={at === undefined ? share === 0.25 : at === t} onClick={() => setAt(t)}>{name}</button>; })}
-        {clip && next < i.seconds - 1 && <button onClick={() => setAt(next)}>Next {i.length} seconds</button>}
+        {clip && next < i.seconds - 1 && <button onClick={() => setAt(next)}>Next {length} seconds</button>}
       </div>
+      <Check label="Longer clips, one minute each" checked={long} onChange={setLong} />
+      {about}
       {i.audio.length > 1 && <Choice label="Sound" value={String(audio)} onChange={(v) => setAudio(Number(v))} options={i.audio.map((t, n) => ({ value: String(n), label: sound(t) }))} />}
       <p className="release">{i.title}</p>
       {note && <p className="status warning">{note}</p>}

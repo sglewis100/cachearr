@@ -155,7 +155,7 @@ export function Fix({ what, onFix, onClose }: { what: string; onFix: (wrong: boo
     <Dialog title={`Fix ${what}?`} onClose={onClose}>
       <form onSubmit={act.submit(async () => { await onFix(wrong === "yes"); onClose(); })}>
         <Choice label="What's wrong with it?" value={wrong} onChange={setWrong} options={[{ value: "no", label: "It won't play" }, { value: "yes", label: "It's the wrong video, or a bad copy" }]} />
-        <p>{wrong === "yes" ? "Cachearr will use a different release, from a backup if there is one, and set this one aside for a day." : "Cachearr will check the file now. If it's broken, a backup takes over, or a new search starts if there's none. If it can be read, nothing changes."} The current file stays until a new one has been read successfully.</p>
+        <p>{wrong === "yes" ? "Cachearr will use a different release, from a backup if there is one, and set this one aside for a day." : "Cachearr will check the file now. If it's broken, a backup takes over, or a new search starts if there's none. If it can be read, it stays, and parts of the episode that are missing are added."} The current file stays until a new one has been read successfully.</p>
         {act.error && <Problem>{act.error}</Problem>}
         <div className="buttons"><button type="submit" className="primary" disabled={act.busy}>{wrong === "yes" ? "Replace it" : "Check it"}</button><button type="button" onClick={onClose}>Cancel</button></div>
       </form>

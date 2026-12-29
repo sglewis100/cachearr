@@ -23,6 +23,7 @@ import (
 
 const (
 	Length = 15 // seconds in a clip
+	Long   = 60 // in one for a closer look
 	height = 480
 	keep   = 6 // clips on disk
 	age    = time.Hour
@@ -289,7 +290,7 @@ type attempt struct {
 	full bool
 }
 
-func (a attempt) args(x *Info, path string, at float64, audio int, out string) []string {
+func (a attempt) args(x *Info, path string, at float64, audio, length int, out string) []string {
 	h := min(height, x.Height)
 	h -= h % 2
 	hdr := x.Range != ""
@@ -337,7 +338,7 @@ func (a attempt) args(x *Info, path string, at float64, audio int, out string) [
 	}
 	args = append(args, "-ss", strconv.FormatFloat(at, 'f', 1, 64))
 	args = append(args, input(path)...)
-	args = append(args, "-t", strconv.Itoa(Length), "-map", fmt.Sprintf("0:%d", x.video), "-vf", strings.Join(f, ","))
+	args = append(args, "-t", strconv.Itoa(length), "-map", fmt.Sprintf("0:%d", x.video), "-vf", strings.Join(f, ","))
 	if audio >= 0 && audio < len(x.Audio) {
 		args = append(args, "-map", fmt.Sprintf("0:%d", x.Audio[audio].index), "-c:a", "aac", "-ac", "2", "-b:a", "128k")
 	}
@@ -371,8 +372,8 @@ type Clip struct {
 	With string  `json:"with"` // the graphics card's name, or "" for the processor
 }
 
-// Make converts Length seconds of a file, starting at at.
-func (m *Maker) Make(ctx context.Context, path string, x *Info, at float64, audio int) (*Clip, error) {
+// Make converts so many seconds of a file, starting at at.
+func (m *Maker) Make(ctx context.Context, path string, x *Info, at float64, audio, length int) (*Clip, error) {
 	select {
 	case m.turn <- struct{}{}:
 		defer func() { <-m.turn }()
@@ -383,7 +384,7 @@ func (m *Maker) Make(ctx context.Context, path string, x *Info, at float64, audi
 		return nil, err
 	}
 	m.tidy(keep - 1)
-	at = max(0, min(at, x.Seconds-Length))
+	at = max(0, min(at, x.Seconds-float64(length)))
 	id := rand.Text()
 	out := filepath.Join(m.dir, id+".mp4")
 	part := out + ".part"
@@ -391,8 +392,8 @@ func (m *Maker) Make(ctx context.Context, path string, x *Info, at float64, audi
 	ways, _ := m.find(ctx)
 	var last error
 	for _, a := range attempts(ways, x) {
-		last = limited(ctx, 90*time.Second, func(ctx context.Context) error {
-			_, err := m.run(ctx, "ffmpeg", a.args(x, path, at, audio, part)...)
+		last = limited(ctx, time.Duration(75+length)*time.Second, func(ctx context.Context) error {
+			_, err := m.run(ctx, "ffmpeg", a.args(x, path, at, audio, length, part)...)
 			return err
 		})
 		if last == nil {

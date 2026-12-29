@@ -47,7 +47,18 @@ Some long episodes come as two or three files. Cachearr links them together and 
 
 ### Check this one
 
-Cachearr looks at how long a file runs and which language it's in. If the length doesn't fit the episode, the file is linked anyway, so there's something to watch, but the episode says **Check this one** and why. Play a little of it, then choose **It's the right one** or report it as wrong. File Health lists all of them. For the few files that stay doubtful, Cachearr may also read some lines of the file's own subtitles. That reads at most about 200 MB of the file, once.
+Cachearr looks at how long a file runs and which language it's in. If the length doesn't fit the episode, the file is linked anyway, so there's something to watch, but the episode says **Check this one** and why. The episode's window shows the file's name and which episodes that name could mean. Use **Preview** to play some of it, with **Longer clips** if 15 seconds aren't enough, then choose **It's the right one** or report it as wrong. If a file seems to be only half of an episode, **Fix**, then **It won't play**, checks it at once and adds the other half if the release has it. File Health lists all of them. For the few files that stay doubtful, Cachearr may also read some lines of the file's own subtitles. That reads at most about 200 MB of the file, once.
+
+### When releases number episodes differently
+
+Your library always follows TMDB: its titles, its seasons and its episode numbers. Many releases follow another site or a streaming service, where a long episode is split in two, a two-parter is one episode, or the season starts with a movie. After one such difference, every later number is off.
+
+Cachearr compares up to four lists: TMDB's own, the other orders that TMDB keeps (such as "Disney+" or "DVD"), TVmaze's, and TheTVDB's if you add [your own key](services.md#thetvdb). It looks at the titles in the file names, how many files there are, and how big they are, and uses the one list that fits. Then it names everything the TMDB way:
+
+- One file with two episodes becomes `S01E01-E02`.
+- One episode in two files becomes `- pt1` and `- pt2`.
+
+If two lists fit equally well, the episode is linked anyway and says **Check this one**.
 
 ### Scores from IMDb and Rotten Tomatoes
 

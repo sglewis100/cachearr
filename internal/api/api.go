@@ -855,11 +855,12 @@ func (s *Server) preview(_ http.ResponseWriter, r *request) (any, error) {
 	b, err := read[struct {
 		At    float64 `json:"at"`
 		Audio int     `json:"audio"`
+		Long  bool    `json:"long"`
 	}](r)
 	if err != nil {
 		return nil, err
 	}
-	return s.Library.MakeClip(r.Context(), r.PathValue("id"), season, episode, b.At, b.Audio)
+	return s.Library.MakeClip(r.Context(), r.PathValue("id"), season, episode, b.At, b.Audio, b.Long)
 }
 
 func (s *Server) clip(w http.ResponseWriter, r *request) (any, error) {

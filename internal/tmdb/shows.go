@@ -250,3 +250,80 @@ func (c *client) Show(ctx context.Context, id int) (*adapter.Show, []adapter.Epi
 	}
 	return &o, episodes, nil
 }
+
+const orderLimit = 12 // no show needs more
+
+// Orders are what TMDB calls episode groups: the order of a disc set, or of a streaming service.
+func (c *client) Orders(ctx context.Context, id int) ([]adapter.Order, error) {
+	var list struct {
+		Results []struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+			Type int    `json:"type"`
+		} `json:"results"`
+	}
+	status, err := c.api.JSON(ctx, "GET", fmt.Sprintf("/3/tv/%d/episode_groups", id), nil, &list)
+	if status == http.StatusNotFound {
+		return nil, nil
+	}
+	if err := c.api.Need(status, err); err != nil {
+		return nil, err
+	}
+	type entry struct {
+		Season int    `json:"season_number"`
+		Number int    `json:"episode_number"`
+		Title  string `json:"name"`
+		Aired  string `json:"air_date"`
+		Order  int    `json:"order"`
+	}
+	var out []adapter.Order
+	for _, g := range list.Results {
+		if g.Type == 2 || g.Type == 5 || len(out) == orderLimit { // counted over all seasons, or by story
+			continue
+		}
+		var x struct {
+			Groups []struct {
+				Name     string  `json:"name"`
+				Order    int     `json:"order"`
+				Episodes []entry `json:"episodes"`
+			} `json:"groups"`
+		}
+		status, err := c.api.JSON(ctx, "GET", "/3/tv/episode_group/"+url.PathEscape(g.ID), nil, &x)
+		if status == http.StatusNotFound {
+			continue
+		}
+		if err := c.api.Need(status, err); err != nil {
+			return nil, err
+		}
+		o := adapter.Order{Source: "TMDB", Name: g.Name}
+		seen := map[int]bool{}
+		for _, part := range x.Groups {
+			n, ok := seasonNamed(part.Name)
+			if !ok {
+				n = part.Order
+			}
+			if n == 0 || seen[n] { // specials have no order that anyone follows
+				continue
+			}
+			seen[n] = true
+			slices.SortStableFunc(part.Episodes, func(a, b entry) int { return a.Order - b.Order })
+			for i, e := range part.Episodes {
+				o.Episodes = append(o.Episodes, adapter.Numbered{Season: n, Number: i + 1, Title: e.Title, Aired: e.Aired, TMDB: []int{e.Season, e.Number}})
+			}
+		}
+		if len(o.Episodes) > 0 {
+			out = append(out, o)
+		}
+	}
+	return out, nil
+}
+
+// seasonNamed reads "Season 2", "Series 2 (2015)" and "Staffel 2".
+func seasonNamed(name string) (int, bool) {
+	for _, w := range strings.Fields(name) {
+		if n, err := strconv.Atoi(strings.Trim(w, ".:,()-")); err == nil && n > 0 && n < 100 {
+			return n, true
+		}
+	}
+	return 0, strings.Contains(strings.ToLower(name), "special")
+}

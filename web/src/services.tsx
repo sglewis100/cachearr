@@ -9,10 +9,12 @@ import { Address, PageDefault, ChannelDialog, TestButton, type Channels } from "
 import { AdapterField, Check, Confirm, Dialog, HealthNote, Input, moment, Problem, StatusMark, Tabs, useAction } from "./ui";
 
 // Several services of a kind can work side by side, unless there's only one to choose from.
-const kinds: { kind: string; path: string; tab?: string; title: string; about: string; add: string; one?: boolean }[] = [
+const kinds: { kind: string; path: string; tab?: string; title: string; about: string; add: string; one?: boolean; more?: { kind: string; about: string; add: string }[] }[] = [
   { kind: "debrid", path: "/settings/services", tab: "Debrid", title: "Debrid Services", about: "TorBox is asked what it has cached. Real-Debrid and AllDebrid can't say, so Cachearr tries the best few releases there. Each one also needs a mount. Your own Usenet provider can be used through Decypharr as well.", add: "Add debrid service" },
-  { kind: "metadata", path: "/settings/services/details", title: "Movie Details", about: "Titles, release dates and artwork.", add: "Add TMDB", one: true },
-  { kind: "ratings", path: "/settings/services/scores", title: "Scores", about: "Adds IMDb's score and Rotten Tomatoes' critics to the pages of your movies and shows. TMDB's own score is always there.", add: "Add OMDb", one: true },
+  { kind: "metadata", path: "/settings/services/metadata", title: "Metadata", about: "TMDB gives titles, release dates and artwork, and decides how seasons and episodes are numbered in your library. The others are optional and add to it.", add: "Add TMDB", one: true, more: [
+    { kind: "numbering", about: "Helps when a release numbers its episodes differently than TMDB, such as a two-parter in one file. Names in your library stay TMDB's.", add: "Add TheTVDB" },
+    { kind: "ratings", about: "Adds IMDb's score and Rotten Tomatoes' critics to the pages of your movies and shows. TMDB's own score is always there.", add: "Add OMDb" },
+  ] },
   { kind: "indexer", path: "/settings/services/indexers", title: "Indexers", about: "Where Cachearr searches for releases. If you add several, it searches them all.", add: "Add indexer" },
   { kind: "mount", path: "/settings/services/mounts", title: "Mounts", about: "Show cached releases as files that your media server can play. TorBox's own WebDAV is needed for Usenet releases.", add: "Add mount" },
   { kind: "media_server", path: "/settings/services/media-servers", title: "Media Servers", about: "Told about each new title as soon as it's linked, and asked what's playing before a file is replaced.", add: "Add media server" },
@@ -22,9 +24,11 @@ const kinds: { kind: string; path: string; tab?: string; title: string; about: s
   { kind: "manager", path: "/settings/services/import", tab: "Import", title: "Sonarr and Radarr", about: "Where titles can be imported from. Choose them under Import in Settings. You can remove these when you've finished importing.", add: "Add Sonarr or Radarr" },
 ];
 
+const old = ["/settings/services/details", "/settings/services/scores"]; // where parts of Metadata used to be
+
 export function Services({ me, path, go }: { me: User; path: string; go: (p: string) => void }) {
   const set = useApi<LibrarySettings>("/api/settings/library", "integrations");
-  const now = kinds.find((k) => k.path === path) ?? kinds[0]!;
+  const now = kinds.find((k) => k.path === path || k.kind === "metadata" && old.includes(path)) ?? kinds[0]!;
   const list = useApi<Integration[]>("/api/integrations", "integrations");
   const adapters = useApi<Adapter[]>("/api/adapters");
   const [open, setOpen] = useState<{ adapter: Adapter; saved?: Integration; start?: Start } | { pick: string }>();
@@ -67,7 +71,7 @@ export function Services({ me, path, go }: { me: User; path: string; go: (p: str
   const worst = (kind: string) => { const s = of(kind).filter((i) => i.enabled).map((i) => i.health.state); return s.includes("error") ? "error" : s.includes("warning") ? "warning" : undefined; };
   return (
     <>
-      <Tabs inner label="Services" now={now.path} go={go} tabs={kinds.map((k) => ({ path: k.path, name: k.tab ?? k.title, state: worst(k.kind) }))} />
+      <Tabs inner label="Services" now={now.path} go={go} tabs={kinds.map((k) => ({ path: k.path, name: k.tab ?? k.title, state: worst(k.kind) ?? k.more?.map((m) => worst(m.kind)).find(Boolean) }))} />
       {set.data?.missing && servicePage(set.data.missing) !== now.path && <SetupNote me={me} missing={set.data.missing} go={go} />}
       {(list.error || adapters.error || act.error) && <Problem>{list.error || adapters.error || act.error}</Problem>}
       {list.data && adapters.data && [now].map((k) => (
@@ -75,6 +79,14 @@ export function Services({ me, path, go }: { me: User; path: string; go: (p: str
           <h2>{k.title}</h2><p className="muted">{k.about}</p>
           {of(k.kind).length > 0 && <ol className="services">{of(k.kind).map(card)}</ol>}
           {(!k.one || of(k.kind).length === 0) && <button className={of(k.kind).length ? "" : "primary"} onClick={() => add(k.kind)}>{k.add}</button>}
+          {k.kind === "metadata" && <p className="muted credit">Exact air times, and a second list of episodes to compare, come from <a href="https://www.tvmaze.com" target="_blank" rel="noreferrer">TVmaze</a>. That needs no key.</p>}
+          {k.more?.map((m) => (
+            <div key={m.kind} className="service-more">
+              <h3>{adapters.data!.find((a) => a.kind === m.kind)?.name}<small>Optional</small></h3><p className="muted">{m.about}</p>
+              {of(m.kind).length > 0 ? <ol className="services">{of(m.kind).map(card)}</ol> : <button onClick={() => add(m.kind)}>{m.add}</button>}
+              {m.kind === "numbering" && of(m.kind).length > 0 && <p className="muted credit">Metadata provided by <a href="https://thetvdb.com" target="_blank" rel="noreferrer">TheTVDB</a>. Please consider adding missing information or <a href="https://thetvdb.com/subscribe" target="_blank" rel="noreferrer">subscribing</a>.</p>}
+            </div>
+          ))}
           {k.kind === "storage" && of(k.kind).length > 0 && <button className="primary" onClick={() => go("/settings/backups")}>Set up backups</button>}
           {k.kind === "manager" && of(k.kind).length > 0 && <button className="primary" onClick={() => go("/settings/import")}>Choose what to import</button>}
           {k.kind === "subtitles" && of(k.kind).length > 0 && <ConnectBazarr />}

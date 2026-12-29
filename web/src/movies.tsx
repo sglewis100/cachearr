@@ -20,7 +20,8 @@ type Found = Info & { id?: string };
 type Related = { collection: string; parts: Found[]; recommended: Found[] };
 type Movie = { id: string; createdAt: number; file?: Entry["file"] | null; addedBy?: string; status: "waiting" | "wanted" | "working" | "available" | "skipped"; note: string; profile: string; misses: number; searchedAt: number; nextAt: number; info: Info };
 export type Result = { hash: string; title: string; indexer: string; size: number; score: number; points: Point[]; service: string; reason: string; untried?: string };
-export type Copied = { service: string; title: string; hash: string; size: number; score: number; points: Point[]; manual: boolean; linkedAt: number; health: "" | "suspect" | "broken" | "wrong"; trouble: string; readAt: number; files?: number; doubt?: string };
+export type Copied = { service: string; title: string; hash: string; size: number; score: number; points: Point[]; manual: boolean; linkedAt: number; health: "" | "suspect" | "broken" | "wrong"; trouble: string; readAt: number; files?: number; doubt?: string; file?: string; readings?: Reading[] };
+export type Reading = { from: string[]; titled: boolean; season: number; number: number; title: string; overview: string };
 type Details = Movie & { coming: Coming; copy: null | Copied; target: number; better: boolean; backups: Backup[]; look: Look; results: Result[]; history: Activity[] };
 
 const states: Record<Movie["status"], [string, string]> = { available: ["Ready to watch", "ok"], working: ["Working on it", "accent"], wanted: ["Looking", "warning"], waiting: ["Not released yet", "unknown"], skipped: ["Not wanted", "unknown"] };
@@ -81,7 +82,7 @@ export function Movies({ me, go }: { me: User; go: (p: string) => void }) {
 }
 
 // The page where something that's still missing can be added.
-export const servicePage = (missing: string) => missing.includes("Settings") ? "/settings" : missing.includes("TMDB") ? "/settings/services/details" : missing.includes("indexer") ? "/settings/services/indexers" : missing.includes("mount") ? "/settings/services/mounts" : "/settings/services";
+export const servicePage = (missing: string) => missing.includes("Settings") ? "/settings" : missing.includes("TMDB") ? "/settings/services/metadata" : missing.includes("indexer") ? "/settings/services/indexers" : missing.includes("mount") ? "/settings/services/mounts" : "/settings/services";
 
 export function SetupNote({ me, missing, what = "movies", go }: { me: User; missing: string; what?: string; go: (p: string) => void }) {
   const page = servicePage(missing), name = page === "/settings" ? "Open Settings" : "Open Services";

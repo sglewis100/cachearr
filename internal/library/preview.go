@@ -78,7 +78,11 @@ func (s *Service) Preview(ctx context.Context, id string, season, number int) (*
 }
 
 // MakeClip converts a few seconds of a file for the browser.
-func (s *Service) MakeClip(ctx context.Context, id string, season, number int, at float64, audio int) (*preview.Clip, error) {
+func (s *Service) MakeClip(ctx context.Context, id string, season, number int, at float64, audio int, long bool) (*preview.Clip, error) {
+	length := preview.Length
+	if long {
+		length = preview.Long
+	}
 	f, err := s.fileOf(ctx, id, season, number)
 	if err != nil {
 		return nil, err
@@ -86,7 +90,7 @@ func (s *Service) MakeClip(ctx context.Context, id string, season, number int, a
 	x, err := s.Clips.Look(ctx, f.link)
 	var c *preview.Clip
 	if err == nil {
-		c, err = s.Clips.Make(ctx, f.link, x, at, audio)
+		c, err = s.Clips.Make(ctx, f.link, x, at, audio, length)
 	}
 	if err != nil {
 		if ctx.Err() == nil {
