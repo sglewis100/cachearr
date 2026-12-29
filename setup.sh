@@ -55,7 +55,7 @@ snippet() {
       - ${CONFIG:?}/decypharr:/app
       - type: bind
         source: ${MOUNTS}
-        target: /mounts
+        target: /mnt/mounts # not /mounts: Ubuntu only allows new mounts under /mnt
         bind: { propagation: rshared } # shares its mount with the others
     ports:
       - "8282:8282"
@@ -83,14 +83,14 @@ YAML
     container_name: torbox-webdav
     image: rclone/rclone:latest
     command: >
-      mount torbox: /mounts/torbox-webdav --read-only --allow-other
+      mount torbox: /mnt/mounts/torbox-webdav --read-only --allow-other
       --uid ${PUID:-1000} --gid ${PGID:-1000} --umask 022
       --dir-cache-time 5m --vfs-read-chunk-size 16M
     volumes:
       - ${CONFIG:?}/rclone:/config/rclone
       - type: bind
         source: ${MOUNTS}
-        target: /mounts
+        target: /mnt/mounts # not /mounts: Ubuntu only allows new mounts under /mnt
         bind: { propagation: rshared } # shares its mount with the others
     devices: [/dev/fuse]
     cap_add: [SYS_ADMIN]
@@ -788,8 +788,8 @@ need() {
           done <<<"$debrid_mounts"
         done <<<"$(mounts_of "$c")"
         if [ -z "$inside" ]; then todo="   No mount of it shows up in $MOUNTS. Give it this volume:
-   ${y}Add$n      - $MOUNTS:/mounts:rshared
-   Then set its mount path to /mounts/torbox, or whichever service it holds."; fi ;;
+   ${y}Add$n      - $MOUNTS:/mnt/mounts:rshared
+   Then set its mount path to /mnt/mounts/torbox, or whichever service it holds."; fi ;;
       esac
       if [ -z "$todo" ]; then say "   ${g}No changes needed.$n"; continue; fi
       where "$c"
@@ -821,7 +821,10 @@ need() {
   say "Containers reach each other by name, so these differ from the addresses in your browser."
   printf '%s' "$addresses" | while IFS='|' read -r name to; do printf '   %-34s %s\n' "$name" "$to"; done
   for type in $away; do printf '   %-34s %s\n' "$(field "$type" 2)" "its address on the other server"; done
-  if [ -n "$debrid" ]; then for d in $debrid; do printf '   %-34s %s\n' "Mount folder for $(label "$d")" "/mounts/$d"; done; fi
+  if [ -n "$debrid" ]; then
+    for d in $debrid; do printf '   %-34s %s\n' "Mount folder for $(label "$d")" "/mounts/$d"; done
+    for d in $debrid; do printf '   %-34s %s\n' "In Decypharr itself, $(label "$d")" "/mnt/mounts/$d"; done
+  fi
   while IFS= read -r m; do
     if [ -n "$m" ] && [ "$(real "$(dirname "$m")")" = "$(real "$MOUNTS")" ]; then printf '   %-34s %s\n' "Mount folder found now" "/mounts/$(basename "$m")"; fi
   done <<<"$debrid_mounts"

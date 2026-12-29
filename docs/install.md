@@ -8,10 +8,10 @@ These steps start from nothing and end with a movie playing. You need a Linux se
 |---|---|---|---|
 | `/srv/config` | `/config`, `/data` or `/app` | Each container's settings, such as `/srv/config/prowlarr`. Cachearr's database and keys are in `/srv/config/cachearr` | Each container, only its own |
 | `/srv/library` | `/library` | Cachearr's links, in `movies` and `shows` | Cachearr, media servers |
-| `/srv/mounts` | `/mounts` | Your debrid mounts, such as `/mounts/torbox` | Cachearr, Decypharr, media servers |
+| `/srv/mounts` | `/mounts` | Your debrid mounts, such as `/mounts/torbox` | Cachearr, media servers. Decypharr has it as `/mnt/mounts` |
 | `/srv/backup` | `/backup` | Backups of Cachearr itself, best on another disk | Cachearr |
 
-The folders on your server can be anywhere. **The `/library` and `/mounts` paths inside the containers must be the same everywhere.** Each link in `/library` holds the full path of its file in `/mounts`, and your media server follows that path by itself. If its paths differ, titles show up but don't play.
+The folders on your server can be anywhere. **The `/library` and `/mounts` paths inside the containers must be the same everywhere.** Only what creates a mount, such as Decypharr, sees the mounts folder as `/mnt/mounts`, because Ubuntu doesn't allow new mounts outside `/mnt`. Each link in `/library` holds the full path of its file in `/mounts`, and your media server follows that path by itself. If its paths differ, titles show up but don't play.
 
 ## 1. Run the setup script
 
@@ -64,7 +64,7 @@ Add a movie in Cachearr. It should go from searching to ready in under a minute 
 
 | What you see | What to check |
 |---|---|
-| Decypharr's mount folder is empty | `docker compose logs decypharr`, and that `/dev/fuse` exists on the server |
+| Decypharr's mount folder is empty | `docker compose logs decypharr`, and that `/dev/fuse` exists on the server. `mount failed: Permission denied` usually means its mount path isn't under `/mnt`: use `/mnt/mounts/torbox` in Decypharr and `/mounts/torbox` everywhere else |
 | Cachearr can't write to a folder | The folder's owner, and `PUID` and `PGID` in `.env` |
 | It's ready in Cachearr but doesn't play | The two `volumes` lines on your media server, including `rslave` |
 | Names like `decypharr` can't be found | Both containers must be on the same Docker network |

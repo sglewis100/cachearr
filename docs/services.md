@@ -48,7 +48,7 @@ One Decypharr can hold several debrid services. With one for each, a backup copy
       - ${CONFIG:?}/decypharr:/app
       - type: bind
         source: ${MOUNTS}
-        target: /mounts
+        target: /mnt/mounts # not /mounts: Ubuntu only allows new mounts under /mnt
         bind: { propagation: rshared } # shares its mount with the others
     ports:
       - "8282:8282"
@@ -61,8 +61,10 @@ One Decypharr can hold several debrid services. With one for each, a backup copy
 1. Open Decypharr at port 8282. It has a short setup of its own. Under **Authentication**, choose a username and password.
 2. Under **Debrid Account**, choose your service and enter the same API key as in Cachearr. Skip Usenet.
 3. For the **Download Folder**, enter `/app/downloads`. Cachearr doesn't use it, but Decypharr asks for one.
-4. Under **Mount System**, choose DFS. Set the mount path to `/mounts/torbox`, `/mounts/realdebrid` or `/mounts/alldebrid`, and the cache directory to `/app/cache`.
+4. Under **Mount System**, choose DFS. Set the mount path to `/mnt/mounts/torbox`, `/mnt/mounts/realdebrid` or `/mnt/mounts/alldebrid`, and the cache directory to `/app/cache`.
 5. Finish its setup. Then open Settings, then Auth, and copy the API token.
+6. In Settings, turn off **Hearsay**, unless you want to share with other Decypharr users which releases your debrid service has. It's on by default.
+7. In Cachearr, the mount folder is the same one without `/mnt`, such as `/mounts/torbox`.
 
 ### rdt-client
 
@@ -99,14 +101,14 @@ TorBox takes several minutes to show new releases this way, and files read sever
     container_name: torbox-webdav
     image: rclone/rclone:latest
     command: >
-      mount torbox: /mounts/torbox-webdav --read-only --allow-other
+      mount torbox: /mnt/mounts/torbox-webdav --read-only --allow-other
       --uid ${PUID:-1000} --gid ${PGID:-1000} --umask 022
       --dir-cache-time 5m --vfs-read-chunk-size 16M
     volumes:
       - ${CONFIG:?}/rclone:/config/rclone
       - type: bind
         source: ${MOUNTS}
-        target: /mounts
+        target: /mnt/mounts # not /mounts: Ubuntu only allows new mounts under /mnt
         bind: { propagation: rshared } # shares its mount with the others
     devices: [/dev/fuse]
     cap_add: [SYS_ADMIN]

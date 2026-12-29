@@ -18,7 +18,7 @@ const fuse = `    devices: [/dev/fuse]
     security_opt: ["apparmor:unconfined"]`;
 const shares = `      - type: bind
         source: \${MOUNTS}
-        target: /mounts
+        target: /mnt/mounts # not /mounts: Ubuntu only allows new mounts under /mnt
         bind: { propagation: rshared } # shares its mount with the others`;
 export const seen = `      - \${LIBRARY}:/library:ro
       - \${MOUNTS}:/mounts:ro,rslave`;
@@ -80,8 +80,10 @@ ${fuse}
       "Open Decypharr at port 8282. It has a short setup of its own. Under **Authentication**, choose a username and password.",
       "Under **Debrid Account**, choose your service and enter the same API key as in Cachearr. Skip Usenet.",
       "For the **Download Folder**, enter `/app/downloads`. Cachearr doesn't use it, but Decypharr asks for one.",
-      "Under **Mount System**, choose DFS. Set the mount path to `/mounts/torbox`, `/mounts/realdebrid` or `/mounts/alldebrid`, and the cache directory to `/app/cache`.",
+      "Under **Mount System**, choose DFS. Set the mount path to `/mnt/mounts/torbox`, `/mnt/mounts/realdebrid` or `/mnt/mounts/alldebrid`, and the cache directory to `/app/cache`.",
       "Finish its setup. Then open Settings, then Auth, and copy the API token.",
+      "In Settings, turn off **Hearsay**, unless you want to share with other Decypharr users which releases your debrid service has. It's on by default.",
+      "In Cachearr, the mount folder is the same one without `/mnt`, such as `/mounts/torbox`.",
     ],
     note: "One Decypharr can hold several debrid services. With one for each, a backup copy can be the very same release on another service. You can start with one and split later.",
   },
@@ -115,7 +117,7 @@ ${who}
     container_name: torbox-webdav
     image: rclone/rclone:latest
     command: >
-      mount torbox: /mounts/torbox-webdav --read-only --allow-other
+      mount torbox: /mnt/mounts/torbox-webdav --read-only --allow-other
       --uid \${PUID:-1000} --gid \${PGID:-1000} --umask 022
       --dir-cache-time 5m --vfs-read-chunk-size 16M
     volumes:

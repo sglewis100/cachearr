@@ -39,7 +39,7 @@ services:
       - "${PROWLARR_PORT:-9696}:9696"
     restart: unless-stopped
 
-  decypharr: # in its settings, set the mount path to /mounts/torbox, or whichever service you use
+  decypharr: # in its settings, set the mount path to /mnt/mounts/torbox, or whichever service you use
     container_name: decypharr
     image: cy01/blackhole:latest
     environment: { PUID: "${PUID:-1000}", PGID: "${PGID:-1000}", TZ: "${TZ:-Etc/UTC}" }
@@ -47,7 +47,7 @@ services:
       - ${CONFIG:?Set CONFIG in .env}/decypharr:/app
       - type: bind
         source: ${MOUNTS:?Set MOUNTS in .env}
-        target: /mounts
+        target: /mnt/mounts # not /mounts: Ubuntu only allows new mounts under /mnt
         bind: { create_host_path: false, propagation: rshared } # shares its mount with the others
     ports:
       - "${DECYPHARR_PORT:-8282}:8282"
