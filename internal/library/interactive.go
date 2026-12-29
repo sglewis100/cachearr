@@ -1,0 +1,790 @@
+package library
+
+import (
+	"cmp"
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"cachearr/internal/adapter"
+	"cachearr/internal/integrations"
+	"cachearr/internal/naming"
+	"cachearr/internal/release"
+	"cachearr/internal/remote"
+)
+
+// An interactive search shows everything the indexers have, whatever Cachearr thinks of it. A person
+// picks a release and says which of its files is which episode. Nothing changes until they do.
+
+const (
+	findKeep = 2 * time.Hour
+	findMost = 30
+)
+
+// Find is one interactive search as the page sees it.
+type Find struct {
+	ID       string       `json:"id"`
+	Words    string       `json:"words"`
+	Working  string       `json:"working"` // search, open or use, or empty
+	Progress string       `json:"progress"`
+	Error    string       `json:"error"`
+	Results  []FindResult `json:"results"`
+	Opened   *Opened      `json:"opened"`
+	Done     *Used        `json:"done"`
+}
+
+// FindResult is one release that an indexer offers.
+type FindResult struct {
+	Key int `json:"key"`
+	Result
+	Covers  string `json:"covers"`
+	State   string `json:"state"`   // cached, untried, own (Usenet), unchecked or uncached
+	Usenet  bool   `json:"usenet"`  //
+	Seeders int    `json:"seeders"` //
+	Posted  int64  `json:"posted"`  // 0 if the indexer didn't say
+	Current bool   `json:"current"` // it's in use for this title
+}
+
+// Opened is a release whose files are known, with Cachearr's guess of what they are.
+type Opened struct {
+	Key   int        `json:"key"`
+	Title string     `json:"title"`
+	Where string     `json:"where"`
+	Added bool       `json:"added"` // it had to be added to find out
+	Files []OpenFile `json:"files"`
+}
+
+type OpenFile struct {
+	Name     string `json:"name"`
+	Size     int64  `json:"size"`
+	Season   int    `json:"season"`
+	Episodes []int  `json:"episodes"` // empty when Cachearr isn't sure
+	Movie    bool   `json:"movie"`
+}
+
+// Used is how linking went.
+type Used struct {
+	Linked int         `json:"linked"`
+	Failed []NotLinked `json:"failed"`
+}
+
+type NotLinked struct {
+	Name   string `json:"name"`
+	Reason string `json:"reason"`
+}
+
+type handSearch struct {
+	mu       sync.Mutex
+	view     Find
+	kind, id string
+	t        *tools
+	list     []*candidate
+	open     *candidate
+	files    []adapter.File
+	at       time.Time
+	cancel   context.CancelFunc
+}
+
+func (f *handSearch) set(change func(*Find)) { f.mu.Lock(); defer f.mu.Unlock(); change(&f.view) }
+
+func (f *handSearch) see() *Find {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	v := f.view
+	v.Results = slices.Clone(v.Results)
+	return &v
+}
+
+// StartFind asks every indexer for the words. The page follows along with SeeFind.
+func (s *Service) StartFind(ctx context.Context, kind, id, words string) (*Find, error) {
+	words = strings.Join(strings.Fields(words), " ")
+	if words == "" || len(words) > 200 {
+		return nil, integrations.FieldErrors{"words": "Enter something to search for."}
+	}
+	if _, err := s.titled(ctx, kind, id); err != nil {
+		return nil, err
+	}
+	f := &handSearch{view: Find{ID: rand.Text(), Words: words, Results: []FindResult{}}, kind: kind, id: id, at: s.Now()}
+	s.mu.Lock()
+	for n := 0; n < len(s.finds); { // the oldest go first
+		if old := s.finds[n]; len(s.finds) >= findMost || s.Now().Sub(old.at) > findKeep {
+			old.stop()
+			s.finds = slices.Delete(s.finds, n, n+1)
+			continue
+		}
+		n++
+	}
+	s.finds = append(s.finds, f)
+	s.mu.Unlock()
+	s.runFind(ctx, f, "search", "Asking the indexers.", func(ctx context.Context) error { return s.findAll(ctx, f) })
+	return f.see(), nil
+}
+
+func (f *handSearch) stop() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.cancel != nil && f.view.Working != "use" { // what's being linked is finished
+		f.cancel()
+	}
+}
+
+func (s *Service) searchByID(kind, id, find string) (*handSearch, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, f := range s.finds {
+		if f.view.ID == find && f.kind == kind && f.id == id {
+			return f, nil
+		}
+	}
+	return nil, &Stop{"This search is no longer remembered. Search again."}
+}
+
+func (s *Service) SeeFind(kind, id, find string) (*Find, error) {
+	f, err := s.searchByID(kind, id, find)
+	if err != nil {
+		return nil, err
+	}
+	return f.see(), nil
+}
+
+// EndFind stops a search nobody looks at any more.
+func (s *Service) EndFind(kind, id, find string) {
+	f, err := s.searchByID(kind, id, find)
+	if err != nil {
+		return
+	}
+	f.stop()
+	if f.see().Working != "use" {
+		s.mu.Lock()
+		s.finds = slices.DeleteFunc(s.finds, func(o *handSearch) bool { return o == f })
+		s.mu.Unlock()
+	}
+}
+
+// runFind does one step in the background, because indexers and services can take minutes.
+func (s *Service) runFind(ctx context.Context, f *handSearch, step, progress string, do func(context.Context) error) bool {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 7*time.Minute)
+	f.mu.Lock()
+	if f.view.Working != "" {
+		f.mu.Unlock()
+		cancel()
+		return false
+	}
+	f.cancel = cancel
+	f.view.Working, f.view.Progress, f.view.Error, f.view.Done = step, progress, "", nil
+	f.mu.Unlock()
+	go func() {
+		defer cancel()
+		err := do(ctx)
+		text := ""
+		var stop *Stop
+		var out *remote.Outage
+		var no *adapter.Refused
+		switch {
+		case err == nil:
+		case errors.As(err, &stop):
+			text = stop.Message
+		case errors.As(err, &out) && out.Late:
+			text = out.Message + " Try it again in a few minutes."
+		case errors.As(err, &out):
+			text = out.Message
+		case errors.As(err, &no):
+			text = no.Message
+		case ctx.Err() != nil:
+			text = "It took too long. Try again."
+		default:
+			s.log.Error("interactive search failed", "error", err)
+			text = "Something went wrong. Try again."
+		}
+		f.set(func(v *Find) { v.Working, v.Progress, v.Error = "", "", text })
+	}()
+	return true
+}
+
+func (s *Service) findAll(ctx context.Context, f *handSearch) error {
+	missing := s.Missing
+	if f.kind == naming.Shows {
+		missing = s.MissingShows
+	}
+	t, err := s.toolsFor(ctx, missing)
+	if err != nil {
+		return err
+	}
+	judge, err := s.judgeFor(ctx, f.kind, f.id)
+	if err != nil {
+		return err
+	}
+	list, err := s.gather(ctx, t, func(x adapter.IndexerService) ([]adapter.Release, error) {
+		return x.Search(ctx, f.view.Words, f.kind == naming.Movies, t.usenet())
+	}, judge)
+	if err != nil {
+		return err
+	}
+	f.set(func(v *Find) { v.Progress = "Checking what's cached." })
+	t.grabbed = nzbTries // looking costs none of the day's NZB files
+	if err := s.checkCache(ctx, t, list, func(c *candidate, _ []adapter.File) string { return "" }); err != nil {
+		return err
+	}
+	used, err := s.usedHashes(ctx, f.id)
+	if err != nil {
+		return err
+	}
+	sortCandidates(list)
+	rows := make([]FindResult, len(list))
+	for n, c := range list {
+		rows[n] = s.findRow(t, n, c)
+		rows[n].Current = c.r.Hash != "" && used[c.r.Hash]
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.t, f.list, f.view.Results = t, list, rows
+	return nil
+}
+
+func (s *Service) findRow(t *tools, n int, c *candidate) FindResult {
+	r := FindResult{Key: n, Usenet: c.r.Usenet, Seeders: c.r.Seeders, Posted: c.r.Posted, Covers: release.Label(c.refs),
+		Result: Result{Hash: c.r.Hash, Title: c.r.Title, Indexer: c.r.Indexer, Size: cmp.Or(c.r.Size, c.size), Score: c.score, Points: append([]release.Point{}, c.v.Points...), Reason: c.v.Rejected, Untried: names(c.untried)}}
+	switch {
+	case c.service != nil && c.service != t.own:
+		r.State, r.Service = "cached", c.service.Name
+	case c.r.Usenet && t.own != nil:
+		r.State, r.Service = "own", t.own.Name
+	case len(c.untried) > 0:
+		r.State = "untried"
+	case c.r.Usenet || c.r.Hash == "":
+		r.State = "unchecked"
+	default:
+		r.State = "uncached"
+	}
+	return r
+}
+
+// judgeFor says what Cachearr itself thinks of a release.
+func (s *Service) judgeFor(ctx context.Context, kind, id string) (func(adapter.Release) *candidate, error) {
+	if kind == naming.Movies {
+		m, err := s.get(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		p, _, err := s.findProfile(ctx, m.Profile)
+		return func(r adapter.Release) *candidate {
+			return &candidate{r: r, v: release.Judge(r, &m.Info, p, []string{"en"})}
+		}, err
+	}
+	x, err := s.show(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	all, err := s.episodes(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	p, _, err := s.findProfile(ctx, x.Profile)
+	series := s.series(ctx, x, all)
+	return func(r adapter.Release) *candidate {
+		v, refs := series.Judge(r, p, []string{"en"})
+		return &candidate{r: r, v: v, refs: refs}
+	}, err
+}
+
+func (s *Service) usedHashes(ctx context.Context, id string) (map[string]bool, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT hash FROM copies WHERE movie_id=?1 AND current=1 UNION SELECT hash FROM episode_copies WHERE show_id=?1 AND current=1", id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var h string
+		if err := rows.Scan(&h); err != nil {
+			return nil, err
+		}
+		out[h] = true
+	}
+	return out, rows.Err()
+}
+
+// OpenFind gets the files of one result. Where they aren't known yet, that means adding it.
+func (s *Service) OpenFind(ctx context.Context, kind, id, find string, key int) (*Find, error) {
+	f, err := s.searchByID(kind, id, find)
+	if err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	ok := key >= 0 && key < len(f.list)
+	f.mu.Unlock()
+	if !ok {
+		return nil, ErrNotFound
+	}
+	if !s.runFind(ctx, f, "open", "Looking at its files.", func(ctx context.Context) error {
+		f.set(func(v *Find) { v.Opened = nil })
+		c := f.list[key]
+		files, added, err := s.openUp(ctx, f, c)
+		if row := s.findRow(f.t, key, c); err == nil || c.r.Hash != "" { // what was found out about it
+			f.set(func(v *Find) {
+				row.Reason, row.Current = v.Results[key].Reason, v.Results[key].Current
+				var no *adapter.Refused
+				if errors.As(err, &no) && !no.Limit {
+					row.Reason = no.Message
+				}
+				v.Results[key] = row
+			})
+		}
+		if err != nil {
+			return err
+		}
+		o := &Opened{Key: key, Title: c.r.Title, Where: c.service.Name, Added: added}
+		if o.Files, err = s.suggest(ctx, f, c, files); err != nil {
+			return err
+		}
+		if len(o.Files) == 0 {
+			return &Stop{"It has no video files."}
+		}
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.open, f.files, f.view.Opened = c, files, o
+		return nil
+	}) {
+		return nil, &Stop{"Cachearr is still busy with this search."}
+	}
+	return f.see(), nil
+}
+
+// openUp finds a release's files. TorBox tells them from its cache, so nothing is added for that.
+func (s *Service) openUp(ctx context.Context, f *handSearch, c *candidate) (files []adapter.File, added bool, _ error) {
+	t := f.t
+	t.grabbed, t.chosen = 0, true
+	c.v.Rejected, c.v.Blocked = "", false // the person knows better
+	if c.r.Usenet && c.service == nil && t.own != nil && !slices.ContainsFunc(t.debrids, func(d integrations.Ready) bool { return t.usenetFor(&d) != nil }) {
+		c.service = t.own
+	}
+	if c.service == nil && len(c.untried) == 0 {
+		f.set(func(v *Find) { v.Progress = "Checking whether it's cached." })
+		if c.r.Hash == "" && !c.r.Usenet {
+			if err := c.from.Resolve(ctx, &c.r); err != nil || c.r.Hash == "" {
+				return nil, false, &Stop{"The indexer didn't provide its details, so it can't be used."}
+			}
+		}
+		c.v.Points = slices.DeleteFunc(c.v.Points, func(p release.Point) bool { return p.Label == availability })
+		if err := s.checkCache(ctx, t, []*candidate{c}, func(*candidate, []adapter.File) string { return "" }); err != nil {
+			return nil, false, err
+		}
+		if c.service == nil && len(c.untried) == 0 {
+			if c.nofile != "" {
+				return nil, false, &Stop{c.nofile}
+			}
+			return nil, false, &Stop{cmp.Or(c.v.Rejected, "It isn't cached, so it can't be used.")}
+		}
+		c.v.Rejected = ""
+	}
+	if c.service != nil && len(c.files) > 0 {
+		return c.files, false, nil
+	}
+	_, files, added, err := s.obtainChosen(ctx, f, c)
+	return files, added, err
+}
+
+// obtainChosen adds a release, wherever it turns out to be cached, and lists what's in it.
+func (s *Service) obtainChosen(ctx context.Context, f *handSearch, c *candidate) (dir string, files []adapter.File, added bool, err error) {
+	for {
+		guess := c.guess()
+		if c.service == nil {
+			return "", nil, false, &Stop{"It isn't cached, so it can't be used."}
+		}
+		switch {
+		case c.service == f.t.own:
+			f.set(func(v *Find) {
+				v.Progress = "Decypharr is checking the post at your Usenet provider. This can take a minute."
+			})
+		case guess:
+			f.set(func(v *Find) { v.Progress = "Trying it on " + c.service.Name + "." })
+		default:
+			f.set(func(v *Find) { v.Progress = "Getting it ready on " + c.service.Name + "." })
+		}
+		if dir, files, added, err = s.obtain(ctx, f.t, c); err == nil {
+			return
+		}
+		var no *adapter.Refused
+		if guess && errors.As(err, &no) && no.Uncached {
+			if _, err := s.guessed(ctx, c, err, nil); err != nil {
+				return "", nil, false, err
+			}
+			continue
+		}
+		if errors.As(err, &no) && c.r.Hash != "" && c.service != nil { // so that searches leave it alone as well
+			why := c.v.Rejected
+			if err := s.failed(ctx, c, err, f.id, c.r.Title); err != nil {
+				return "", nil, false, err
+			}
+			c.v.Rejected = why
+		}
+		if guess { // it can be tried again
+			c.service = nil
+		}
+		return
+	}
+}
+
+// suggest lists the videos in a release, with what each most likely is.
+func (s *Service) suggest(ctx context.Context, f *handSearch, c *candidate, files []adapter.File) ([]OpenFile, error) {
+	refs := map[string][]release.Ref{}
+	if f.kind == naming.Movies {
+		m, err := s.get(ctx, f.id)
+		if err != nil {
+			return nil, err
+		}
+		if v, why := s.movieFile(ctx, m, files, c.r.Title); why == "" {
+			refs[v.Name] = []release.Ref{{}}
+		}
+	} else {
+		x, err := s.show(ctx, f.id)
+		if err != nil {
+			return nil, err
+		}
+		all, err := s.episodes(ctx, f.id)
+		if err != nil {
+			return nil, err
+		}
+		series := s.series(ctx, x, all)
+		series.Picked = true
+		for r, v := range series.Files(files, c.r.Title) {
+			refs[v.Name] = append(refs[v.Name], r)
+		}
+	}
+	out := []OpenFile{}
+	for _, v := range files {
+		if !release.IsVideo(v.Name) {
+			continue
+		}
+		o := OpenFile{Name: v.Name, Size: v.Size, Episodes: []int{}}
+		list := refs[v.Name]
+		slices.SortFunc(list, release.Ref.Compare)
+		for _, r := range list {
+			if f.kind == naming.Movies {
+				o.Movie = true
+			} else {
+				o.Season, o.Episodes = r.Season, append(o.Episodes, r.Number)
+			}
+		}
+		out = append(out, o)
+	}
+	slices.SortFunc(out, func(a, b OpenFile) int { return naturally(a.Name, b.Name) })
+	return out, nil
+}
+
+// naturally sorts "Episode 2" before "Episode 10".
+func naturally(a, b string) int {
+	digit := func(c byte) bool { return c >= '0' && c <= '9' }
+	for a, b := strings.ToLower(a), strings.ToLower(b); a != "" && b != ""; {
+		if digit(a[0]) && digit(b[0]) {
+			n, m := 0, 0
+			for n < len(a) && digit(a[n]) {
+				n++
+			}
+			for m < len(b) && digit(b[m]) {
+				m++
+			}
+			x, y := strings.TrimLeft(a[:n], "0"), strings.TrimLeft(b[:m], "0")
+			if d := cmp.Or(len(x)-len(y), strings.Compare(x, y)); d != 0 {
+				return d
+			}
+			a, b = a[n:], b[m:]
+			continue
+		}
+		if a[0] != b[0] {
+			return int(a[0]) - int(b[0])
+		}
+		a, b = a[1:], b[1:]
+	}
+	return cmp.Or(len(a)-len(b), strings.Compare(a, b))
+}
+
+// UseFind is what a person decided about the opened release.
+type UseFind struct {
+	Key    int        `json:"key"`
+	Files  []OpenFile `json:"files"`
+	Anyway bool       `json:"anyway"` // even for files being played
+}
+
+// UseFind links the files as the person matched them.
+func (s *Service) UseFind(ctx context.Context, actor, kind, id, find string, u UseFind) (*Find, error) {
+	f, err := s.searchByID(kind, id, find)
+	if err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	c, files := f.open, f.files
+	ok := c != nil && f.view.Opened != nil && f.view.Opened.Key == u.Key && f.view.Working == ""
+	f.mu.Unlock()
+	if !ok {
+		return nil, &Stop{"Choose the release again first."}
+	}
+	want := map[release.Ref]adapter.File{}
+	for _, o := range u.Files {
+		n := slices.IndexFunc(files, func(v adapter.File) bool { return v.Name == o.Name })
+		if n < 0 || !release.IsVideo(o.Name) {
+			return nil, ErrNotFound
+		}
+		refs := []release.Ref{}
+		if o.Movie && kind == naming.Movies {
+			refs = append(refs, release.Ref{})
+		}
+		for _, e := range o.Episodes {
+			if kind == naming.Shows {
+				refs = append(refs, release.Ref{Season: o.Season, Number: e})
+			}
+		}
+		for _, r := range refs {
+			if _, twice := want[r]; twice {
+				return nil, integrations.FieldErrors{"files": "Two files are set to the same thing. Leave one of them out."}
+			}
+			want[r] = files[n]
+		}
+	}
+	if len(want) == 0 {
+		return nil, integrations.FieldErrors{"files": "Choose what at least one file is."}
+	}
+	if kind == naming.Movies {
+		m, err := s.get(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if now, err := s.current(ctx, id); err != nil {
+			return nil, err
+		} else if !u.Anyway && now != nil && !now.bad() && s.holdMovie(ctx, m, request{}) {
+			return nil, errPlaying
+		}
+	} else {
+		all, err := s.episodes(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		playing, _ := s.nowPlaying(ctx)
+		for r := range want {
+			x, e := episodeOf(all, r)
+			if e == nil {
+				return nil, ErrNotFound
+			}
+			if !u.Anyway && e.link != "" && !e.Copy.bad() && x.playing(playing, e) {
+				return nil, errPlaying
+			}
+		}
+	}
+	if !s.runFind(ctx, f, "use", "Getting it ready.", func(ctx context.Context) error {
+		done, err := s.useChosen(ctx, f, c, actor, want, u.Anyway)
+		if err == nil {
+			f.set(func(v *Find) { v.Done, v.Opened = done, nil })
+		}
+		return err
+	}) {
+		return nil, &Stop{"Cachearr is still busy with this search."}
+	}
+	return f.see(), nil
+}
+
+func episodeOf(all []*Season, r release.Ref) (*Season, *Episode) {
+	for _, x := range all {
+		for _, e := range x.Episodes {
+			if e.ref() == r {
+				return x, e
+			}
+		}
+	}
+	return nil, nil
+}
+
+func (s *Service) useChosen(ctx context.Context, f *handSearch, c *candidate, actor string, want map[release.Ref]adapter.File, anyway bool) (*Used, error) {
+	f.set(func(v *Find) { v.Progress = "Waiting for another search of this title to finish." })
+	outer := ctx
+	ctx, leave, err := s.claim(ctx, f.id, false)
+	if err != nil {
+		return nil, err
+	}
+	free := sync.OnceFunc(leave)
+	defer free()
+	dir, list, added, err := s.obtainChosen(ctx, f, c)
+	if err != nil {
+		return nil, err
+	}
+	f.set(func(v *Find) { v.Progress = "Checking that the files play." })
+	// The mount may name its folders differently than the service did.
+	type found struct {
+		file adapter.File
+		refs []release.Ref
+		err  error
+	}
+	byName := map[string]*found{}
+	done := &Used{Failed: []NotLinked{}}
+	var missed []string
+	for r, v := range want {
+		m, ok := release.Locate(list, v)
+		if !ok {
+			if !slices.Contains(missed, v.Name) {
+				missed = append(missed, v.Name)
+				done.Failed = append(done.Failed, NotLinked{v.Name, "It isn't in the mount."})
+			}
+			continue
+		}
+		if byName[m.Name] == nil {
+			byName[m.Name] = &found{file: m}
+		}
+		byName[m.Name].refs = append(byName[m.Name].refs, r)
+	}
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, 3)
+	for _, x := range byName {
+		wg.Go(func() {
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			x.err = prove(ctx, filepath.Join(dir, x.file.Name))
+		})
+	}
+	wg.Wait()
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	var names []string
+	for name, x := range byName {
+		if x.err != nil {
+			done.Failed = append(done.Failed, NotLinked{name, x.err.Error()})
+			continue
+		}
+		names = append(names, name)
+		done.Linked += len(x.refs)
+	}
+	slices.SortFunc(names, naturally)
+	slices.SortFunc(done.Failed, func(a, b NotLinked) int { return naturally(a.Name, b.Name) })
+	if len(names) == 0 {
+		return nil, &Stop{"None of the chosen files could be read, so nothing changed."}
+	}
+	f.set(func(v *Find) { v.Progress = "Linking." })
+	if err := s.remember(ctx, f.id, c.r.Title, want); err != nil {
+		return nil, err
+	}
+	look := lookRequest{ID: f.id, Season: anySeason}
+	if f.kind == naming.Movies {
+		m, err := s.get(ctx, f.id)
+		if err != nil {
+			return nil, err
+		}
+		if err := errors.Join(forget(ctx, s.db, m.ID, release.Ref{}), s.place(ctx, f.t, m, c, filepath.Join(dir, names[0]), byName[names[0]].file.Size, added, request{ID: m.ID, Hash: c.r.Hash, Actor: actor, Anyway: anyway, Manual: true}, "movie.linked")); err != nil {
+			return nil, err
+		}
+	} else {
+		x, err := s.show(ctx, f.id)
+		if err != nil {
+			return nil, err
+		}
+		all, err := s.episodes(ctx, f.id)
+		if err != nil {
+			return nil, err
+		}
+		h := &hunt{Service: s, q: showRequest{ID: f.id, Hash: c.r.Hash, Actor: actor, Anyway: anyway}, x: x, t: f.t, left: map[release.Ref]*Episode{}}
+		// One season at a time, since each has its own folder.
+		bySeason := map[int][]string{}
+		groups, sizes := map[string][]*Episode{}, map[string]int64{}
+		for _, name := range names {
+			for _, r := range byName[name].refs {
+				season, e := episodeOf(all, r)
+				if e == nil {
+					return nil, ErrNotFound
+				}
+				h.season = season
+				groups[name] = append(groups[name], e)
+				if err := forget(ctx, s.db, x.ID, r); err != nil {
+					return nil, err
+				}
+			}
+			sizes[name] = byName[name].file.Size
+			n := groups[name][0].Season
+			bySeason[n] = append(bySeason[n], name)
+		}
+		for n, names := range bySeason {
+			h.season = all[slices.IndexFunc(all, func(o *Season) bool { return o.Number == n })]
+			if err := h.place(ctx, c, dir, names, groups, sizes, added, "show.linked"); err != nil {
+				return nil, err
+			}
+			note := fmt.Sprintf("Linked %d episodes from the release you matched.", countOf(names, groups))
+			if countOf(names, groups) == 1 {
+				note = "Linked 1 episode from the release you matched."
+			}
+			if _, err := s.db.ExecContext(ctx, "UPDATE seasons SET note=? WHERE show_id=? AND number=?", note, x.ID, n); err != nil {
+				return nil, err
+			}
+		}
+		if len(bySeason) == 1 {
+			look.Season = h.season.Number
+		}
+	}
+	free()
+	return done, s.alsoBackups(outer, look, true)
+}
+
+func countOf(names []string, groups map[string][]*Episode) (n int) {
+	for _, name := range names {
+		n += len(groups[name])
+	}
+	return
+}
+
+// remember keeps what a person said about a release's files, for its other copies and for repairs.
+func (s *Service) remember(ctx context.Context, id, title string, want map[release.Ref]adapter.File) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for r, f := range want {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM matched WHERE title_id=? AND release=? AND file=?", id, title, f.Name); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM matched WHERE title_id=? AND release=? AND season=? AND number=?", id, title, r.Season, r.Number); err != nil {
+			return err
+		}
+	}
+	for r, f := range want {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO matched(title_id,release,file,size,season,number) VALUES(?,?,?,?,?,?)", id, title, f.Name, f.Size, r.Season, r.Number); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// choices are what people said before about releases of a title.
+func (s *Service) choices(ctx context.Context, id string) map[string]map[release.Ref]adapter.File {
+	out := map[string]map[release.Ref]adapter.File{}
+	rows, err := s.db.QueryContext(ctx, "SELECT release,file,size,season,number FROM matched WHERE title_id=?", id)
+	if err != nil {
+		s.log.Error("could not read matched files", "error", err)
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var title string
+		var f adapter.File
+		var r release.Ref
+		if err := rows.Scan(&title, &f.Name, &f.Size, &r.Season, &r.Number); err != nil {
+			s.log.Error("could not read matched files", "error", err)
+			return out
+		}
+		if out[title] == nil {
+			out[title] = map[release.Ref]adapter.File{}
+		}
+		out[title][r] = f
+	}
+	return out
+}
+
+// movieFile picks the movie from a release's files, going by what a person said if they did.
+func (s *Service) movieFile(ctx context.Context, m *Movie, list []adapter.File, title string) (adapter.File, string) {
+	if f, ok := release.Chosen(list, s.choices(ctx, m.ID)[title])[release.Ref{}]; ok {
+		return f, ""
+	}
+	return release.MainVideo(list, &m.Info)
+}

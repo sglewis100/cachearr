@@ -513,8 +513,8 @@ func (s *Service) prepare(ctx context.Context, t *tools, u *unit, services []int
 		u.judge = func(r adapter.Release) *candidate {
 			return &candidate{r: r, v: release.Judge(r, &m.Info, p, []string{"en"}), refs: []release.Ref{{}}}
 		}
-		u.match = func(list []adapter.File, _ string) map[release.Ref]adapter.File {
-			if f, why := release.MainVideo(list, &m.Info); why == "" {
+		u.match = func(list []adapter.File, title string) map[release.Ref]adapter.File {
+			if f, why := s.movieFile(ctx, m, list, title); why == "" {
 				return map[release.Ref]adapter.File{{}: f}
 			}
 			return nil
@@ -538,7 +538,7 @@ func (s *Service) prepare(ctx context.Context, t *tools, u *unit, services []int
 	if err != nil {
 		return err
 	}
-	series := s.series(x, all)
+	series := s.series(ctx, x, all)
 	u.judge = func(r adapter.Release) *candidate {
 		v, refs := series.Judge(r, p, []string{"en"})
 		return &candidate{r: r, v: v, refs: refs}

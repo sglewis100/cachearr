@@ -250,3 +250,24 @@ func TestSearchCarriesOn(t *testing.T) {
 		t.Error("what the first round found is gone:", rs, err)
 	}
 }
+
+// Many posts of the same don't push cached torrents off the list, and aren't called uncached.
+func TestUsenetLeavesRoomInTheList(t *testing.T) {
+	var list []fake.Release
+	for n := range keepListed + 10 {
+		list = append(list, fake.Release{Title: fmt.Sprintf("Open.Show.S01E01.2160p.WEB-DL.H265-P%d", n), Hash: fmt.Sprintf("%040x", n+1), Size: 3e9, Usenet: true})
+	}
+	list = append(list, fake.Release{Title: "Open.Show.S01.1080p.WEB-DL.H264-PACK", Hash: hash("a"), Size: 9e9})
+	h := newHome(t, list...)
+	h.provider("last", "50")
+	x := h.hunt(h.addShow("all").ID, 1, 0, "")
+	rs, err := h.ShowResults(t.Context(), x.ID, 1, 0)
+	if err != nil || len(rs) != keepListed/2+1 || !slices.ContainsFunc(rs, func(r ShowResult) bool { return strings.HasSuffix(r.Title, "-PACK") }) {
+		t.Fatal(len(rs), err)
+	}
+	if !slices.ContainsFunc(rs, func(r ShowResult) bool {
+		return r.Hash == "" && r.Untried == "Usenet via Decypharr" && r.Service == "" && r.Score > 0
+	}) {
+		t.Errorf("%+v", rs[0])
+	}
+}

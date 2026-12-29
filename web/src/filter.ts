@@ -84,7 +84,7 @@ export const waitingTitles = <R extends Asked>(list: R[], who: string) => {
 // Filtering what a search found.
 export type Pickable = { title: string; indexer: string; service: string; untried?: string; reason: string; covers?: string };
 export const anyRelease = { text: "", provider: "", state: "good", quality: "" };
-const lines = (title: string) => (/\b(2160p|4k|uhd)\b/i.test(title) ? "4k" : /\b1080[pi]\b/i.test(title) ? "1080p" : /\b720p\b/i.test(title) ? "720p" : "other");
+export const lines = (title: string) => (/\b(2160p|4k|uhd)\b/i.test(title) ? "4k" : /\b1080[pi]\b/i.test(title) ? "1080p" : /\b720p\b/i.test(title) ? "720p" : "other");
 const waiting = (r: Pickable) => r.untried?.split(" or ") ?? [];
 
 // Every debrid service that has one of the releases, or may have it.

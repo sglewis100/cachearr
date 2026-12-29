@@ -332,7 +332,7 @@ func (s *Service) matcher(ctx context.Context, t *titled) (*matcher, error) {
 		if m.seasons, err = s.episodes(ctx, t.id); err != nil {
 			return nil, err
 		}
-		m.series = s.series(m.show, m.seasons)
+		m.series = s.series(ctx, m.show, m.seasons)
 		m.series.Picked = true
 		m.runtime, id = m.show.Info.Runtime, m.show.Profile
 		for _, x := range m.seasons {

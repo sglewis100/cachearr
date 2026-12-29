@@ -27,6 +27,12 @@ What each part of Cachearr does, and the choices you have. To set it up, start w
 - **Plex** should have "Empty trash automatically after every scan" turned off, or Plex can drop titles while a mount is briefly down and add them again later as new, without your collections and custom posters. With it off, titles you remove keep a trash can in Plex until you choose Empty Trash for that library.
 - **Bazarr** reads a library only from Radarr and Sonarr, so Cachearr answers in their place, read-only, at `/radarr` and `/sonarr`. Add Bazarr in Services, and the Subtitles page shows what to enter. Bazarr needs to see the library folders at the same paths and be able to write there. It follows one Radarr and one Sonarr, so if yours follows real ones, run a second Bazarr. When a video is replaced by another release or removed, its subtitles go too, so that Bazarr finds matching ones. Turn that off in the Bazarr settings if you add your own.
 
+## Searching by hand
+
+Cachearr searches by itself, but you can also choose. **Search results**, on a movie, season or episode, lists what the last search found. **Interactive search** looks for whatever you type and shows everything your indexers return, including releases Cachearr would skip, with the reason. Choose one to see its files. For a show, you then say which episode each file is, which helps when a release is numbered differently or named badly. Cachearr fills in the ones it's sure of, and nothing is linked until you confirm.
+
+"Try this" adds the release to a debrid service that can't say in advance what it has. "Check this", for Usenet, gets the NZB file, which counts toward your daily limit.
+
 ## Requests
 
 People with the Limited role can search for titles and request them. Admins and people with the Full role approve or decline requests, with a reason if they like. Under Settings you can limit how many each person makes in a week, or approve everything automatically, and under Users you can choose differently for one person. "Approve all" on the Requests page answers everything that's waiting, or one person's requests.
@@ -38,6 +44,8 @@ Connect them under Services in Settings, then choose titles under Import. You ca
 ## Names and folders
 
 Under Naming in Settings you choose how folders and files are called, for movies and for shows. The usual names work in Plex, Emby, Jellyfin and Silo. You can pick another profile, build your own with a live preview, or copy the names your Sonarr and Radarr use. New files get the chosen names. For files you already have, Cachearr shows every old and new name and renames them only when you confirm. Only links are renamed, never what's in your debrid account.
+
+**Change title**, on the page of a movie or show, lets you choose another of the names TMDB has for it. Cachearr shows that name and searches for it first. The folder and files keep their names until you rename them under Naming.
 
 **Check folder**, on the page of a movie or show, compares its folder with what Cachearr has on record. It can add files that something else put there, and put back or let go of ones that were removed. It changes nothing until you confirm, and it never deletes a file that isn't a link.
 

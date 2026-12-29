@@ -252,7 +252,7 @@ func (s *Service) searchSeason(ctx context.Context, q showRequest, x *Show) (aga
 	if h.season == nil {
 		return false, nil, nil
 	}
-	h.series = s.series(x, all)
+	h.series = s.series(ctx, x, all)
 	h.series.Picked = h.q.Hash != ""
 	if q.Fix != "" {
 		if err := s.examine(ctx, q.Actor, q.ID, q.Season, q.Episode, q.Fix); err != nil {
@@ -333,7 +333,7 @@ func (s *Service) searchSeason(ctx context.Context, q showRequest, x *Show) (aga
 }
 
 // series describes a show the way release names are matched against it.
-func (s *Service) series(x *Show, all []*Season) *release.Series {
+func (s *Service) series(ctx context.Context, x *Show, all []*Season) *release.Series {
 	now := s.Now().Unix()
 	var slots []release.Slot
 	for _, season := range all {
@@ -341,7 +341,9 @@ func (s *Service) series(x *Show, all []*Season) *release.Series {
 			slots = append(slots, release.Slot{Ref: e.ref(), Date: e.Aired, Runtime: e.Runtime, Aired: e.AirAt != 0 && e.AirAt <= now, Title: e.Title})
 		}
 	}
-	return release.NewSeries(&x.Info, x.Kind, slots)
+	out := release.NewSeries(&x.Info, x.Kind, slots)
+	out.Matched = s.choices(ctx, x.ID)
+	return out
 }
 
 // settle records how a search ended, for every episode it was about.
@@ -679,12 +681,23 @@ func (x *Show) names() []string {
 	if x.Kind == "anime" && x.Info.Romaji != "" {
 		return []string{x.Info.Title, x.Info.Romaji}
 	}
+	if full := x.full(); len(full) > 0 {
+		return []string{full[0], x.Info.Title}
+	}
 	return []string{x.Info.Title}
+}
+
+// full are longer names, for a show that shares its title with another.
+func (x *Show) full() []string {
+	if len(x.Info.Namesakes) == 0 {
+		return nil
+	}
+	return release.FullNames(x.Info.Title, x.Info.Aliases)
 }
 
 // others are names to try when those don't find enough.
 func (x *Show) others() []string {
-	return slices.DeleteFunc(release.OtherNames(x.Info.Title, x.Info.Aliases), func(n string) bool {
+	return slices.DeleteFunc(append(x.full(), release.OtherNames(x.Info.Title, x.Info.Aliases)...), func(n string) bool {
 		return slices.ContainsFunc(x.names(), func(o string) bool { return release.Key(o) == release.Key(n) })
 	})
 }
@@ -1194,11 +1207,12 @@ func (h *hunt) save(ctx context.Context) error {
 		ShowResult
 		points string
 		at     int64
+		usenet bool
 	}
 	var all []row
 	for _, c := range list {
 		points, _ := json.Marshal(append([]release.Point{}, c.v.Points...))
-		x := row{ShowResult{Result: Result{Hash: c.r.Hash, Title: c.r.Title, Indexer: c.r.Indexer, Size: c.r.Size, Score: c.score, Reason: c.v.Rejected, Untried: names(c.untried)}, Covers: release.Label(c.refs)}, string(points), now}
+		x := row{ShowResult{Result: Result{Hash: c.r.Hash, Title: c.r.Title, Indexer: c.r.Indexer, Size: c.r.Size, Score: c.score, Reason: c.v.Rejected, Untried: c.waits(h.t)}, Covers: release.Label(c.refs)}, string(points), now, c.r.Usenet}
 		if c.service != nil && c.r.Hash != "" {
 			x.Service = c.service.Name
 		}
@@ -1215,6 +1229,7 @@ func (h *hunt) save(ctx context.Context) error {
 			if err := rows.Scan(&x.Hash, &x.Title, &x.Indexer, &x.Size, &x.Score, &x.points, &x.Service, &x.Reason, &x.Covers, &x.Untried, &x.at); err != nil {
 				return err
 			}
+			x.usenet = x.Hash == "" || release.IsNZB(x.Hash)
 			if !slices.ContainsFunc(all, func(o row) bool {
 				return x.Hash != "" && o.Hash == x.Hash || o.Title == x.Title && o.Indexer == x.Indexer && (x.Hash == "" || o.Hash == "")
 			}) {
@@ -1239,7 +1254,7 @@ func (h *hunt) save(ctx context.Context) error {
 	if _, err := tx.ExecContext(ctx, "DELETE FROM episode_results WHERE show_id=? AND season=? AND number=?", h.x.ID, h.season.Number, h.q.Episode); err != nil {
 		return err
 	}
-	for n, x := range all[:min(len(all), keepListed)] {
+	for n, x := range listed(all, func(x row) bool { return x.usenet }) {
 		if _, err := tx.ExecContext(ctx, "INSERT INTO episode_results(show_id,season,number,place,hash,title,indexer,size,score,points,service,reason,covers,untried,at) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM shows WHERE id=?)",
 			h.x.ID, h.season.Number, h.q.Episode, n, x.Hash, x.Title, x.Indexer, x.Size, x.Score, x.points, x.Service, x.Reason, x.Covers, x.Untried, x.at, h.x.ID); err != nil {
 			return err
@@ -1280,7 +1295,7 @@ func (s *Service) dressShow(ctx context.Context, x *Show) {
 		Studios  []string   `xml:"studio"`
 		TMDB     int        `xml:"tmdbid"`
 		IDs      []uniqueID `xml:"uniqueid"`
-	}{Title: i.Title, Original: i.Original, Year: i.Year, Plot: i.Overview, First: i.First, Status: i.Stage, Genres: i.Genres, Studios: i.Networks, TMDB: i.TMDB,
+	}{Title: cmp.Or(i.Listed, i.Title), Original: i.Original, Year: i.Year, Plot: i.Overview, First: i.First, Status: i.Stage, Genres: i.Genres, Studios: i.Networks, TMDB: i.TMDB,
 		IDs: []uniqueID{{"tmdb", true, fmt.Sprint(i.TMDB)}}}
 	if i.TVDB > 0 {
 		d.IDs = append(d.IDs, uniqueID{"tvdb", false, fmt.Sprint(i.TVDB)})

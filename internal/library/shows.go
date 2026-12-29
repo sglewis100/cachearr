@@ -99,6 +99,7 @@ type ShowDetails struct {
 	Seasons   []*Season `json:"seasons"`
 	Look      *Look     `json:"look"`   // for backups
 	Target    int       `json:"target"` // its profile's
+	Words     string    `json:"words"`  // the name to search for
 }
 
 const showColumns = "id,profile,kind,follow,keep,created_at,data,folder"
@@ -330,7 +331,7 @@ func (s *Service) ShowDetails(ctx context.Context, id string) (*ShowDetails, err
 	if err != nil {
 		return nil, err
 	}
-	d := &ShowDetails{Show: x}
+	d := &ShowDetails{Show: x, Words: x.names()[0]}
 	s.mu.Lock()
 	d.Searching = s.whole[id]
 	if l, ok := s.looks[id]; ok {
@@ -421,7 +422,7 @@ func (s *Service) SeasonResultsFor(ctx context.Context, id string, season, numbe
 	if err != nil {
 		return nil, err
 	}
-	series := s.series(x, all)
+	series := s.series(ctx, x, all)
 	return slices.DeleteFunc(list, func(r ShowResult) bool {
 		return !slices.Contains(series.Holds(r.Title), release.Ref{Season: season, Number: number})
 	}), nil
@@ -958,6 +959,9 @@ func (s *Service) renewShow(ctx context.Context, meta adapter.MetadataSource, id
 	if info == nil { // gone from TMDB: keep what's there
 		_, err := s.db.ExecContext(ctx, "UPDATE shows SET refreshed_at=? WHERE id=?", now, id)
 		return &News{gone: true}, err
+	}
+	if x.Info.Listed != "" {
+		retitle(&info.Title, &info.Listed, &info.Aliases, x.Info.Title)
 	}
 	before, err := s.episodes(ctx, id)
 	if err != nil {

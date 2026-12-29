@@ -49,6 +49,10 @@ func (c *client) SearchMovie(ctx context.Context, m *adapter.Movie, _ bool) ([]a
 	return c.search(ctx, fmt.Sprintf("%s %d", release.Words(m.Title), m.Year))
 }
 
+func (c *client) Search(ctx context.Context, words string, _, _ bool) ([]adapter.Release, error) {
+	return c.search(ctx, words)
+}
+
 func (c *client) SearchTV(ctx context.Context, words string, _ bool) ([]adapter.Release, error) {
 	return c.search(ctx, release.Words(words))
 }

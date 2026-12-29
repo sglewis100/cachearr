@@ -5,6 +5,8 @@ import { inOrder, type Entry } from "./filter";
 import { type Backup, BackupList, faults, FileState, Fix, type Coming, type Look, Looking, NextLook, OnItsWay, backupsFound } from "./health";
 import { Preview } from "./preview";
 import { CheckFolder } from "./folder";
+import { Interactive } from "./find";
+import { Retitle } from "./retitle";
 import { useRefresh } from "./refresh";
 import { Log, orders } from "./log";
 import { Added, can, Copied, date, Face, gb, Name, Points, Poster, Quality, Releases, SetupNote, tongue, type Result } from "./movies";
@@ -12,7 +14,7 @@ import { Ask } from "./requests";
 import { Check, Choice, Confirm, Dialog, Input, moment, Problem, useAction } from "./ui";
 import { outcome, tally, upcoming, counts } from "./words";
 
-export type Info = { tmdbId: number; title: string; originalTitle?: string; aliases?: string[]; year: number; first?: string; overview?: string; tagline?: string; runtime?: number; genres?: string[]; poster?: string; backdrop?: string; logo?: string; language?: string;
+export type Info = { tmdbId: number; title: string; listedTitle?: string; originalTitle?: string; aliases?: string[]; year: number; first?: string; overview?: string; tagline?: string; runtime?: number; genres?: string[]; poster?: string; backdrop?: string; logo?: string; language?: string;
   rating?: string; score?: number; votes?: number; stage?: string; networks?: string[]; creators?: string[]; cast?: { name: string; role?: string; photo?: string }[]; keywords?: string[] };
 type Found = Info & { id?: string };
 type Show = { id: string; profile: string; kind: "standard" | "daily" | "anime"; follow: boolean; keep: number; createdAt: number; info: Info };
@@ -20,11 +22,13 @@ export type Next = { season: number; number: number; title: string; airAt: numbe
 export type Listed = Show & { addedBy: string; ready: number; missing: number; specialsReady: number; specialsMissing: number; searching: number; specialsSearching: number; broken: number; better: number; unaired: number; working: boolean; next: Next | null; files: { service: string; resolution: number; score: number; count: number }[] };
 type Episode = { season: number; number: number; title: string; overview: string; aired: string; airAt: number; runtime: number; wanted: boolean; note: string; searchedAt: number; nextAt: number; status: "ready" | "missing" | "unaired" | "skipped" | "old"; better?: boolean; older: boolean; kept: boolean; copy: Copied | null; coming?: Coming; backups?: Backup[] };
 type Season = { number: number; note: string; progress: string; working: number; searchedAt: number; episodes: Episode[] };
-type Details = Show & { target: number; searching: boolean; seasons: Season[]; look: Look };
+type Details = Show & { words: string; target: number; searching: boolean; seasons: Season[]; look: Look };
 type Found1 = Result & { covers: string };
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 export const code = (e: { season: number; number: number }) => `S${String(e.season).padStart(2, "0")}E${String(e.number).padStart(2, "0")}`;
+// What to start an interactive search with. Sites number specials differently, so those go by their names.
+const wordsFor = (name: string, season: Season, number: number) => !season.number ? [name, season.episodes.find((e) => e.number === number)?.title].filter(Boolean).join(" ") : `${name} ${number ? code({ season: season.number, number }) : `S${String(season.number).padStart(2, "0")}`}`;
 const seasonName = (n: number) => (n ? `Season ${n}` : "Specials");
 
 export function Shows({ me, go }: { me: User; go: (p: string) => void }) {
@@ -117,11 +121,11 @@ function AddShow({ profile: start, pick, find = "", go, onClose }: { profile: st
 
 const marks: Record<Episode["status"], [string, string]> = { ready: ["Ready", "ok"], missing: ["Looking", "warning"], unaired: ["Not aired yet", "unknown"], skipped: ["Not wanted", "unknown"], old: ["Not kept", "unknown"] };
 
-type Shared = { show: string; keep: number; target: number; season: Season; manage: boolean; me: User; go: (p: string) => void; look: Look; reload: () => Promise<unknown> };
+type Shared = { show: string; title: string; words: string; seasons: Season[]; keep: number; target: number; season: Season; manage: boolean; me: User; go: (p: string) => void; look: Look; reload: () => Promise<unknown> };
 
 // The search button for a season (number 0) or an episode, with its progress and outcome beside it,
 // and what it found.
-function Search({ show, season, manage, look, reload, number, searchedAt, label, note, copy, coming, canSearch }: Shared & { number: number; searchedAt: number; label: string; note: string; copy?: Copied | null; coming?: Coming; canSearch: boolean }) {
+function Search({ show, title, words, seasons, season, manage, look, reload, number, searchedAt, label, note, copy, coming, canSearch }: Shared & { number: number; searchedAt: number; label: string; note: string; copy?: Copied | null; coming?: Coming; canSearch: boolean }) {
   const [asked, setAsked] = useState<{ before: number; hash: string; sent: boolean; fix?: boolean }>();
   const [open, setOpen] = useState(false);
   const [use, setUse] = useState<Found1>();
@@ -155,6 +159,7 @@ function Search({ show, season, manage, look, reload, number, searchedAt, label,
         <div role="status">{coming && !starting && !working ? <p><OnItsWay coming={coming} manage={manage} /></p> : progress}{!starting && !working && (!finished || mine?.working) && <Looking look={mine} />}</div>
         <div className="buttons">
           {searchedAt > 0 && <button aria-haspopup="dialog" onClick={() => setOpen(true)}>Search results</button>}
+          {manage && <Interactive kind="shows" id={show} title={`${title}, ${number ? code({ season: season.number, number }) : seasonName(season.number)}`} words={wordsFor(words, season, number)} seasons={seasons} reload={reload} />}
           {manage && number > 0 && copy && <button aria-haspopup="dialog" onClick={() => setViewing(true)}>Preview</button>}
           {manage && number > 0 && copy && <button aria-haspopup="dialog" disabled={busy} onClick={() => setFixing(true)}>Fix</button>}
         </div>
@@ -189,7 +194,7 @@ function SearchAll({ show, manage, reload, children }: { show: Details; manage: 
   return (
     <div className="search">
       <div className="search-line below">
-        <div className="buttons"><button disabled={act.busy || meta.busy || working || !!at} onClick={() => act.run(search)}>{working ? "Searching…" : "Search now"}</button>{meta.button(act.busy || working || !!at)}<CheckFolder kind="shows" id={show.id} title={show.info.title} disabled={act.busy || working || !!at} seasons={show.seasons} reload={reload} />{children}</div>
+        <div className="buttons"><button disabled={act.busy || meta.busy || working || !!at} onClick={() => act.run(search)}>{working ? "Searching…" : "Search now"}</button>{meta.button(act.busy || working || !!at)}<CheckFolder kind="shows" id={show.id} title={show.info.title} disabled={act.busy || working || !!at} seasons={show.seasons} reload={reload} /><Interactive kind="shows" id={show.id} title={show.info.title} words={show.words} seasons={show.seasons} reload={reload} />{children}</div>
         <div role="status">
           {meta.note}
           {working ? <p><span className="spinner" aria-hidden="true" />{at ? `${seasonName(at.number)}: ${at.progress || "Starting the search."}` : "Starting the search."}</p>
@@ -361,11 +366,11 @@ export function ShowPage({ id, me, go }: { id: string; me: User; go: (p: string)
             {keep !== undefined && keep !== s.keep && <div className="buttons"><button disabled={act.busy} onClick={async () => { if (extra > 0) setTrimming(extra); else if (await change({ keep })) setKeep(undefined); }}>Save</button><button onClick={() => setKeep(undefined)}>Cancel</button></div>}
             {act.error && <Problem>{act.error}</Problem>}
           </div>}
-          <SearchAll show={s} manage={manage} reload={reload}><button aria-haspopup="dialog" onClick={() => setHistory(true)}>History</button>{manage && <button onClick={() => setRemoving(true)}>Remove</button>}</SearchAll>
+          <SearchAll show={s} manage={manage} reload={reload}><button aria-haspopup="dialog" onClick={() => setHistory(true)}>History</button>{manage && <Retitle path={`/api/shows/${id}`} info={i} disabled={act.busy || s.searching} reload={reload} />}{manage && <button onClick={() => setRemoving(true)}>Remove</button>}</SearchAll>
         </div>
       </div>
       <section><div className="season-bar"><h2>Seasons</h2>{s.seasons.length > 1 && <Choice label="Seasons Sort" value={order} onChange={setOrder} options={orders} />}</div>
-        {s.seasons.length ? <ul className="seasons">{inOrder(s.seasons, order).map((x) => <SeasonBlock key={x.number} show={id} keep={s.keep} target={s.target} season={x} manage={manage} me={me} go={go} look={s.look} reload={reload} />)}</ul> : <p className="muted">TMDB doesn't list any episodes yet. Cachearr checks twice a day.</p>}
+        {s.seasons.length ? <ul className="seasons">{inOrder(s.seasons, order).map((x) => <SeasonBlock key={x.number} show={id} title={i.title} words={s.words} seasons={s.seasons} keep={s.keep} target={s.target} season={x} manage={manage} me={me} go={go} look={s.look} reload={reload} />)}</ul> : <p className="muted">TMDB doesn't list any episodes yet. Cachearr checks twice a day.</p>}
         <p className="help">Exact air times come from <a href="https://www.tvmaze.com" target="_blank" rel="noreferrer">TVmaze</a>.</p>
       </section>
       {!!i.cast?.length && <section><h2>Cast</h2><ul className="cast">{i.cast.map((p, n) => <li key={n}><Face photo={p.photo} /><span><strong>{p.name}</strong>{p.role && <span className="muted">{p.role}</span>}</span></li>)}</ul></section>}

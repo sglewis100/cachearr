@@ -1,0 +1,153 @@
+import { useEffect, useState } from "react";
+import { api, ApiError, message, type Point } from "./api";
+import { age, anyFind, clash, type Matched, sift, tooOld } from "./match";
+import { Check, Choice, Dialog, Input, Problem, useAction } from "./ui";
+import { gb, Points } from "./movies";
+
+type Row = { key: number; title: string; indexer: string; size: number; score: number; points: Point[]; service: string; untried?: string; reason: string; covers: string; state: "cached" | "untried" | "own" | "unchecked" | "uncached"; usenet: boolean; seeders: number; posted: number; current: boolean };
+type Opened = { key: number; title: string; where: string; added: boolean; files: Matched[] };
+type Find = { id: string; words: string; working: "" | "search" | "open" | "use"; progress: string; error: string; results: Row[]; opened: Opened | null; done: { linked: number; failed: { name: string; reason: string }[] } | null };
+type Season = { number: number; episodes: { number: number; title: string }[] };
+type Kind = "movies" | "shows";
+type Props = { kind: Kind; id: string; title: string; words: string; seasons?: Season[]; disabled?: boolean; reload: () => Promise<unknown> };
+
+const two = (n: number) => String(n).padStart(2, "0");
+const code = (season: number, list: number[]) => `S${two(season)}${list.map((n) => `E${two(n)}`).join("")}`;
+
+// A search where a person sees everything the indexers have, and says what each file is.
+export function Interactive(p: Props) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button aria-haspopup="dialog" disabled={p.disabled} onClick={() => setOpen(true)}>Interactive search</button>
+      {open && <Finder {...p} onClose={() => { setOpen(false); void p.reload(); }} />}
+    </>
+  );
+}
+
+function Finder({ kind, id, title, words: start, seasons = [], reload, onClose }: Props & { onClose: () => void }) {
+  const [words, setWords] = useState(start);
+  const [find, setFind] = useState<Find>();
+  const [lost, setLost] = useState("");
+  const [last, setLast] = useState<number>();
+  const act = useAction();
+  const base = `/api/${kind}/${id}/find`, working = find?.working ?? "";
+  // The search runs on the server, so this only follows along.
+  useEffect(() => {
+    if (!find || !working) return;
+    let off = false;
+    const t = setInterval(async () => {
+      try {
+        const f = await api<Find>("GET", `${base}/${find.id}`);
+        if (off) return;
+        setLost(""); setFind(f);
+        if (f.done) void reload();
+      } catch (e) { if (!off) { setLost(message(e)); if (e instanceof ApiError && e.status && e.status < 500) setFind({ ...find, working: "" }); } }
+    }, 1000);
+    return () => { off = true; clearInterval(t); };
+  }, [find?.id, working]);
+  const drop = (f?: Find) => { if (f) void api("DELETE", `${base}/${f.id}`).catch(() => undefined); };
+  const search = async () => { drop(find); setLast(undefined); setLost(""); setFind(await api<Find>("POST", base, { words })); };
+  const look = (r: Row) => act.run(async () => { setLast(r.key); setFind(await api<Find>("POST", `${base}/${find!.id}/open`, { key: r.key })); });
+  const close = () => { drop(find); onClose(); };
+  const status = <div role="status" className="progress">{working ? <p><span className="spinner" aria-hidden="true" />{find!.progress || "Working on it."}</p> : null}</div>;
+  const trouble = act.error || lost || (!working && find?.error);
+  if (find?.opened && !find.done) return (
+    <Dialog key="match" title="Match the Files" onClose={close} wide>
+      <Match {...{ kind, seasons }} opened={find.opened} busy={!!working || act.busy} onBack={() => setFind({ ...find, opened: null, error: "" })}
+        onUse={async (files, anyway) => setFind(await api<Find>("POST", `${base}/${find.id}/use`, { key: find.opened!.key, files, anyway }))} />
+      {status}{trouble && <Problem>{trouble}</Problem>}
+    </Dialog>
+  );
+  if (find?.done) return (
+    <Dialog key="done" title="Match the Files" onClose={close} wide>
+      <div role="status"><p><strong className={`status ${find.done.failed.length ? "warning" : "ok"}`}>{find.done.failed.length ? "Done, except for some files." : "Done."}</strong> {kind === "movies" ? "The movie is linked." : `Linked ${find.done.linked} ${find.done.linked === 1 ? "episode" : "episodes"}.`} Cachearr looks for backup copies by itself.</p></div>
+      {find.done.failed.length > 0 && <ul className="rows">{find.done.failed.map((x) => <li key={x.name}><strong>{x.name}</strong><span className="problem">{x.reason}</span></li>)}</ul>}
+      <div className="buttons"><button className="primary" onClick={close}>Close</button><button onClick={() => setFind({ ...find, done: null })}>Back to the results</button></div>
+    </Dialog>
+  );
+  return (
+    <Dialog key="find" title={`Interactive Search for ${title}`} onClose={close} read>
+      <form className="find-form" onSubmit={act.submit(search)}>
+        <Input label="Search for" value={words} onChange={setWords} error={act.fields.words} help="These words go to every indexer as they are. Nothing is added or changed until you choose a release and confirm its files." />
+        <button type="submit" className="primary" disabled={act.busy || !!working}>{working === "search" ? "Searching…" : "Search"}</button>
+      </form>
+      {status}
+      {trouble && <Problem>{trouble}</Problem>}
+      {find && working !== "search" && <List rows={find.results} busy={!!working || act.busy} pending={working === "open" ? last : undefined} onLook={look} />}
+    </Dialog>
+  );
+}
+
+const marks: Record<Row["state"], string> = { cached: "ok", untried: "warning", own: "accent", unchecked: "unknown", uncached: "error" };
+const where = (r: Row) => r.state === "cached" ? `Cached on ${r.service}` : r.state === "untried" ? `Not tried yet on ${r.untried}` : r.state === "own" ? "Usenet, not checked yet" : r.state === "unchecked" ? (r.usenet ? "Usenet, not looked up yet" : "Not checked yet") : "Not cached";
+const verbs: Record<Row["state"], string> = { cached: "See files", untried: "Try this", own: "Check this", unchecked: "Check this", uncached: "" };
+
+function List({ rows, busy, pending, onLook }: { rows: Row[]; busy: boolean; pending?: number; onLook: (r: Row) => void }) {
+  const [f, setF] = useState(anyFind);
+  const [most, setMost] = useState(50);
+  const set = (k: keyof typeof f) => (v: string) => { setF({ ...f, [k]: v }); setMost(50); };
+  const shown = sift(rows, f), now = Date.now() / 1000;
+  if (!rows.length) return <p className="muted">The indexers found nothing. Try fewer words, or another name.</p>;
+  return (
+    <div className="found-releases">
+      <div className="release-bar">
+        <Input label="Search these results" type="search" value={f.text} onChange={set("text")} />
+        <Choice label="Show" value={f.state} onChange={set("state")} options={[{ value: "", label: "Everything" }, { value: "cached", label: "Cached" }, { value: "untried", label: "Not tried yet" }, { value: "usenet", label: "Usenet" }, { value: "uncached", label: "Not cached" }]} />
+        <Choice label="Quality" value={f.quality} onChange={set("quality")} options={[{ value: "", label: "Any quality" }, { value: "4k", label: "4K" }, { value: "1080p", label: "1080p" }, { value: "720p", label: "720p" }, { value: "other", label: "Other" }]} />
+        <Choice label="Sort" value={f.order} onChange={set("order")} options={[{ value: "", label: "Best first" }, { value: "size", label: "Largest first" }, { value: "small", label: "Smallest first" }, { value: "new", label: "Newest first" }, { value: "name", label: "Name" }]} />
+      </div>
+      <p role="status" className="muted">{shown.length ? `${shown.length} of ${rows.length} ${rows.length === 1 ? "release" : "releases"}` : "No releases match."}</p>
+      {shown.length > 0 && <ul className="releases">{shown.slice(0, most).map((r) => (
+        <li key={r.key}>
+          <div>
+            <p className="release">{r.title}</p>
+            <p><span className={`status ${marks[r.state]}`}>{where(r)}</span></p>
+            <p className="muted">{[r.covers, gb(r.size), r.indexer, r.posted > 0 && `posted ${age(r.posted, now)} ago`, !r.usenet && r.seeders > 0 && `${r.seeders} ${r.seeders === 1 ? "seeder" : "seeders"}`].filter(Boolean).join(" · ")}</p>
+            {r.usenet && tooOld(r.posted, now) && <p className="muted">This post is very old, so parts of it may be gone.</p>}
+            {r.reason && <p className="muted">Cachearr by itself would skip this one: {r.reason}</p>}
+            {!r.reason && r.points.length > 0 && <details><summary>Why this score: {String(r.score).replace("-", "\u2212")}</summary><Points points={r.points} score={r.score} /></details>}
+          </div>
+          {pending === r.key ? <span className="muted"><span className="spinner" aria-hidden="true" />Looking…</span>
+            : <div className="find-side">{r.current && <span className="status ok">In use</span>}{verbs[r.state] && <button disabled={busy} aria-label={`${verbs[r.state]}: ${r.title}`} onClick={() => onLook(r)}>{verbs[r.state]}</button>}</div>}
+        </li>
+      ))}</ul>}
+      {shown.length > most && <button onClick={() => setMost(most + 100)}>Show more</button>}
+      <p className="help">“Try this” adds the release to that debrid service, because it can't say in advance what it has. “Check this” gets the post's NZB file, which counts toward your daily limit, and asks Decypharr whether it's complete.</p>
+    </div>
+  );
+}
+
+function Match({ kind, seasons, opened, busy, onBack, onUse }: { kind: Kind; seasons: Season[]; opened: Opened; busy: boolean; onBack: () => void; onUse: (files: Matched[], anyway: boolean) => Promise<void> }) {
+  const [files, setFiles] = useState(opened.files);
+  const act = useAction();
+  const change = (n: number, x: Partial<Matched>) => setFiles(files.map((f, i) => (i === n ? { ...f, ...x } : f)));
+  const taken = files.filter((f) => f.movie || f.episodes.length > 0), twice = clash(files), count = taken.reduce((n, f) => n + (f.movie ? 1 : f.episodes.length), 0);
+  const all = seasons.flatMap((s) => s.episodes.map((e) => ({ value: `${s.number}/${e.number}`, label: `${code(s.number, [e.number])}${e.title ? ` ${e.title}` : ""}` })));
+  const playing = act.fields.playing;
+  const use = (anyway: boolean) => act.run(() => onUse(taken, anyway));
+  return (
+    <>
+      <p className="release">{opened.title}</p>
+      <p>{opened.added ? `It's on ${opened.where} now.` : `It's cached on ${opened.where}.`} {kind === "movies" ? "Choose the file that is the movie." : "Check which episode each file is. Cachearr filled in those it's sure of."} Nothing is linked until you confirm, and current files stay until the new ones have been read successfully.</p>
+      <ul className="rows found match">{files.map((f, n) => {
+        const now = f.episodes.length ? `${f.season}/${f.episodes.join("+")}` : "";
+        const several = f.episodes.length > 1 ? [{ value: now, label: code(f.season, f.episodes) }] : [];
+        return (
+          <li key={f.name}><div className="found-file">
+            <strong>{f.name}</strong><span className="muted">{gb(f.size)}</span>
+            {kind === "movies" ? <Check label="This is the movie" checked={f.movie} onChange={(movie) => setFiles(files.map((x, i) => ({ ...x, movie: i === n && movie })))} />
+              : <Choice label="Episode" value={now} onChange={(v) => { const [s, e] = v.split("/"); change(n, v ? { season: Number(s), episodes: e!.split("+").map(Number) } : { episodes: [] }); }} options={[{ value: "", label: "Leave this file out" }, ...several, ...all]} />}
+          </div></li>
+        );
+      })}</ul>
+      {twice && <Problem>Two files are set to {twice}. Keep one, and leave the other out.</Problem>}
+      {playing && <Problem>{playing}</Problem>}
+      {(act.error || act.fields.files) && <Problem>{act.error || act.fields.files}</Problem>}
+      <div className="buttons">
+        <button className="primary" disabled={busy || act.busy || !count || !!twice} onClick={() => void use(!!playing)}>{playing ? "Replace it anyway" : kind === "movies" ? "Link this file" : count ? `Link ${count} ${count === 1 ? "episode" : "episodes"}` : "Link the episodes"}</button>
+        <button disabled={busy} onClick={onBack}>Back to the results</button>
+      </div>
+    </>
+  );
+}

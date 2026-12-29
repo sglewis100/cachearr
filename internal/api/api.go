@@ -237,6 +237,28 @@ func (s *Server) routes() []route {
 		{"POST", "/api/shows/{id}/refresh", auth.ManageLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
 			return s.Library.RefreshShow(r.Context(), r.user.Username, r.PathValue("id"))
 		}},
+		{"POST", "/api/movies/{id}/find", auth.ManageLibrary, s.find("movies")},
+		{"GET", "/api/movies/{id}/find/{find}", auth.ManageLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
+			return s.Library.SeeFind("movies", r.PathValue("id"), r.PathValue("find"))
+		}},
+		{"DELETE", "/api/movies/{id}/find/{find}", auth.ManageLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
+			s.Library.EndFind("movies", r.PathValue("id"), r.PathValue("find"))
+			return done{true}, nil
+		}},
+		{"POST", "/api/movies/{id}/find/{find}/open", auth.ManageLibrary, s.openFind("movies")},
+		{"POST", "/api/movies/{id}/find/{find}/use", auth.ManageLibrary, s.useFind("movies")},
+		{"POST", "/api/shows/{id}/find", auth.ManageLibrary, s.find("shows")},
+		{"GET", "/api/shows/{id}/find/{find}", auth.ManageLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
+			return s.Library.SeeFind("shows", r.PathValue("id"), r.PathValue("find"))
+		}},
+		{"DELETE", "/api/shows/{id}/find/{find}", auth.ManageLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
+			s.Library.EndFind("shows", r.PathValue("id"), r.PathValue("find"))
+			return done{true}, nil
+		}},
+		{"POST", "/api/shows/{id}/find/{find}/open", auth.ManageLibrary, s.openFind("shows")},
+		{"POST", "/api/shows/{id}/find/{find}/use", auth.ManageLibrary, s.useFind("shows")},
+		{"PUT", "/api/movies/{id}/title", auth.ManageLibrary, s.chooseTitle("movies")},
+		{"PUT", "/api/shows/{id}/title", auth.ManageLibrary, s.chooseTitle("shows")},
 		{"GET", "/api/movies/{id}/folder", auth.ManageLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
 			return s.Library.CheckFolder(r.Context(), "movies", r.PathValue("id"))
 		}},
@@ -1282,4 +1304,51 @@ func (s *Server) web(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.ServeContent(w, r, name, time.Time{}, strings.NewReader(string(b)))
+}
+
+// find starts an interactive search. The next two choose a release from it, and what its files are.
+func (s *Server) find(kind string) handler {
+	return func(_ http.ResponseWriter, r *request) (any, error) {
+		b, err := read[struct {
+			Words string `json:"words"`
+		}](r)
+		if err != nil {
+			return nil, err
+		}
+		return s.Library.StartFind(r.Context(), kind, r.PathValue("id"), b.Words)
+	}
+}
+
+func (s *Server) openFind(kind string) handler {
+	return func(_ http.ResponseWriter, r *request) (any, error) {
+		b, err := read[struct {
+			Key int `json:"key"`
+		}](r)
+		if err != nil {
+			return nil, err
+		}
+		return s.Library.OpenFind(r.Context(), kind, r.PathValue("id"), r.PathValue("find"), b.Key)
+	}
+}
+
+func (s *Server) useFind(kind string) handler {
+	return func(_ http.ResponseWriter, r *request) (any, error) {
+		b, err := read[library.UseFind](r)
+		if err != nil {
+			return nil, err
+		}
+		return s.Library.UseFind(r.Context(), r.user.Username, kind, r.PathValue("id"), r.PathValue("find"), b)
+	}
+}
+
+func (s *Server) chooseTitle(kind string) handler {
+	return func(_ http.ResponseWriter, r *request) (any, error) {
+		b, err := read[struct {
+			Title string `json:"title"`
+		}](r)
+		if err != nil {
+			return nil, err
+		}
+		return done{true}, s.Library.ChooseTitle(r.Context(), r.user.Username, kind, r.PathValue("id"), b.Title)
+	}
 }

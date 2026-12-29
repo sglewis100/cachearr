@@ -8,11 +8,24 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 )
 
 // Words keeps only the words of a title, which indexers handle best.
 func Words(s string) string {
 	return strings.Join(strings.FieldsFunc(strings.NewReplacer("'", "", "’", "", "&", " ").Replace(s), func(r rune) bool { return strings.ContainsRune(" :;,.!?-–—/\\()[]\"*", r) }), " ")
+}
+
+// When reads the first date an indexer gave that makes sense, or returns 0.
+func When(dates ...string) int64 {
+	for _, d := range dates {
+		for _, layout := range []string{time.RFC3339, time.RFC1123Z, time.RFC1123, "2006-01-02T15:04:05"} {
+			if t, err := time.Parse(layout, strings.TrimSpace(d)); err == nil && t.Year() > 1995 {
+				return t.Unix()
+			}
+		}
+	}
+	return 0
 }
 
 // Source identifies a Usenet result. It's hashed, because an indexer's id can contain a key.

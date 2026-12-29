@@ -40,6 +40,7 @@ type item struct {
 	Title string `xml:"title"`
 	Link  string `xml:"link"`
 	GUID  string `xml:"guid"`
+	Date  string `xml:"pubDate"`
 	Size  int64  `xml:"size"`
 	Attrs []attr `xml:"attr"`
 }
@@ -132,6 +133,14 @@ func (h *client) SearchMovie(ctx context.Context, m *adapter.Movie, usenet bool)
 	return h.search(ctx, fmt.Sprintf("%s %d", release.Words(m.Title), m.Year), "2000", usenet)
 }
 
+func (h *client) Search(ctx context.Context, words string, movies, usenet bool) ([]adapter.Release, error) {
+	category := "5000"
+	if movies {
+		category = "2000"
+	}
+	return h.search(ctx, words, category, usenet)
+}
+
 func (h *client) SearchTV(ctx context.Context, words string, usenet bool) ([]adapter.Release, error) {
 	return h.search(ctx, release.Words(words), "5000", usenet)
 }
@@ -159,7 +168,7 @@ func (h *client) search(ctx context.Context, words, category string, usenet bool
 		if i.Title == "" {
 			continue
 		}
-		x := adapter.Release{Title: i.Title, Hash: release.Hash(i.get("infohash")), Link: i.get("magneturl"), Indexer: i.get("hydraIndexerName"), Size: i.Size, Seeders: i.number("seeders"), TMDB: i.number("tmdbid"), IMDB: i.number("imdb"), TVDB: i.number("tvdbid")}
+		x := adapter.Release{Title: i.Title, Hash: release.Hash(i.get("infohash")), Link: i.get("magneturl"), Indexer: i.get("hydraIndexerName"), Size: i.Size, Seeders: i.number("seeders"), TMDB: i.number("tmdbid"), IMDB: i.number("imdb"), TVDB: i.number("tvdbid"), Posted: release.When(i.Date)}
 		if x.Link == "" {
 			x.Link = i.Link
 		}
@@ -178,7 +187,7 @@ func (h *client) search(ctx context.Context, words, category string, usenet bool
 				continue
 			}
 			from := i.get("hydraIndexerName")
-			out = append(out, adapter.Release{Title: i.Title, Link: i.Link, Indexer: from, Size: i.Size, TMDB: i.number("tmdbid"), IMDB: i.number("imdb"), TVDB: i.number("tvdbid"), Usenet: true, Source: release.Source(from, i.GUID, i.Title, i.Size)})
+			out = append(out, adapter.Release{Title: i.Title, Link: i.Link, Indexer: from, Size: i.Size, TMDB: i.number("tmdbid"), IMDB: i.number("imdb"), TVDB: i.number("tvdbid"), Posted: release.When(i.get("usenetdate"), i.Date), Usenet: true, Source: release.Source(from, i.GUID, i.Title, i.Size)})
 		}
 	}
 	if len(out) == 0 && failure != nil {

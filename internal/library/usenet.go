@@ -123,7 +123,7 @@ func (s *Service) fetchOwn(ctx context.Context, t *tools, mount adapter.UsenetMo
 	if err != nil {
 		return err
 	}
-	if no, bad := avoid[c.r.Hash]; bad { // another indexer has the same one
+	if no, bad := avoid[c.r.Hash]; bad && !t.chosen { // another indexer has the same one
 		c.nofile = no.why
 		return &adapter.Refused{Message: no.why, Limit: true}
 	}

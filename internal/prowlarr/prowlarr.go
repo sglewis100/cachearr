@@ -101,6 +101,14 @@ func (p *client) SearchMovie(ctx context.Context, m *adapter.Movie, usenet bool)
 	return p.search(ctx, fmt.Sprintf("%s %d", release.Words(m.Title), m.Year), "2000", usenet)
 }
 
+func (p *client) Search(ctx context.Context, words string, movies, usenet bool) ([]adapter.Release, error) {
+	category := "5000"
+	if movies {
+		category = "2000"
+	}
+	return p.search(ctx, words, category, usenet)
+}
+
 func (p *client) SearchTV(ctx context.Context, words string, usenet bool) ([]adapter.Release, error) {
 	return p.search(ctx, release.Words(words), "5000", usenet)
 }
@@ -126,6 +134,7 @@ func (p *client) search(ctx context.Context, words, category string, usenet bool
 		TMDB     int    `json:"tmdbId"`
 		IMDB     int    `json:"imdbId"`
 		TVDB     int    `json:"tvdbId"`
+		Posted   string `json:"publishDate"`
 	}
 	q := url.Values{"query": {words}, "type": {"search"}, "categories": {category}, "limit": {"500"}}
 	if err := p.slow.Need(p.slow.JSON(ctx, "GET", "/api/v1/search?"+q.Encode(), nil, &all)); err != nil {
@@ -134,12 +143,12 @@ func (p *client) search(ctx context.Context, words, category string, usenet bool
 	out := []adapter.Release{}
 	for _, r := range all {
 		if r.Protocol == "usenet" && usenet && r.Title != "" && r.Download != "" {
-			out = append(out, adapter.Release{Title: r.Title, Link: r.Download, Indexer: r.Indexer, Size: r.Size, TMDB: r.TMDB, IMDB: r.IMDB, TVDB: r.TVDB, Usenet: true, Source: release.Source(r.Indexer, r.GUID, r.Title, r.Size)})
+			out = append(out, adapter.Release{Title: r.Title, Link: r.Download, Indexer: r.Indexer, Size: r.Size, TMDB: r.TMDB, IMDB: r.IMDB, TVDB: r.TVDB, Posted: release.When(r.Posted), Usenet: true, Source: release.Source(r.Indexer, r.GUID, r.Title, r.Size)})
 		}
 		if r.Protocol != "torrent" || r.Title == "" {
 			continue
 		}
-		x := adapter.Release{Title: r.Title, Hash: release.Hash(r.Hash), Link: r.Magnet, Indexer: r.Indexer, Size: r.Size, Seeders: r.Seeders, TMDB: r.TMDB, IMDB: r.IMDB, TVDB: r.TVDB}
+		x := adapter.Release{Title: r.Title, Hash: release.Hash(r.Hash), Link: r.Magnet, Indexer: r.Indexer, Size: r.Size, Seeders: r.Seeders, TMDB: r.TMDB, IMDB: r.IMDB, TVDB: r.TVDB, Posted: release.When(r.Posted)}
 		if x.Link == "" {
 			x.Link = r.Download
 		}

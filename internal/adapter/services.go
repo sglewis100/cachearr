@@ -13,6 +13,7 @@ type Movie struct {
 	TMDB     int      `json:"tmdbId"`
 	IMDB     string   `json:"imdbId,omitempty"`
 	Title    string   `json:"title"`
+	Listed   string   `json:"listedTitle,omitempty"` // TMDB\'s own title, if a person chose another
 	Original string   `json:"originalTitle,omitempty"`
 	Language string   `json:"language,omitempty"` // original language, as in "en"
 	Aliases  []string `json:"aliases,omitempty"`
@@ -58,6 +59,7 @@ type Show struct {
 	TVDB      int      `json:"tvdbId,omitempty"`
 	IMDB      string   `json:"imdbId,omitempty"`
 	Title     string   `json:"title"`
+	Listed    string   `json:"listedTitle,omitempty"` // TMDB\'s own title, if a person chose another
 	Original  string   `json:"originalTitle,omitempty"`
 	Romaji    string   `json:"romaji,omitempty"` // a Japanese title in Latin letters, which anime releases use
 	Language  string   `json:"language,omitempty"`
@@ -145,6 +147,7 @@ type Release struct {
 	Indexer string
 	Size    int64
 	Seeders int
+	Posted  int64 // when it was posted, or 0
 	TMDB    int
 	IMDB    int
 	TVDB    int
@@ -157,6 +160,8 @@ type IndexerService interface {
 	SearchMovie(ctx context.Context, m *Movie, usenet bool) ([]Release, error)
 	// SearchTV looks for the words among TV releases.
 	SearchTV(ctx context.Context, words string, usenet bool) ([]Release, error)
+	// Search looks for the words as they are, among movies or TV releases.
+	Search(ctx context.Context, words string, movies, usenet bool) ([]Release, error)
 	// Resolve fills in the hash of a release that came without one.
 	Resolve(ctx context.Context, r *Release) error
 	// NZB downloads the file that describes a Usenet release. Indexers limit how often that can be done.

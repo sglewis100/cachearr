@@ -7,6 +7,30 @@ import (
 
 const otherNames = 3
 
+// FullNames are longer names that tell a title from others called the same, best first: a search for
+// "Star Trek" finds every such show, and the animated one gets lost among them.
+func FullNames(title string, aliases []string) []string {
+	var out []string
+	seen := map[string]bool{}
+	plain := func(s string) string { return strings.ToLower(Words(s)) }
+	for _, a := range aliases {
+		k := Key(a)
+		foreign := strings.ContainsFunc(a, func(r rune) bool { return r > 127 && r != '’' && r != '–' && r != '—' })
+		if !foreign && !seen[k] && plain(title) != "" && strings.HasPrefix(plain(a), plain(title)+" ") {
+			seen[k] = true
+			out = append(out, a)
+		}
+	}
+	rank := func(a string) int { // releases mostly use the name that ends like this
+		if strings.HasSuffix(plain(a), " series") {
+			return 0
+		}
+		return len(a)
+	}
+	slices.SortStableFunc(out, func(a, b string) int { return rank(a) - rank(b) })
+	return out[:min(len(out), 2)]
+}
+
 // OtherNames picks the names worth searching for when the title itself didn't find enough, best first.
 // Sites often shorten a long title, as in "Law and Order SVU". Most other names are translations,
 // which share few words with the title. A longer name isn't worth a search, as the title finds it too.

@@ -24,3 +24,13 @@ func TestOtherNames(t *testing.T) {
 		}
 	}
 }
+
+func TestFullNames(t *testing.T) {
+	aliases := []string{"星际旅行：动画系列", "Star Trek - Die Abenteuer des Raumschiff Enterprise", "Star Trek: The Animated Adventures", "The Animated Adventures of Gene Roddenberry's Star Trek", "Star Trek: The Animated Series", "Star Trek TAS"}
+	if got := FullNames("Star Trek", aliases); !slices.Equal(got, []string{"Star Trek: The Animated Series", "Star Trek TAS"}) {
+		t.Error(got)
+	}
+	if got := FullNames("Andor", []string{"Star Wars: Andor", "Andor"}); len(got) != 0 {
+		t.Error(got)
+	}
+}

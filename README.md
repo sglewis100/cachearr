@@ -114,7 +114,7 @@ Choose **Movies**, then **Add movie**. Add one or several, then close the window
 
 <img src="docs/images/movie.webp" alt="A movie's page, with its details, the file in use, its backup copy and the Score Facts label">
 
-**Prefer another release?** Choose it yourself. Only ones that can play now are offered first.
+**Prefer another release?** Choose it yourself. Only ones that can play now are offered first. With **Interactive search** you can type your own words, see everything your indexers have, and say which episode each file is.
 
 <img src="docs/images/results.webp" alt="Search results for a movie, each with its points, size and the service that has it cached">
 

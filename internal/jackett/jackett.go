@@ -62,6 +62,14 @@ func (j *client) SearchMovie(ctx context.Context, m *adapter.Movie, _ bool) ([]a
 	return j.search(ctx, fmt.Sprintf("%s %d", release.Words(m.Title), m.Year), "2000")
 }
 
+func (j *client) Search(ctx context.Context, words string, movies, _ bool) ([]adapter.Release, error) {
+	category := "5000"
+	if movies {
+		category = "2000"
+	}
+	return j.search(ctx, words, category)
+}
+
 func (j *client) SearchTV(ctx context.Context, words string, _ bool) ([]adapter.Release, error) {
 	return j.search(ctx, release.Words(words), "5000")
 }
@@ -72,9 +80,9 @@ func (j *client) search(ctx context.Context, words, category string) ([]adapter.
 			Status int // 2 when it worked
 		}
 		Results []struct {
-			Title, Tracker, InfoHash, MagnetURI, Link string
-			Size                                      int64
-			Seeders, IMDB, TMDB, TVDBID               *int
+			Title, Tracker, InfoHash, MagnetURI, Link, PublishDate string
+			Size                                                   int64
+			Seeders, IMDB, TMDB, TVDBID                            *int
 		}
 	}
 	s := j.c.Slow()
@@ -99,7 +107,7 @@ func (j *client) search(ctx context.Context, words, category string) ([]adapter.
 		if r.Title == "" {
 			continue
 		}
-		x := adapter.Release{Title: r.Title, Hash: release.Hash(r.InfoHash), Link: r.MagnetURI, Indexer: r.Tracker, Size: r.Size, Seeders: n(r.Seeders), TMDB: n(r.TMDB), IMDB: n(r.IMDB), TVDB: n(r.TVDBID)}
+		x := adapter.Release{Title: r.Title, Hash: release.Hash(r.InfoHash), Link: r.MagnetURI, Indexer: r.Tracker, Size: r.Size, Seeders: n(r.Seeders), TMDB: n(r.TMDB), IMDB: n(r.IMDB), TVDB: n(r.TVDBID), Posted: release.When(r.PublishDate)}
 		if x.Link == "" {
 			x.Link = r.Link
 		}

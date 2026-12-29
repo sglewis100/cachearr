@@ -16,6 +16,7 @@ type deed struct{ kind, say, path string }
 var deeds = map[string]deed{
 	"movie.added":           {"added", "added {s}", "/movies/"},
 	"movie.removed":         {"removed", "removed {s}", "/movies"},
+	"movie.retitled":        {"changed", "changed the title of {s} to {d}", "/movies/"},
 	"movie.profile_changed": {"changed", "changed the quality of {s} to {d}", "/movies/"},
 	"movie.reported":        {"changed", "reported the file of {s} as wrong", "/movies/"},
 	"show.added":            {"added", "added {s}", "/shows/"},

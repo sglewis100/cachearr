@@ -38,6 +38,7 @@ type Release struct {
 	Never    bool   // added, but never appears in the mount
 	Broken   bool   // appears, but isn't a video
 	Usenet   bool   // offered by a Usenet indexer, and cached on TorBox if Cached says so
+	Posted   string // when, as RFC 3339
 	Why      string // why Decypharr can't get it ready, if not Own
 	Own      bool   // complete at the person's own Usenet provider
 }
@@ -313,7 +314,7 @@ func (w *World) Handler() http.Handler {
 			if tv && slices.ContainsFunc(words, func(s string) bool { return !slices.Contains(has, s) }) {
 				continue
 			}
-			e := obj{"title": x.Title, "size": x.Size, "indexer": "Fake indexer", "protocol": "torrent", "guid": fmt.Sprint("http://indexer/", x.Title), "seeders": 100 - n, "downloadUrl": fmt.Sprintf("http://%s/1/download?apikey=good&link=%d", r.Host, n)}
+			e := obj{"title": x.Title, "size": x.Size, "indexer": "Fake indexer", "protocol": "torrent", "guid": fmt.Sprint("http://indexer/", x.Title), "seeders": 100 - n, "publishDate": x.Posted, "downloadUrl": fmt.Sprintf("http://%s/1/download?apikey=good&link=%d", r.Host, n)}
 			if x.Usenet {
 				e["protocol"] = "usenet"
 				delete(e, "seeders")

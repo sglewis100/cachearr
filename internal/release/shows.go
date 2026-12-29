@@ -39,6 +39,8 @@ type Series struct {
 	Slots []Slot
 	// Picked means a person chose the release, so its numbers are taken at their word.
 	Picked bool
+	// Matched is what a person said about the files of releases, by their titles.
+	Matched map[string]map[Ref]adapter.File
 }
 
 func NewSeries(show *adapter.Show, kind string, slots []Slot) *Series {
@@ -325,7 +327,11 @@ func (s *Series) named(i Info, sameID bool) (why string, unsure bool) {
 	switch {
 	// The year or country is part of its own title. In brackets it splits off, so there the whole must match.
 	case mine[Key(title)] || noYear == title && hit(Info{Title: title}):
-		longer := len(Key(title)) > len(Key(s.Title)) && strings.HasPrefix(Key(title), Key(s.Title)) // as in "Show: The Miniseries"
+		shared := s.Title
+		if s.Listed != "" { // a person chose another name, but this is the one they have in common
+			shared = s.Listed
+		}
+		longer := len(Key(title)) > len(Key(shared)) && strings.HasPrefix(Key(title), Key(shared)) // as in "Show: The Miniseries"
 		if short == title && len(s.Namesakes) > 0 && !sameID && !longer {
 			return "", true
 		}
@@ -457,6 +463,9 @@ func or0(n, def int) int {
 
 // Files finds the video file for each episode in a release.
 func (s *Series) Files(files []adapter.File, title string) map[Ref]adapter.File {
+	if said := Chosen(files, s.Matched[title]); len(said) > 0 {
+		return said
+	}
 	_, whole := s.parse(title)
 	out := map[Ref]adapter.File{}
 	var videos []adapter.File
@@ -645,7 +654,7 @@ func titleKey(t string) string {
 // byTitle goes by the episode's title in a name where it has one that's exactly one episode's, because
 // that's surer than its number. Without that, it returns the episodes it was given.
 func (s *Series) byTitle(name string, n Numbers, refs []Ref) (_ []Ref, sure bool) {
-	if s.Kind != "standard" || s.Picked || len(refs) > 1 || len(n.Seasons) > 0 || n.Whole || n.Date != "" || len(n.Episodes) > 0 && n.Season == 0 || len(refs) == 1 && refs[0].Season == 0 {
+	if s.Kind != "standard" || len(refs) > 1 || len(n.Seasons) > 0 || n.Whole || n.Date != "" || len(n.Episodes) > 0 && n.Season == 0 || len(refs) == 1 && refs[0].Season == 0 {
 		return refs, false
 	}
 	_, flat := tidy(name)

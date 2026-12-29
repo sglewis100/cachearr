@@ -68,6 +68,7 @@ export const guides: Record<string, Guide> = {
     steps: [
       "You need an account with a Usenet provider, and a Usenet indexer in Prowlarr or NZBHydra2.",
       "In Decypharr, open Settings, then **Usenet**, and enter your provider's server, port, username, password and number of connections. Leave a few connections free if you use the provider elsewhere too. Turn on **SSL** and use the provider's SSL port, usually 563. Without it, your password is sent unprotected.",
+      "On the same page, set **NZB Import Availability Sample %** to 10. Decypharr then checks more of each post before accepting it, so fewer old or removed posts get through. The usual 1 misses many of them.",
       "Restart Decypharr, then add this service in Cachearr with Decypharr's address and API token.",
       "The mount folder is the one that contains `nzbs`, such as `/mounts/torbox` if it's the same Decypharr.",
     ],

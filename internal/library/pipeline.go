@@ -1,6 +1,7 @@
 package library
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"encoding/xml"
@@ -24,9 +25,9 @@ import (
 )
 
 const (
-	tries      = 3  // cached releases to try in one search
-	betterBy   = 10 // points a new release must gain before it replaces a working one
-	keepListed = 100
+	tries      = 3   // cached releases to try in one search
+	betterBy   = 10  // points a new release must gain before it replaces a working one
+	keepListed = 100 // results to keep, and half as many from Usenet, where the same is often posted many times
 )
 
 type candidate struct {
@@ -47,6 +48,7 @@ type candidate struct {
 	looked  bool                   // whether a mount was asked if it has it
 	have    bool                   // it does
 	last    bool                   // only for when nothing cached will do
+	files   []adapter.File         // as the service's cache lists them
 	nofile  string                 // why its file couldn't be downloaded
 }
 
@@ -59,6 +61,7 @@ type tools struct {
 	blind    []integrations.Ready // those that can't
 	wanted   string               // the episodes being looked for, for releases set aside for some episodes only
 	failure  error                // why none of the first kind could be asked
+	chosen   bool                 // a person chose the release, whatever happened to it before
 	pick     string               // the hash of the one release a person asked for
 	grabbed  int                  // NZB files downloaded so far
 	own      *integrations.Ready  // the person's own Usenet provider
@@ -249,8 +252,8 @@ func (s *Service) run(ctx context.Context, m *Movie, q request) error {
 		if len(fresh) > 0 {
 			s.note(ctx, m.ID, "Checking what's cached.")
 		}
-		if err := s.checkCache(ctx, t, fresh, func(_ *candidate, files []adapter.File) string {
-			_, why := release.MainVideo(files, &m.Info)
+		if err := s.checkCache(ctx, t, fresh, func(c *candidate, files []adapter.File) string {
+			_, why := s.movieFile(ctx, m, files, c.r.Title)
 			return why
 		}); err != nil {
 			return err
@@ -272,7 +275,7 @@ func (s *Service) run(ctx context.Context, m *Movie, q request) error {
 		return err
 	}
 	defer func() { // saved last, so it includes why any attempt failed
-		if err := s.saveResults(context.WithoutCancel(ctx), m.ID, list); err != nil {
+		if err := s.saveResults(context.WithoutCancel(ctx), t, m.ID, list); err != nil {
 			s.log.Error("could not save search results", "error", err)
 		}
 	}()
@@ -621,6 +624,9 @@ func (s *Service) checkCache(ctx context.Context, t *tools, list []*candidate, f
 	}
 	mark := func(c *candidate, d *integrations.Ready, x adapter.Cached, avoid map[string]avoided) {
 		c.size = max(c.size, x.Size)
+		if len(x.Files) > 0 {
+			c.files = x.Files
+		}
 		no, bad := avoid[c.r.Hash]
 		if bad && no.forever {
 			why[c] = no.why
@@ -815,7 +821,37 @@ func sortCandidates(list []*candidate) {
 	})
 }
 
-func (s *Service) saveResults(ctx context.Context, id string, list []*candidate) error {
+func listed[T any](list []T, usenet func(T) bool) (out []T) {
+	torrents, posts := 0, 0
+	for _, x := range list {
+		n, most := &torrents, keepListed
+		if usenet(x) {
+			n, most = &posts, keepListed/2
+		}
+		if *n++; *n <= most {
+			out = append(out, x)
+		}
+	}
+	return
+}
+
+// waits says where a release may still turn out to be, or "".
+func (c *candidate) waits(t *tools) string {
+	switch {
+	case c.v.Rejected != "" || c.r.Hash != "" && c.service != nil:
+	case t.own != nil && c.service == t.own:
+		return t.own.Name
+	case c.unasked:
+		for n := range t.debrids {
+			if t.usenetFor(&t.debrids[n]) != nil {
+				return t.debrids[n].Name
+			}
+		}
+	}
+	return names(c.untried)
+}
+
+func (s *Service) saveResults(ctx context.Context, t *tools, id string, list []*candidate) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -824,14 +860,14 @@ func (s *Service) saveResults(ctx context.Context, id string, list []*candidate)
 	if _, err := tx.ExecContext(ctx, "DELETE FROM results WHERE movie_id=?", id); err != nil {
 		return err
 	}
-	for n, c := range list[:min(len(list), keepListed)] {
+	for n, c := range listed(list, func(c *candidate) bool { return c.r.Usenet }) {
 		points, _ := json.Marshal(append([]release.Point{}, c.v.Points...))
 		service := ""
 		if c.service != nil && c.r.Hash != "" {
 			service = c.service.Name
 		}
 		if _, err := tx.ExecContext(ctx, "INSERT INTO results(movie_id,place,hash,title,indexer,size,score,points,service,reason,untried) SELECT ?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM movies WHERE id=?)",
-			id, n, c.r.Hash, c.r.Title, c.r.Indexer, c.r.Size, c.score, string(points), service, c.v.Rejected, names(c.untried), id); err != nil {
+			id, n, c.r.Hash, c.r.Title, c.r.Indexer, c.r.Size, c.score, string(points), service, c.v.Rejected, c.waits(t), id); err != nil {
 			return err
 		}
 	}
@@ -848,7 +884,7 @@ func (s *Service) take(ctx context.Context, t *tools, m *Movie, c *candidate, q 
 	if err != nil {
 		return err
 	}
-	f, why := release.MainVideo(list, &m.Info)
+	f, why := s.movieFile(ctx, m, list, c.r.Title)
 	if why != "" {
 		return &adapter.Refused{Message: why}
 	}
@@ -1148,7 +1184,7 @@ func nfo(m adapter.Movie) []byte {
 		Genres   []string   `xml:"genre"`
 		TMDB     int        `xml:"tmdbid"`
 		IDs      []uniqueID `xml:"uniqueid"`
-	}{Title: m.Title, Original: m.Original, Year: m.Year, Plot: m.Overview, Runtime: m.Runtime, Released: m.Cinema, Genres: m.Genres, TMDB: m.TMDB,
+	}{Title: cmp.Or(m.Listed, m.Title), Original: m.Original, Year: m.Year, Plot: m.Overview, Runtime: m.Runtime, Released: m.Cinema, Genres: m.Genres, TMDB: m.TMDB,
 		IDs: []uniqueID{{"tmdb", true, fmt.Sprint(m.TMDB)}}}
 	if m.IMDB != "" {
 		x.IDs = append(x.IDs, uniqueID{"imdb", false, m.IMDB})
@@ -1275,6 +1311,9 @@ func (s *Service) renew(ctx context.Context, meta adapter.MetadataSource, id str
 	if info == nil || info.Title == "" { // gone from TMDB: keep what's needed to identify the movie
 		_, err := s.db.ExecContext(ctx, "UPDATE movies SET refreshed_at=? WHERE id=?", s.Now().Unix(), id)
 		return &News{gone: true}, err
+	}
+	if m.Info.Listed != "" {
+		retitle(&info.Title, &info.Listed, &info.Aliases, m.Info.Title)
 	}
 	changed := fmt.Sprint(*info) != fmt.Sprint(m.Info)
 	data, _ := json.Marshal(info)

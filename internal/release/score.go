@@ -259,6 +259,42 @@ func isVideo(name string) bool {
 	return slices.ContainsFunc(videoExt, func(e string) bool { return strings.HasSuffix(n, e) })
 }
 
+// Locate finds a file in another list of the same release. Services and mounts don't always agree on
+// the folders, so the one whose path has the most in common from the end is it.
+func Locate(list []adapter.File, f adapter.File) (best adapter.File, ok bool) {
+	top, tie := 0, false
+	for _, o := range list {
+		a, b, n := strings.Split(f.Name, "/"), strings.Split(o.Name, "/"), 0
+		for n < len(a) && n < len(b) && strings.EqualFold(a[len(a)-1-n], b[len(b)-1-n]) {
+			n++
+		}
+		if n == 0 {
+			continue
+		}
+		n *= 2
+		if o.Size == f.Size {
+			n++
+		}
+		if n > top {
+			best, top, tie = o, n, false
+		} else if n == top {
+			tie = true
+		}
+	}
+	return best, top > 0 && !tie
+}
+
+// Chosen finds the files a person matched in a list of the same release.
+func Chosen(list []adapter.File, want map[Ref]adapter.File) map[Ref]adapter.File {
+	out := map[Ref]adapter.File{}
+	for r, f := range want {
+		if o, ok := Locate(list, f); ok {
+			out[r] = o
+		}
+	}
+	return out
+}
+
 // MainVideo picks the movie from a release's files, or explains why it can't.
 func MainVideo(files []adapter.File, m *adapter.Movie) (adapter.File, string) {
 	var videos []adapter.File

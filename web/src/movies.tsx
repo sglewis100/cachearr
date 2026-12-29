@@ -7,11 +7,13 @@ import { anyRelease, pick, providers, type Entry } from "./filter";
 import { type Backup, BackupList, FileState, Fix, type Coming, type Look, Looking, NextLook, OnItsWay, backupsFound } from "./health";
 import { Preview } from "./preview";
 import { CheckFolder } from "./folder";
+import { Interactive } from "./find";
+import { Retitle } from "./retitle";
 import { useRefresh } from "./refresh";
 import { Log } from "./log";
 import { Ask } from "./requests";
 
-export type Info = { tmdbId: number; title: string; originalTitle?: string; aliases?: string[]; year: number; overview?: string; runtime?: number; genres?: string[]; poster?: string; backdrop?: string; logo?: string; cinema?: string; language?: string;
+export type Info = { tmdbId: number; title: string; listedTitle?: string; originalTitle?: string; aliases?: string[]; year: number; overview?: string; runtime?: number; genres?: string[]; poster?: string; backdrop?: string; logo?: string; cinema?: string; language?: string;
   tagline?: string; rating?: string; score?: number; votes?: number; stage?: string; budget?: number; directors?: string[]; writers?: string[]; producers?: string[]; keywords?: string[];
   cast?: { name: string; role?: string; photo?: string }[]; collection?: { id: number; name: string } };
 type Found = Info & { id?: string };
@@ -223,9 +225,9 @@ export function Releases<R extends Result & { covers?: string }>({ results, usin
       <p role="status" className="muted">{shown.length ? `${shown.length} of ${results.length} ${results.length === 1 ? "release" : "releases"}` : f === anyRelease ? `Nothing suitable among the ${results.length} releases found.` : "No releases match."}</p>
       {shown.length > 0 && <ul className="releases">{shown.map((r, n) => (
         <li key={r.hash + n} className={!r.reason && !r.service && !r.untried ? "uncached" : undefined}>
-          <div><p className="release">{r.title}</p>{r.covers && <p className="muted">{r.covers}{!!partly?.get(r.hash) && <>, <strong className="status ok">in use for {partly.get(r.hash)}</strong></>}</p>}<p className={r.reason || (!r.service && !r.untried) ? "problem" : "muted"}>{r.reason || (r.service ? `${r.score} points, ${gb(r.size)}, cached on ${r.service}` : r.untried ? `${r.score} points, ${gb(r.size)}, not tried on ${r.untried} yet` : <><strong>Not cached</strong>, {minus(r.score)} points, {gb(r.size)}</>)}</p>
+          <div><p className="release">{r.title}</p>{r.covers && <p className="muted">{r.covers}{!!partly?.get(r.hash) && <>, <strong className="status ok">in use for {partly.get(r.hash)}</strong></>}</p>}<p className={r.reason || (!r.service && !r.untried) ? "problem" : "muted"}>{r.reason || (r.service ? `${r.score} points, ${gb(r.size)}, cached on ${r.service}` : r.untried && !r.hash ? `${r.score} points, ${gb(r.size)}, a Usenet post that wasn't tried yet` : r.untried ? `${r.score} points, ${gb(r.size)}, not tried on ${r.untried} yet` : <><strong>Not cached</strong>, {minus(r.score)} points, {gb(r.size)}</>)}</p>
             {!r.reason && r.points.length > 0 && <details><summary>Why this score</summary><Points points={r.points} score={r.score} /></details>}</div>
-          {using && r.hash === using ? <span className="status ok">In use</span> : pending && r.hash === pending ? <span className="muted"><span className="spinner" aria-hidden="true" />Getting it ready…</span> : manage && (r.service || r.untried) && <button disabled={busy} aria-label={`${r.service ? "Use" : "Try"} ${r.title}`} onClick={() => onUse(r)}>{r.service ? "Use this" : "Try this"}</button>}
+          {using && r.hash === using ? <span className="status ok">In use</span> : pending && r.hash === pending ? <span className="muted"><span className="spinner" aria-hidden="true" />Getting it ready…</span> : manage && r.hash && (r.service || r.untried) && <button disabled={busy} aria-label={`${r.service ? "Use" : "Try"} ${r.title}`} onClick={() => onUse(r)}>{r.service ? "Use this" : "Try this"}</button>}
         </li>
       ))}</ul>}
     </div>
@@ -277,6 +279,7 @@ export function MoviePage({ id, me, go }: { id: string; me: User; go: (p: string
       <button aria-haspopup="dialog" onClick={() => setOpen("history")}>History</button>
       {manage && m.copy && <button aria-haspopup="dialog" onClick={() => setOpen("preview")}>Preview</button>}
       {manage && m.copy && <button aria-haspopup="dialog" disabled={act.busy || starting || working} onClick={() => setOpen("fix")}>Fix</button>}
+      {manage && <Retitle path={`/api/movies/${id}`} info={i} disabled={act.busy || starting || working} reload={reload} />}
       {manage && <button onClick={() => setRemoving(true)}>Remove</button>}
     </>
   );
@@ -295,7 +298,7 @@ export function MoviePage({ id, me, go }: { id: string; me: User; go: (p: string
           <Facts i={i} />
           {manage && <div className="controls">
             <Quality value={m.profile} onChange={(profile) => act.run(async () => { await api("PATCH", `/api/movies/${id}`, { profile }); await reload(); })} />
-            <div className="buttons"><button disabled={act.busy || meta.busy || starting || working || !!m.coming} onClick={() => act.run(() => search())}>{starting || working ? "Searching…" : "Search now"}</button>{meta.button(act.busy || starting || working)}<CheckFolder kind="movies" id={id} title={i.title} disabled={act.busy || starting || working} reload={reload} />{others}</div>
+            <div className="buttons"><button disabled={act.busy || meta.busy || starting || working || !!m.coming} onClick={() => act.run(() => search())}>{starting || working ? "Searching…" : "Search now"}</button>{meta.button(act.busy || starting || working)}<CheckFolder kind="movies" id={id} title={i.title} disabled={act.busy || starting || working} reload={reload} /><Interactive kind="movies" id={id} title={i.title} words={[i.title, i.year].filter(Boolean).join(" ")} reload={reload} />{others}</div>
             <div role="status" className="progress">{meta.note}{progress}{!starting && !working && (!finished || m.look?.working) && <Looking look={m.look} />}</div>
             {(act.error || meta.error) && <Problem>{act.error || meta.error}</Problem>}
           </div>}

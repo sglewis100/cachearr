@@ -74,6 +74,7 @@ type Service struct {
 	mu    sync.Mutex
 	busy  map[string]*work
 	whole map[string]bool // shows being searched from top to bottom
+	finds []*handSearch   // interactive searches
 	looks map[string]Look // by title, the latest search for backups that a person started
 
 	related   map[int]lists    // by TMDB number, guarded by mu
