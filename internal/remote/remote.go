@@ -47,6 +47,9 @@ func Header(name, key string) func(*http.Request) {
 
 var ErrNotJSON = errors.New("reply was not JSON")
 
+// ErrHost means the service only answers to other host names.
+var ErrHost = errors.New("this name isn't on the list of allowed hosts")
+
 // Form is a body sent as multipart fields.
 type Form map[string]string
 
@@ -114,9 +117,18 @@ func (c *Client) JSON(ctx context.Context, method, path string, body, out any) (
 		return res.StatusCode, nil
 	}
 	if json.Unmarshal(b, out) != nil {
+		if res.StatusCode == http.StatusBadRequest && refusesName(b) {
+			return res.StatusCode, ErrHost
+		}
 		return res.StatusCode, ErrNotJSON
 	}
 	return res.StatusCode, nil
+}
+
+// refusesName recognizes how Prowlarr and Bazarr answer a host name that isn't on their list.
+func refusesName(b []byte) bool {
+	b = bytes.ToLower(b)
+	return bytes.Contains(b, []byte("invalid hostname")) || bytes.Contains(b, []byte("host not allowed"))
 }
 
 // clean drops the address that Go puts in its errors: it can contain a key.
@@ -154,6 +166,12 @@ func (c *Client) Problem(status int, err error) (adapter.Health, bool) {
 		return adapter.Health{State: adapter.Warning, Message: c.Name + " is limiting requests right now.", Fix: "Wait a few minutes. Cachearr will check again by itself."}, true
 	case status >= 500:
 		return Failed(fmt.Sprintf("%s is having problems (error %d).", c.Name, status), "Nothing to change here. Cachearr will check again by itself."), true
+	case errors.Is(err, ErrHost):
+		name := "the name in the address above"
+		if u, err := url.Parse(c.Base); err == nil {
+			name = u.Hostname()
+		}
+		return Failed(c.Name+" doesn't accept the name in this address.", "In "+c.Name+", open Settings, then General, and add "+name+" to the allowed hosts. Then restart "+c.Name+"."), true
 	case errors.Is(err, ErrNotJSON):
 		return Failed(c.Name+" sent a reply Cachearr doesn't understand.", block), true
 	case errors.As(err, &ne) && ne.Timeout():

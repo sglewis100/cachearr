@@ -67,6 +67,7 @@ Add a movie in Cachearr. It should go from searching to ready in under a minute 
 | Decypharr's mount folder is empty | `docker compose logs decypharr`, and that `/dev/fuse` exists on the server. `mount failed: Permission denied` usually means its mount path isn't under `/mnt`: use `/mnt/mounts/torbox` in Decypharr and `/mounts/torbox` everywhere else |
 | Cachearr can't write to a folder | The folder's owner, and `PUID` and `PGID` in `.env` |
 | It's ready in Cachearr but doesn't play | The two `volumes` lines on your media server, including `rslave` |
+| Prowlarr or Bazarr doesn't accept the name in the address | Add its container name, such as `prowlarr`, to the allowed hosts in its Settings, General, then restart it |
 | Names like `decypharr` can't be found | Both containers must be on the same Docker network |
 
 ## Install by hand
