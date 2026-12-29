@@ -7,7 +7,7 @@ import { Preview } from "./preview";
 import { CheckFolder } from "./folder";
 import { useRefresh } from "./refresh";
 import { Log, orders } from "./log";
-import { can, Copied, date, Face, gb, Name, Points, Poster, Quality, Releases, SetupNote, tongue, type Result } from "./movies";
+import { Added, can, Copied, date, Face, gb, Name, Points, Poster, Quality, Releases, SetupNote, tongue, type Result } from "./movies";
 import { Ask } from "./requests";
 import { Check, Choice, Confirm, Dialog, Input, moment, Problem, useAction } from "./ui";
 import { outcome, tally, upcoming, counts } from "./words";
@@ -17,7 +17,7 @@ export type Info = { tmdbId: number; title: string; originalTitle?: string; alia
 type Found = Info & { id?: string };
 type Show = { id: string; profile: string; kind: "standard" | "daily" | "anime"; follow: boolean; keep: number; createdAt: number; info: Info };
 export type Next = { season: number; number: number; title: string; airAt: number; aired: string };
-export type Listed = Show & { addedBy: string; ready: number; missing: number; specialsReady: number; specialsMissing: number; broken: number; better: number; unaired: number; working: boolean; next: Next | null; files: { service: string; resolution: number; score: number; count: number }[] };
+export type Listed = Show & { addedBy: string; ready: number; missing: number; specialsReady: number; specialsMissing: number; searching: number; specialsSearching: number; broken: number; better: number; unaired: number; working: boolean; next: Next | null; files: { service: string; resolution: number; score: number; count: number }[] };
 type Episode = { season: number; number: number; title: string; overview: string; aired: string; airAt: number; runtime: number; wanted: boolean; note: string; searchedAt: number; nextAt: number; status: "ready" | "missing" | "unaired" | "skipped" | "old"; better?: boolean; older: boolean; kept: boolean; copy: Copied | null; coming?: Coming; backups?: Backup[] };
 type Season = { number: number; note: string; progress: string; working: number; searchedAt: number; episodes: Episode[] };
 type Details = Show & { target: number; searching: boolean; seasons: Season[]; look: Look };
@@ -30,7 +30,7 @@ const seasonName = (n: number) => (n ? `Season ${n}` : "Specials");
 export function Shows({ me, go }: { me: User; go: (p: string) => void }) {
   const { data, error } = useApi<Listed[]>("/api/shows", "shows");
   const set = useApi<LibrarySettings>("/api/settings/library", "integrations");
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState<string>(); // what to search for, "" to start with nothing
   const [shown, setShown] = useState<string[]>();
   const manage = can(me, "library.manage");
   const entries = useMemo(() => data?.map((s): Entry => ({ id: s.id, title: s.info.title, names: [s.info.originalTitle ?? "", ...(s.info.aliases ?? []), ...(s.info.networks ?? []), ...(s.info.creators ?? []), ...(s.info.cast ?? []).map((p) => p.name)], year: s.info.year, minutes: s.info.runtime ?? 0,
@@ -38,14 +38,14 @@ export function Shows({ me, go }: { me: User; go: (p: string) => void }) {
     has: [s.ready && "ready", s.missing && "missing", s.unaired && "unreleased"].filter((x) => !!x) as string[] })) ?? [], [data]);
   const byId = new Map(data?.map((s) => [s.id, s]));
   const ask = !manage && can(me, "requests.create");
-  const add = <button className="primary" disabled={!set.data || set.data.missingShows.includes("TMDB")} onClick={() => setAdding(true)}>{ask ? "Request a show" : "Add show"}</button>;
+  const add = <button className="primary" disabled={!set.data || set.data.missingShows.includes("TMDB")} onClick={() => setAdding("")}>{ask ? "Request a show" : "Add show"}</button>;
   return (
     <>
       <header className="head"><div><h1>TV Shows</h1></div>{(manage || ask) && !!data?.length && add}</header>
       {error && <Problem>{error}</Problem>}
       {manage && set.data?.missingShows && <SetupNote me={me} missing={set.data.missingShows} what="shows" go={go} />}
       {data?.length === 0 && <div className="empty"><h2>No shows yet</h2><p>{manage ? "Add one, and Cachearr will find the best cached copy of each episode, then pick up new ones after they air." : "They'll appear here once they've been added."}</p>{(manage || ask) && add}</div>}
-      {entries.length > 0 && <Browse what="shows" entries={entries} onShown={setShown} />}
+      {entries.length > 0 && <Browse what="shows" entries={entries} onShown={setShown} verb={ask ? "request" : "add"} find={(manage || ask) && set.data && !set.data.missingShows.includes("TMDB") ? setAdding : undefined} />}
       <ul className="posters">
         {shown?.flatMap((id) => byId.get(id) ?? []).map((s) => (
           <li key={s.id}><a href={`/shows/${s.id}`} onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); go(`/shows/${s.id}`); }}>
@@ -53,7 +53,7 @@ export function Shows({ me, go }: { me: User; go: (p: string) => void }) {
           </a></li>
         ))}
       </ul>
-      {adding && (ask ? <Ask kind="show" go={go} onClose={() => setAdding(false)} /> : <AddShow profile={set.data?.profile ?? "best4k"} go={go} onClose={() => setAdding(false)} />)}
+      {adding !== undefined && (ask ? <Ask kind="show" find={adding} go={go} onClose={() => setAdding(undefined)} /> : <AddShow profile={set.data?.profile ?? "best4k"} find={adding} go={go} onClose={() => setAdding(undefined)} />)}
     </>
   );
 }
@@ -73,18 +73,22 @@ function Keep({ value, onChange, error }: { value: number; onChange: (n: number)
   );
 }
 
-function AddShow({ profile: start, pick, go, onClose }: { profile: string; pick?: Info; go: (p: string) => void; onClose: () => void }) {
-  const [q, setQ] = useState("");
+// After a show is added, the search comes back for the next one.
+function AddShow({ profile: start, pick, find = "", go, onClose }: { profile: string; pick?: Info; find?: string; go: (p: string) => void; onClose: () => void }) {
+  const [q, setQ] = useState(find);
   const [found, setFound] = useState<Found[]>();
   const [picked, setPicked] = useState(pick);
   const [profile, setProfile] = useState(start);
   const [get, setGet] = useState("all");
   const [keep, setKeep] = useState(0);
+  const [added, setAdded] = useState<Found[]>([]);
   const act = useAction();
+  const look = async () => { if (q.trim()) setFound(await api("GET", `/api/lookup/shows?q=${encodeURIComponent(q.trim())}`)); };
+  useEffect(() => { if (find) void act.run(look); }, []);
   if (picked)
     return (
       <Dialog key="pick" title={`Add ${picked.title}?`} onClose={onClose}>
-        <form onSubmit={act.submit(async () => { const s = await api<Show>("POST", "/api/shows", { tmdbId: picked.tmdbId, profile, get, keep }); if (pick) onClose(); else go(`/shows/${s.id}`); })}>
+        <form onSubmit={act.submit(async () => { const s = await api<Show>("POST", "/api/shows", { tmdbId: picked.tmdbId, profile, get, keep }); if (pick) return onClose(); setAdded([{ ...picked, id: s.id }, ...added]); setQ(""); setFound(undefined); setPicked(undefined); })}>
           <div className="picked"><Poster info={picked} size="w185" /><div><strong>{picked.title} {picked.year ? `(${picked.year})` : ""}</strong><p className="muted">{picked.overview}</p></div></div>
           <Choice label="Episodes to get" value={get} onChange={setGet} options={amounts} error={act.fields.get} />
           <Keep value={keep} onChange={setKeep} error={act.fields.keep} />
@@ -96,11 +100,12 @@ function AddShow({ profile: start, pick, go, onClose }: { profile: string; pick?
     );
   return (
     <Dialog key="find" title="Add a Show" onClose={onClose}>
-      <form onSubmit={act.submit(async () => { if (q.trim()) setFound(await api("GET", `/api/lookup/shows?q=${encodeURIComponent(q.trim())}`)); })}>
+      <form onSubmit={act.submit(look)}>
         <Input label="Title" value={q} onChange={setQ} help="Add the year it started to narrow it down." autoFocus />
         {act.error && <Problem>{act.error}</Problem>}
-        <div className="buttons"><button type="submit" className="primary" disabled={act.busy}>{act.busy ? "Searching…" : "Search"}</button><button type="button" onClick={onClose}>Cancel</button></div>
+        <div className="buttons"><button type="submit" className="primary" disabled={act.busy}>{act.busy ? "Searching…" : "Search"}</button><button type="button" onClick={onClose}>{added.length ? "Done" : "Cancel"}</button></div>
       </form>
+      {!found && <Added list={added} path="/shows" go={go} />}
       <div aria-live="polite">{found?.length === 0 && <p className="after">No shows found. Check the spelling.</p>}</div>
       {!!found?.length && <ul className="found">{found.map((s) => (
         <li key={s.tmdbId}><button onClick={() => (s.id ? go(`/shows/${s.id}`) : setPicked(s))}><Poster info={s} size="w185" /><span><strong>{s.title}</strong><span className="muted">{s.year || "Year unknown"}{s.id && ", already in your library"}</span></span></button></li>

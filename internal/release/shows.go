@@ -100,6 +100,7 @@ var (
 	firstTag = re(tag.String()[4:] + `|\b(hdr|hdr10|dv|dovi|bd|bdrip|dts|ddp?a? ?[257] [01]|atmos|repack|proper)\b`)
 	inFull   = re(`^(.*?\S)[\s\-(\[]+(?:the )?complete(?: series)?$`) // "complete", before the seasons
 	started  = re(`[\[(] ?((?:19|20)\d\d)(?: ?- ?(?:(?:19|20)?\d\d)?)? ?[\])]`)
+	numbered = re(` *\((?:part |chapter |pt ?)?\d+\) *$`)
 	part     = re(`\b(part|pt)\b`)
 	generic  = re(`^(episode|special) ?#?\d*$`)
 	quality  = re(`^(2160p|1080[pi]|720p|576p|480p)`)
@@ -110,6 +111,7 @@ var (
 	named    = re(`\b(?:e|ep|episode) ?(\d{1,3})\b`)
 	sample   = re(`\bsample\b`)
 	bonus    = re(`\b(trailer|featurette|bonus|extras?|behind the scenes|ncop\d*|nced\d*)\b`)
+	remark   = re(`^(.*?\S) *\([^()\d]*\) *$`) // "(Original Pilot)" after a title, but not "(Part 1)"
 	aside    = re(`^(samples?|trailers?|featurettes?|bonus|extras?|behind the scenes)$`)
 )
 
@@ -553,7 +555,7 @@ func (s *Series) titled() bool {
 func (s *Series) special(name string) (Ref, bool) {
 	key := func(t string) string { return Key(part.ReplaceAllString(t, " ")) }
 	_, flat := tidy(name)
-	_, _, end := numbering(flat)
+	n, _, end := numbering(flat)
 	text, best, found := key(flat[end:]), 0, Ref{}
 	for _, x := range s.Slots {
 		k := key(x.Title)
@@ -568,7 +570,39 @@ func (s *Series) special(name string) (Ref, bool) {
 			best, found = len(k), x.Ref
 		}
 	}
-	return found, best > 0
+	if best > 0 || n.Season != 0 || len(n.Episodes) != 1 {
+		return found, best > 0
+	}
+	// TMDB adds remarks that releases leave out. Without them the number has to agree too.
+	x := s.slot(Ref{0, n.Episodes[0]})
+	if x == nil {
+		return found, false
+	}
+	if k := key(Plain(x.Title)); x.Title != "" && len(k) >= 3 && k != Key(s.Title) && !generic.MatchString(x.Title) && strings.HasPrefix(text, k) {
+		return x.Ref, true
+	}
+	return found, false
+}
+
+// Plain is an episode's title without a remark at its end, such as "(Original Pilot)".
+func Plain(title string) string {
+	if m := remark.FindStringSubmatch(title); m != nil {
+		return m[1]
+	}
+	return title
+}
+
+// Findable is what to search for to find a special by its name, or "" if the name is no help.
+func (s *Series) Findable(r Ref) string {
+	x := s.slot(r)
+	if x == nil || r.Season != 0 {
+		return ""
+	}
+	t := strings.TrimSpace(numbered.ReplaceAllString(Plain(x.Title), ""))
+	if len(Key(t)) < 3 || Key(t) == Key(s.Title) || generic.MatchString(strings.ToLower(t)) {
+		return ""
+	}
+	return Words(t)
 }
 
 // Label names a set of episodes briefly, as in "Season 1, episodes 1 to 8".

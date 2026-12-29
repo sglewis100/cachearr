@@ -48,11 +48,13 @@ test("joins names", () => {
 });
 
 test("a show's card counts episodes and specials apart", () => {
-  const s = { working: false, ready: 206, missing: 7, specialsReady: 2, specialsMissing: 7, broken: 0, next: null };
+  const s = { working: false, ready: 206, missing: 7, specialsReady: 2, specialsMissing: 7, broken: 0, searching: 0, specialsSearching: 0, next: null };
   expect(counts(s)).toEqual([["204 episodes ready, 0\u00a0missing", "ok"], ["2 specials ready, 7\u00a0missing", "warning"]]);
   expect(counts({ ...s, ready: 1, missing: 1, specialsReady: 0, specialsMissing: 0, broken: 1 })).toEqual([["1 broken", "error"], ["1 episode ready, 1\u00a0missing", "warning"]]);
   expect(counts({ ...s, ready: 0, missing: 0, specialsReady: 0, specialsMissing: 0, next: {} })).toEqual([["Not aired yet", "unknown"]]);
-  expect(counts({ ...s, working: true })).toEqual([["Working on it", "accent"]]);
+  expect(counts({ ...s, ready: 10, missing: 64, specialsReady: 0, specialsMissing: 0, working: true, searching: 12 })).toEqual([["Working on it", "accent"], ["10 episodes ready, 12\u00a0searching, 52\u00a0missing", "warning"]]);
+  expect(counts({ ...s, working: true })[0]).toEqual(["Working on it", "accent"]);
+  expect(counts({ ...s, ready: 0, missing: 0, specialsReady: 0, specialsMissing: 0, working: true })).toEqual([["Working on it", "accent"]]);
 });
 
 test("tells whether a logo needs a backing, ignoring what can't be seen", () => {

@@ -50,29 +50,29 @@ export function Name({ info }: { info: { title: string; logo?: string } }) {
 export function Movies({ me, go }: { me: User; go: (p: string) => void }) {
   const { data, error } = useApi<Movie[]>("/api/movies", "movies");
   const set = useApi<LibrarySettings>("/api/settings/library", "integrations");
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState<string>(); // what to search for, "" to start with nothing
   const [shown, setShown] = useState<string[]>();
   const manage = can(me, "library.manage");
   const entries = useMemo(() => data?.map((m): Entry => ({ id: m.id, title: m.info.title, names: [m.info.originalTitle ?? "", ...(m.info.aliases ?? []), m.info.collection?.name ?? "", ...(m.info.directors ?? []), ...(m.info.cast ?? []).map((p) => p.name)], year: m.info.year, minutes: m.info.runtime ?? 0,
     genres: m.info.genres ?? [], rating: m.info.rating ?? "", votes: m.info.score ?? 0, status: m.status === "available" ? "ready" : m.status === "waiting" ? "unreleased" : "missing", file: m.file ?? undefined, broken: m.file?.broken, better: m.file?.better, added: m.createdAt, addedBy: m.addedBy ?? "" })) ?? [], [data]);
   const byId = new Map(data?.map((m) => [m.id, m]));
   const ask = !manage && can(me, "requests.create");
-  const add = <button className="primary" disabled={!set.data || set.data.missing.includes("TMDB")} onClick={() => setAdding(true)}>{ask ? "Request a movie" : "Add movie"}</button>;
+  const add = <button className="primary" disabled={!set.data || set.data.missing.includes("TMDB")} onClick={() => setAdding("")}>{ask ? "Request a movie" : "Add movie"}</button>;
   return (
     <>
       <header className="head"><div><h1>Movies</h1></div>{(manage || ask) && !!data?.length && add}</header>
       {error && <Problem>{error}</Problem>}
       {manage && set.data?.missing && <SetupNote me={me} missing={set.data.missing} go={go} />}
       {data?.length === 0 && <div className="empty"><h2>No movies yet</h2><p>{manage ? "Add one, and Cachearr will find the best copy that's already cached." : "They'll appear here once they've been added."}</p>{(manage || ask) && add}</div>}
-      {entries.length > 0 && <Browse what="movies" entries={entries} onShown={setShown} />}
+      {entries.length > 0 && <Browse what="movies" entries={entries} onShown={setShown} verb={ask ? "request" : "add"} find={(manage || ask) && set.data && !set.data.missing.includes("TMDB") ? setAdding : undefined} />}
       <ul className="posters">
         {shown?.flatMap((id) => byId.get(id) ?? []).map((m) => (
           <li key={m.id}><a href={`/movies/${m.id}`} onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); go(`/movies/${m.id}`); }}>
-            <Poster info={m.info} size="w342" /><strong>{m.info.title}</strong><span className="muted">{m.info.year || "Year unknown"}</span><State s={m.status} broken={m.file?.broken} />
+            <Poster info={m.info} size="w342" /><strong>{m.info.title}</strong><span className="muted">{m.info.year || "Year unknown"}</span><State s={m.status} broken={m.file?.broken} />{m.status === "working" && m.note && <span className="muted">{m.note}</span>}
           </a></li>
         ))}
       </ul>
-      {adding && (ask ? <Ask kind="movie" go={go} onClose={() => setAdding(false)} /> : <AddMovie profile={set.data?.profile ?? "best4k"} go={go} onClose={() => setAdding(false)} />)}
+      {adding !== undefined && (ask ? <Ask kind="movie" find={adding} go={go} onClose={() => setAdding(undefined)} /> : <AddMovie profile={set.data?.profile ?? "best4k"} find={adding} go={go} onClose={() => setAdding(undefined)} />)}
     </>
   );
 }
@@ -143,30 +143,44 @@ export function Face({ photo }: { photo?: string }) {
   return photo && !bad ? <img src={`/api/art/w185/${photo}`} alt="" loading="lazy" onError={() => setBad(true)} /> : <span className="face" aria-hidden="true" />;
 }
 
-export function AddMovie({ profile: start, pick, go, onClose }: { profile: string; pick?: Info; go: (p: string) => void; onClose: () => void }) {
-  const [q, setQ] = useState("");
+// What was just added, shown under the search for the next title.
+export function Added({ list, path, go }: { list: Found[]; path: string; go: (p: string) => void }) {
+  return (
+    <div role="status">{list.length > 0 && <ul className="rows added">{list.map((m) => (
+      <li key={m.tmdbId}><span><strong className="status ok">Added</strong> {m.title} {m.year ? `(${m.year})` : ""}</span><button type="button" aria-label={`Open ${m.title}`} onClick={() => go(`${path}/${m.id}`)}>Open</button></li>
+    ))}</ul>}</div>
+  );
+}
+
+// After a title is added, the search comes back for the next one. With once, its page opens instead.
+export function AddMovie({ profile: start, pick, find = "", once, go, onClose }: { profile: string; pick?: Info; find?: string; once?: boolean; go: (p: string) => void; onClose: () => void }) {
+  const [q, setQ] = useState(find);
   const [found, setFound] = useState<(Info & { id?: string })[]>();
   const [picked, setPicked] = useState(pick);
+  const [added, setAdded] = useState<Found[]>([]);
   const [profile, setProfile] = useState(start);
   const act = useAction();
+  const look = async () => { if (q.trim()) setFound(await api("GET", `/api/lookup/movies?q=${encodeURIComponent(q.trim())}`)); };
+  useEffect(() => { if (find) void act.run(look); }, []);
   if (picked)
     return (
       <Dialog key="pick" title={`Add ${picked.title}?`} onClose={onClose}>
-        <form onSubmit={act.submit(async () => { const m = await api<Movie>("POST", "/api/movies", { tmdbId: picked.tmdbId, profile }); if (pick) onClose(); else go(`/movies/${m.id}`); })}>
+        <form onSubmit={act.submit(async () => { const m = await api<Movie>("POST", "/api/movies", { tmdbId: picked.tmdbId, profile }); if (pick) return onClose(); if (once) return go(`/movies/${m.id}`); setAdded([{ ...picked, id: m.id }, ...added]); setQ(""); setFound(undefined); setPicked(undefined); })}>
           <div className="picked"><Poster info={picked} size="w185" /><div><strong>{picked.title} {picked.year ? `(${picked.year})` : ""}</strong><p className="muted">{picked.overview}</p></div></div>
           <Quality value={profile} onChange={setProfile} error={act.fields.profile} />
           {act.error && <Problem>{act.error}</Problem>}
-          <div className="buttons"><button type="submit" className="primary" disabled={act.busy}>Add movie</button><button type="button" onClick={() => (pick ? onClose() : setPicked(undefined))}>{pick ? "Cancel" : "Back"}</button></div>
+          <div className="buttons"><button type="submit" className="primary" disabled={act.busy}>{act.busy ? "Adding…" : "Add movie"}</button><button type="button" onClick={() => (pick ? onClose() : setPicked(undefined))}>{pick ? "Cancel" : "Back"}</button></div>
         </form>
       </Dialog>
     );
   return (
     <Dialog key="find" title="Add a Movie" onClose={onClose}>
-      <form onSubmit={act.submit(async () => { if (q.trim()) setFound(await api("GET", `/api/lookup/movies?q=${encodeURIComponent(q.trim())}`)); })}>
+      <form onSubmit={act.submit(look)}>
         <Input label="Title" value={q} onChange={setQ} help="Add the year to narrow it down." autoFocus />
         {act.error && <Problem>{act.error}</Problem>}
-        <div className="buttons"><button type="submit" className="primary" disabled={act.busy}>{act.busy ? "Searching…" : "Search"}</button><button type="button" onClick={onClose}>Cancel</button></div>
+        <div className="buttons"><button type="submit" className="primary" disabled={act.busy}>{act.busy ? "Searching…" : "Search"}</button><button type="button" onClick={onClose}>{added.length ? "Done" : "Cancel"}</button></div>
       </form>
+      {!found && <Added list={added} path="/movies" go={go} />}
       <div aria-live="polite">{found?.length === 0 && <p className="after">No movies found. Check the spelling.</p>}</div>
       {!!found?.length && <ul className="found">{found.map((m) => (
         <li key={m.tmdbId}><button onClick={() => (m.id ? go(`/movies/${m.id}`) : setPicked(m))}><Poster info={m} size="w185" /><span><strong>{m.title}</strong><span className="muted">{m.year || "Year unknown"}{m.id && ", already in your library"}</span></span></button></li>

@@ -207,14 +207,16 @@ function Withdraw({ r, onClose }: { r: Request; onClose: () => void }) {
 }
 
 // Finds a title and asks for it. With pick, the title is already chosen.
-export function Ask({ kind: only, pick, go, onClose }: { kind?: Kind; pick?: Info; go: (p: string) => void; onClose: () => void }) {
+export function Ask({ kind: only, pick, find = "", go, onClose }: { kind?: Kind; pick?: Info; find?: string; go: (p: string) => void; onClose: () => void }) {
   const [kind, setKind] = useState<Kind>(only ?? "movie");
-  const [q, setQ] = useState("");
+  const [q, setQ] = useState(find);
   const [found, setFound] = useState<(Info & { id?: string })[]>();
   const [picked, setPicked] = useState(pick);
   const [get, setGet] = useState("all");
   const [made, setMade] = useState<Request>();
   const act = useAction();
+  const look = async () => { if (q.trim()) setFound(await api("GET", `/api/lookup/${kind}s?q=${encodeURIComponent(q.trim())}`)); };
+  useEffect(() => { if (find) void act.run(look); }, []);
   if (made)
     return (
       <Dialog key="made" title={made.status === "approved" ? `${made.title} is approved` : `You requested ${made.title}`} onClose={onClose}>
@@ -235,7 +237,7 @@ export function Ask({ kind: only, pick, go, onClose }: { kind?: Kind; pick?: Inf
     );
   return (
     <Dialog key="find" title={only ? `Request a ${nouns[only]}` : "Request a title"} onClose={onClose}>
-      <form onSubmit={act.submit(async () => { if (q.trim()) setFound(await api("GET", `/api/lookup/${kind}s?q=${encodeURIComponent(q.trim())}`)); })}>
+      <form onSubmit={act.submit(look)}>
         <Input label="Title" value={q} onChange={setQ} help="Add the year to narrow it down." autoFocus />
         {!only && <div className="segments" role="radiogroup" aria-label="Kind">{(["movie", "show"] as const).map((k) => <label key={k}><input type="radio" name="kind" checked={kind === k} onChange={() => { setKind(k); setFound(undefined); }} /><span>{k === "movie" ? "Movie" : "TV show"}</span></label>)}</div>}
         {act.error && <Problem>{act.error}</Problem>}

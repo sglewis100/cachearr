@@ -225,14 +225,14 @@ export function requestState(r: { status: string; state: string; kind: string })
 }
 
 // What a show has and lacks, for its card in the list: a line for the episodes, and one for the specials if any are wanted.
-export function counts(s: { working: boolean; ready: number; missing: number; specialsReady: number; specialsMissing: number; broken: number; next: unknown }): [string, string][] {
-  if (s.working) return [["Working on it", "accent"]];
-  const line = (ready: number, missing: number, one: string): [string, string] => [`${ready} ${one}${ready === 1 ? "" : "s"} ready, ${missing}\u00a0missing`, missing ? "warning" : "ok"];
+export function counts(s: { working: boolean; ready: number; missing: number; specialsReady: number; specialsMissing: number; searching: number; specialsSearching: number; broken: number; next: unknown }): [string, string][] {
+  const line = (ready: number, missing: number, searching: number, one: string): [string, string] => [`${ready} ${one}${ready === 1 ? "" : "s"} ready, ${searching ? `${searching}\u00a0searching, ` : ""}${missing - searching}\u00a0missing`, missing ? "warning" : "ok"];
   const episodes = s.ready - s.specialsReady, lacking = s.missing - s.specialsMissing, specials = s.specialsReady + s.specialsMissing > 0;
   const lines: [string, string][] = [];
+  if (s.working) lines.push(["Working on it", "accent"]);
   if (s.broken) lines.push([`${s.broken} broken`, "error"]);
-  if (episodes + lacking > 0) lines.push(line(episodes, lacking, "episode"));
-  if (specials) lines.push(line(s.specialsReady, s.specialsMissing, "special"));
+  if (episodes + lacking > 0) lines.push(line(episodes, lacking, s.searching - s.specialsSearching, "episode"));
+  if (specials) lines.push(line(s.specialsReady, s.specialsMissing, s.specialsSearching, "special"));
   return lines.length ? lines : [s.next ? ["Not aired yet", "unknown"] : ["Nothing to get", "unknown"]];
 }
 

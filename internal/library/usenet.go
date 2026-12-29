@@ -2,11 +2,13 @@ package library
 
 import (
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -23,10 +25,12 @@ import (
 // To find out whether a Usenet release is cached, its NZB file has to be downloaded from the indexer
 // first. Indexers limit that, so only a few of the best are, and only if no cached torrent is as good.
 const (
-	nzbTries = 5                   // files to download in one search
-	nzbAsks  = 25                  // releases to ask TorBox about in one search
-	nzbKeep  = 30 * 24 * time.Hour // how long they're remembered
+	nzbAsks = 25                  // releases to ask TorBox about in one search
+	nzbKeep = 30 * 24 * time.Hour // how long they're remembered
 )
+
+// nzbTries is how many files to download in one search, only to look them up in the cache.
+var nzbTries = 5
 
 // usenetOn returns the mount that adds Usenet releases to a debrid service, or nil.
 func (t *tools) usenetOn(service string) adapter.UsenetMount {
@@ -102,23 +106,25 @@ func (s *Service) offerOwn(ctx context.Context, t *tools, list []*candidate, cac
 	return nil
 }
 
-// fetchOwn downloads the file of a release whose turn has come.
+// fetchOwn downloads the file of a release whose turn has come. A season can come as one release for
+// each episode, so only the day's limit counts here, and that a search ends after a few failures.
 func (s *Service) fetchOwn(ctx context.Context, t *tools, mount adapter.UsenetMount, c *candidate) error {
 	if err := s.grab(ctx, t, mount.Daily(), c); err != nil {
 		return err
 	}
 	if c.r.Hash == "" {
-		no := &adapter.Refused{Message: "Its NZB file couldn't be downloaded, or the day's limit is reached.", Limit: true}
 		if c.v.Rejected != "" {
-			no.Message = c.v.Rejected
+			c.nofile = c.v.Rejected
 		}
-		return no
+		t.nofile = c.nofile
+		return &adapter.Refused{Message: c.nofile, Limit: true}
 	}
 	avoid, err := s.avoided(ctx, t, c.service.Type)
 	if err != nil {
 		return err
 	}
 	if no, bad := avoid[c.r.Hash]; bad { // another indexer has the same one
+		c.nofile = no.why
 		return &adapter.Refused{Message: no.why, Limit: true}
 	}
 	return nil
@@ -181,7 +187,7 @@ func (s *Service) checkUsenet(ctx context.Context, t *tools, list []*candidate, 
 			if !picked && (t.pick != "" || c.v.Score()+cachedGain <= enough || asks >= nzbAsks) {
 				continue
 			}
-			if c.r.Hash == "" {
+			if c.r.Hash == "" && t.grabbed < nzbTries {
 				if err := s.grab(ctx, t, mount.Daily(), c); err != nil {
 					return err
 				}
@@ -238,9 +244,12 @@ func (s *Service) nzbKeys(ctx context.Context, hash string) (keys []string, remo
 	return
 }
 
-// grab downloads the file of one release, if there's still room for that.
+// grab downloads the file of one release, if there's still room for that. Otherwise the candidate says why not.
 func (s *Service) grab(ctx context.Context, t *tools, daily int, c *candidate) error {
-	if c.v.Rejected != "" || t.grabbed >= nzbTries || c.from == nil {
+	if c.v.Rejected != "" {
+		return nil
+	}
+	if c.nofile = "Its NZB file can't be downloaded any more."; c.from == nil {
 		return nil
 	}
 	now := s.Now()
@@ -249,6 +258,7 @@ func (s *Service) grab(ctx context.Context, t *tools, daily int, c *candidate) e
 		return err
 	}
 	if n >= daily {
+		c.nofile = fmt.Sprintf("The limit of %d NZB files a day is reached.", daily)
 		return nil
 	}
 	t.grabbed++
@@ -257,8 +267,10 @@ func (s *Service) grab(ctx context.Context, t *tools, daily int, c *candidate) e
 		return ctx.Err()
 	}
 	if err != nil { // the indexer's limit, perhaps, so it's asked again another time
+		c.nofile = cmp.Or(c.r.Indexer, "The indexer") + " didn't provide the NZB file. It may be down, or your limit there may be reached."
 		return nil
 	}
+	c.nofile = ""
 	hash, keys, err := release.NZBKeys(b)
 	if err != nil {
 		c.v.Rejected = "The indexer's file for it is no good."

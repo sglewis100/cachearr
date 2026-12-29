@@ -116,7 +116,7 @@ func TestShowSeason(t *testing.T) {
 		t.Error(d.states(2))
 	}
 	list, err := h.Shows(t.Context())
-	if err != nil || len(list) != 1 || list[0].Ready != 5 || list[0].Missing != 0 || list[0].Next == nil || list[0].Next.Number != 2 || list[0].Added != "sam" || list[0].Working || list[0].Unaired == 0 || len(list[0].Files) == 0 || list[0].Files[0].Resolution != 1080 {
+	if err != nil || len(list) != 1 || list[0].Ready != 5 || list[0].Missing != 0 || list[0].Next == nil || list[0].Next.Number != 2 || list[0].Added != "sam" || list[0].Working || list[0].Searching != 0 || list[0].Unaired == 0 || len(list[0].Files) == 0 || list[0].Files[0].Resolution != 1080 {
 		t.Errorf("%+v %v", list[0], err)
 	}
 	rs, _ := h.ShowResults(t.Context(), d.ID, 1, 0)
@@ -418,5 +418,29 @@ func TestSeasonResultsForAnEpisode(t *testing.T) {
 	}
 	if err := h.SearchShow(t.Context(), "sam", d.ID, 1, 2, hash("f"), false); err == nil {
 		t.Error("took an unknown release")
+	}
+}
+
+// The overview tells what's being searched for from what's only missing.
+func TestShowListCountsSearching(t *testing.T) {
+	h := newHome(t)
+	x := h.addShow("all")
+	list := func() *ListedShow {
+		t.Helper()
+		l, err := h.Shows(t.Context())
+		if err != nil || len(l) != 1 {
+			t.Fatal(err)
+		}
+		return l[0]
+	}
+	if l := list(); l.Working || l.Searching != 0 || l.Missing < 5 {
+		t.Fatalf("%+v", l)
+	}
+	for _, c := range []struct{ season, number, want int }{{1, 0, 4}, {1, 3, 1}, {2, 0, 1}} {
+		h.seasonNote(t.Context(), x.ID, c.season, c.number, "Searching.")
+		if l := list(); !l.Working || l.Searching != c.want {
+			t.Errorf("%+v: %d searching of %d", c, l.Searching, l.Missing)
+		}
+		h.db.Exec("UPDATE seasons SET working=-1")
 	}
 }

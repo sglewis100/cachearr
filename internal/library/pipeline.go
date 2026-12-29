@@ -47,6 +47,7 @@ type candidate struct {
 	looked  bool                   // whether a mount was asked if it has it
 	have    bool                   // it does
 	last    bool                   // only for when nothing cached will do
+	nofile  string                 // why its file couldn't be downloaded
 }
 
 // tools are the services one search needs.
@@ -61,6 +62,7 @@ type tools struct {
 	pick     string               // the hash of the one release a person asked for
 	grabbed  int                  // NZB files downloaded so far
 	own      *integrations.Ready  // the person's own Usenet provider
+	nofile   string               // why the last file for it couldn't be downloaded
 }
 
 func (s *Service) tools(ctx context.Context) (*tools, error) {
@@ -375,10 +377,12 @@ func (s *Service) run(ctx context.Context, m *Movie, q request) error {
 	left := slices.ContainsFunc(usable, func(c *candidate) bool { return c.service == nil && len(c.untried) > 0 })
 	note := "Nothing found yet."
 	switch ok := slices.IndexFunc(list, func(c *candidate) bool { return c.v.Rejected == "" }); {
+	case t.nofile != "":
+		note = t.nofile
 	case ok < 0 && slices.ContainsFunc(list, func(c *candidate) bool { return c.capped }):
 		note = overLimits
 	case failed > 0:
-		note = "The cached releases found didn't work."
+		note = "The releases found didn't work."
 	case left:
 		note = "None of the releases tried so far are cached."
 	case ok >= 0:
@@ -432,7 +436,7 @@ func (s *Service) failed(ctx context.Context, c *candidate, err error, id, title
 	}
 	c.v.Rejected = no.Message
 	if no.Limit {
-		c.capped = true
+		c.capped = c.nofile == ""
 		return nil
 	}
 	if no.Broken {

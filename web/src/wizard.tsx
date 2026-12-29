@@ -176,7 +176,7 @@ function TestStep({ settings }: { settings: LibrarySettings }) {
     <>
       {id && <Outcome key={id} id={id} />}
       <button className={id ? undefined : "primary"} aria-haspopup="dialog" onClick={() => setOpen(true)}>{id ? "Try another movie" : "Find a movie"}</button>
-      {open && <AddMovie profile={settings.profile} go={(p) => { setId(p.split("/").pop()!); setOpen(false); }} onClose={() => setOpen(false)} />}
+      {open && <AddMovie once profile={settings.profile} go={(p) => { setId(p.split("/").pop()!); setOpen(false); }} onClose={() => setOpen(false)} />}
     </>
   );
 }

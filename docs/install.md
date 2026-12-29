@@ -158,7 +158,7 @@ In your media server, add `/library/movies` as a movie library and `/library/sho
 
 ## 6. Try it
 
-In Cachearr, choose **Movies**, then **Add movie**, and pick one that's out to stream or buy. It should go from searching to **Ready to watch** in under a minute if it's cached. Then play it in your media server.
+In Cachearr, choose **Movies**, then **Add movie**, and pick one that's out to stream or buy. The search comes back so you can add more. Choose **Open** beside the movie you added. It should go from searching to **Ready to watch** in under a minute if it's cached. Then play it in your media server.
 
 That's it. Next, you may want to [bring your titles over from Sonarr and Radarr](guide.md#moving-from-sonarr-and-radarr), [turn on backups](guide.md#backups-of-cachearr), or [invite people to request titles](guide.md#requests).
 

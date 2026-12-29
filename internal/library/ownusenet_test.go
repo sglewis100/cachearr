@@ -1,6 +1,7 @@
 package library
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -98,8 +99,8 @@ func TestOwnUsenetDailyLimit(t *testing.T) {
 	h := newHome(t, own(false)...)
 	h.provider("last", "1")
 	d := h.look(h.add(bunny).ID, "", false)
-	if d.Copy != nil || h.w.NZBs != 1 {
-		t.Errorf("%+v, %d files", d.Copy, h.w.NZBs)
+	if d.Copy != nil || h.w.NZBs != 1 || !strings.HasPrefix(d.Note, "The limit of 1 NZB files a day is reached.") {
+		t.Errorf("%s %+v, %d files", d.Note, d.Copy, h.w.NZBs)
 	}
 	h.Now = func() time.Time { return time.Now().Add(25 * time.Hour) }
 	if d := h.look(d.ID, "", false); d.Copy == nil || h.w.NZBs != 2 {
@@ -128,11 +129,45 @@ func TestOwnUsenetIndexerLimit(t *testing.T) {
 	h.provider("last", "50")
 	h.w.NZBLimit = true
 	d := h.look(h.add(bunny).ID, "", false)
-	if d.Copy != nil || h.w.NZBs == 0 {
-		t.Fatalf("%d %+v", h.w.NZBs, d.Copy)
+	if d.Copy != nil || h.w.NZBs == 0 || !strings.HasPrefix(d.Note, "Fake indexer didn't provide the NZB file.") {
+		t.Fatalf("%d %s %+v", h.w.NZBs, d.Note, d.Copy)
 	}
 	h.w.NZBLimit = false
 	if d = h.look(d.ID, "", false); d.Copy == nil || !strings.Contains(d.Copy.Title, "POST") {
 		t.Errorf("%s %+v", d.Note, d.Copy)
+	}
+}
+
+// A season that comes as one post for each episode is fetched in one search.
+func TestOwnUsenetSeasonOfSingles(t *testing.T) {
+	defer func(n int) { nzbTries = n }(nzbTries)
+	nzbTries = 2 // the limit that's for looking things up
+	var list []fake.Release
+	for n := range 4 {
+		list = append(list, fake.Release{Title: fmt.Sprintf("Open.Show.S01E%02d.1080p.WEB-DL.H264-POST", n+1), Hash: hash(string("0123456789abcdef"[n])), Size: 2e9, Usenet: true, Own: true})
+	}
+	h := newHome(t, list...)
+	h.provider("last", "50")
+	x := h.addShow("all")
+	h.w.NZBLimit = true
+	h.hunt(x.ID, 1, 0, "")
+	aired := 0
+	for _, e := range h.see(x.ID).season(1).Episodes {
+		if e.Copy != nil || e.Wanted && e.Note != "" && !strings.HasPrefix(e.Note, "Fake indexer didn't provide the NZB file.") {
+			t.Errorf("episode %d: %s %+v", e.Number, e.Note, e.Copy)
+		}
+		if e.Note != "" {
+			aired++
+		}
+	}
+	if aired <= nzbTries {
+		t.Fatal("too few episodes to show anything:", aired)
+	}
+	h.w.NZBLimit = false
+	h.hunt(x.ID, 1, 0, "")
+	for _, e := range h.see(x.ID).season(1).Episodes[:aired] {
+		if e.Copy == nil {
+			t.Errorf("episode %d: %s", e.Number, e.Note)
+		}
 	}
 }

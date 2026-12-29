@@ -175,3 +175,35 @@ func TestSpecialsGoByTitle(t *testing.T) {
 		t.Error("a release someone picked goes by its numbers", got)
 	}
 }
+
+// TMDB tells versions of a special apart with a remark that releases leave out.
+func TestSpecialsWithRemarks(t *testing.T) {
+	s := NewSeries(&adapter.Show{Title: "Star Fleet", Year: 1966, Runtime: 50}, "standard", []Slot{
+		{Ref: Ref{0, 1}, Title: "The Cage (Original Pilot)", Aired: true, Runtime: 60}, {Ref: Ref{0, 2}, Title: "The Cage (Extended Version)", Aired: true, Runtime: 60},
+		{Ref: Ref{0, 3}, Title: "Star Fleet (Pilot)", Aired: true}, {Ref: Ref{0, 4}, Title: "Early Cuts (Chapter 4)", Aired: true}, {Ref: Ref{1, 1}, Title: "The Man Trap", Aired: true}})
+	for name, want := range map[string]Ref{
+		"Star Fleet S00E01 The Cage 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune":       {0, 1},
+		"Star.Fleet.S00E01.The.Cage.Original.Pilot.1080p.H265-Zero00":             {0, 1},
+		"Star.Fleet.S00E02.The.Cage.1080p.WEB":                                    {0, 2},
+		"Star.Fleet.S00E07.The.Cage.Extended.Version.1080p.WEB":                   {0, 2},
+		"Star.Fleet.S00E05.The.Cage.1080p.WEB":                                    {}, // either version
+		"Star.Fleet.S00E03.Star.Fleet.Presents.Something.1080p.WEB":               {},
+		"Star.Fleet.S00E04.Early.Cuts.1080p.WEB":                                  {},
+		"Star.Fleet.S00E01.Fan.Day.Panel.The.Cage.1080p.WEB":                      {},
+		"Star Fleet The Original Series (1966) S00E01 UNAIRED-PILOT 1080p WEB-DL": {},
+	} {
+		v, refs := s.Judge(adapter.Release{Title: name, Size: 4e9}, BuiltIn()[0], []string{"en"})
+		if want == (Ref{}) {
+			if v.Rejected == "" {
+				t.Errorf("%s: taken for %v", name, refs)
+			}
+		} else if v.Rejected != "" || len(refs) != 1 || refs[0] != want {
+			t.Errorf("%s: %q %v", name, v.Rejected, refs)
+		}
+	}
+	for r, want := range map[Ref]string{{0, 1}: "The Cage", {0, 3}: "", {0, 4}: "Early Cuts", {1, 1}: ""} {
+		if got := s.Findable(r); got != want {
+			t.Errorf("%v: %q", r, got)
+		}
+	}
+}

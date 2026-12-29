@@ -140,17 +140,19 @@ func (s *Service) showList(ctx context.Context, where string, args ...any) ([]*S
 // ListedShow is a show with what the overview needs.
 type ListedShow struct {
 	*Show
-	Added           string   `json:"addedBy"`
-	Ready           int      `json:"ready"`
-	Missing         int      `json:"missing"`         // aired and wanted, but without a file
-	Broken          int      `json:"broken"`          // ready, but the file no longer works
-	SpecialsReady   int      `json:"specialsReady"`   // part of Ready
-	SpecialsMissing int      `json:"specialsMissing"` // part of Missing
-	Better          int      `json:"better"`          // ready, but could be better
-	Unaired         int      `json:"unaired"`         // wanted, but not out yet
-	Working         bool     `json:"working"`
-	Next            *Next    `json:"next"`
-	Files           []*Alike `json:"files"`
+	Added             string   `json:"addedBy"`
+	Ready             int      `json:"ready"`
+	Missing           int      `json:"missing"`           // aired and wanted, but without a file
+	Broken            int      `json:"broken"`            // ready, but the file no longer works
+	SpecialsReady     int      `json:"specialsReady"`     // part of Ready
+	SpecialsMissing   int      `json:"specialsMissing"`   // part of Missing
+	Searching         int      `json:"searching"`         // part of Missing: being searched for right now
+	SpecialsSearching int      `json:"specialsSearching"` // part of Searching
+	Better            int      `json:"better"`            // ready, but could be better
+	Unaired           int      `json:"unaired"`           // wanted, but not out yet
+	Working           bool     `json:"working"`
+	Next              *Next    `json:"next"`
+	Files             []*Alike `json:"files"`
 }
 
 // Alike counts a show's files that are the same in what the overview filters by.
@@ -250,10 +252,13 @@ func (s *Service) Shows(ctx context.Context) ([]*ListedShow, error) {
 		}, "SELECT show_id,service,title,score,COUNT(*) FROM episode_copies WHERE current=1 GROUP BY show_id,service,title,score"),
 		read(func(r *sql.Rows) error {
 			var id string
-			err := r.Scan(&id)
-			get(id).Working = true
+			var all, specials int
+			err := r.Scan(&id, &all, &specials)
+			x := get(id)
+			x.Working, x.Searching, x.SpecialsSearching = true, min(all, x.Missing), min(specials, x.SpecialsMissing)
 			return err
-		}, "SELECT DISTINCT show_id FROM seasons WHERE working>=0"),
+		}, `SELECT s.show_id, COUNT(e.number), COALESCE(SUM(e.season=0),0) FROM seasons s LEFT JOIN episodes e ON e.show_id=s.show_id AND e.season=s.number AND s.working IN (0,e.number)
+			AND e.link='' AND e.wanted=1 AND e.aside=0 AND e.air_at<>0 AND e.air_at<=? WHERE s.working>=0 GROUP BY s.show_id`, now),
 		read(func(r *sql.Rows) error {
 			var id, who string
 			err := r.Scan(&id, &who)

@@ -470,10 +470,14 @@ func (h *hunt) why(e *Episode) string {
 		return "That release didn't work, so nothing changed."
 	case e.link != "" && !e.Copy.bad():
 		return "Nothing found is clearly better."
+	case h.t.nofile != "" && has(func(c *candidate) bool {
+		return c.nofile != "" || c.service == h.t.own && !c.tried && c.v.Rejected == ""
+	}):
+		return h.t.nofile
 	case !has(func(c *candidate) bool { return c.v.Rejected == "" }) && has(func(c *candidate) bool { return c.capped }):
 		return overLimits
 	case has(func(c *candidate) bool { return c.tried }):
-		return "The cached releases found didn't work."
+		return "The releases found didn't work."
 	case h.untried(e):
 		return "None of the releases tried so far are cached."
 	case has(func(c *candidate) bool { return c.v.Rejected == "" }):
@@ -630,6 +634,9 @@ func episodeWords(x *Show, series *release.Series, e *Episode) []string {
 		return []string{release.Dotted(e.Aired), code} // both are in use
 	case x.Kind == "anime" && series.Running(e.ref()) > 0:
 		return []string{fmt.Sprintf("%02d", series.Running(e.ref())), code}
+	}
+	if name := series.Findable(e.ref()); name != "" { // sites number specials differently
+		return []string{code, name}
 	}
 	return []string{code}
 }

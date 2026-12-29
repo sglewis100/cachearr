@@ -104,7 +104,7 @@ It goes through your debrid service, Decypharr, Prowlarr, TMDB and media server 
 
 ### 5. Add a movie
 
-Choose **Movies**, then **Add movie**. When it says **Ready to watch**, press play in your media server.
+Choose **Movies**, then **Add movie**. Add one or several, then close the window and open a title. When it says **Ready to watch**, press play in your media server.
 
 **Want more detail?** The [install guide](docs/install.md) explains every question the script asks, shows what you should see at each step, and helps [if something doesn't work](docs/install.md#if-something-doesnt-work). It also covers [installing by hand](docs/install.md#install-by-hand) and [updating](docs/install.md#update).
 
