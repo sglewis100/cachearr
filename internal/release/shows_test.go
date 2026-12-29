@@ -207,3 +207,106 @@ func TestSpecialsWithRemarks(t *testing.T) {
 		}
 	}
 }
+
+func season13(title string, year int, seasons ...[]string) *Series {
+	var slots []Slot
+	for n, list := range seasons {
+		for e, t := range list {
+			slots = append(slots, Slot{Ref: Ref{n + 1, e + 1}, Title: t, Aired: true, Runtime: 22})
+		}
+	}
+	return NewSeries(&adapter.Show{Title: title, Year: year, Runtime: 22, Language: "en"}, "standard", slots)
+}
+
+var bunny = [][]string{
+	{"Welcome to Sweetknuckle Junction", "SK-2.0", "Jewel Heist", "Greg Gets Puppish", "The Singing Mailman", "Rabbit Redux", "Surprise!", "Father & Son Reunion", "Piddler on the Roof", "Blah Bawls", "Dottie Heat", "Sock Like Me", "Jimmy Drives Gil Crazy"},
+	{"Bunnie Hall", "The 13th Step", "Sleazy Rider", "Dead Puppet Storage", "Blah!"},
+}
+
+// A DVD's order often isn't the one it aired in, so a pack's numbers can mean other episodes.
+func TestTitlesBeatNumbers(t *testing.T) {
+	s := season13("Greg the Bunny", 2002, bunny...)
+	dvd := map[int]string{1: "Welcome to Sweetknuckle Junction", 2: "Sock Like Me", 3: "Dottie Heat", 4: "S.K. 2.0", 5: "Piddler on the Roof", 6: "Rabbit Redux", 7: "Father & Son Reunion", 8: "Jimmy Drives Gil Crazy", 9: "Greg Gets Puppish", 10: "Surprise!", 11: "The Jewel Heist", 12: "The Singing Mailman", 13: "Blah Bawls"}
+	want := map[int]int{1: 1, 2: 12, 3: 11, 4: 2, 5: 9, 6: 6, 7: 8, 8: 13, 9: 4, 10: 7, 11: 3, 12: 5, 13: 10}
+	for _, form := range []string{"Greg the Bunny - Episode %d - %s.m4v", "Season 1/Greg the Bunny - Episode %d - %s.m4v", "Greg the Bunny/Greg.the.Bunny.S01E%02d.%s.DVDRip.x264-GRP.mkv", "Greg the Bunny - S01xE%02d - %s [DVD].avi"} {
+		var pack []adapter.File
+		for n, title := range dvd {
+			pack = append(pack, adapter.File{Name: fmt.Sprintf(form, n, title), Size: 1e8})
+		}
+		pack = append(pack, adapter.File{Name: fmt.Sprintf(form, 14, "Something Else"), Size: 1e8})
+		got := s.Files(pack, "Greg the Bunny (Complete TV Series) [13 Episodes - 2 DVD Extras]")
+		if len(got) != 13 {
+			t.Errorf("%s: %d files", form, len(got))
+		}
+		for n, e := range want {
+			if f := got[Ref{1, e}]; f.Name != fmt.Sprintf(form, n, dvd[n]) {
+				t.Errorf("%s: episode %d is %q", form, e, f.Name)
+			}
+		}
+	}
+	// In a pack that's in the usual order, files without a known title still go by their number.
+	usual := []adapter.File{{Name: "Greg.the.Bunny.S01E01.Welcome.to.Sweetknuckle.Junction.mkv", Size: 1}, {Name: "Greg.the.Bunny.S01E02.SK2.mkv", Size: 1}, {Name: "Greg.the.Bunny.S01E03.mkv", Size: 1}}
+	if got := s.Files(usual, "Greg.the.Bunny.S01.DVDRip"); len(got) != 3 || got[Ref{1, 2}].Name != usual[1].Name {
+		t.Error(got)
+	}
+	// Without titles of their own, files in the other order say nothing about which they are.
+	mixed := []adapter.File{{Name: "Greg.the.Bunny.S01E02.Sock.Like.Me.mkv", Size: 1}, {Name: "Greg.the.Bunny.S01E03.Dottie.Heat.mkv", Size: 1}, {Name: "Greg.the.Bunny.S01E04.mkv", Size: 1}}
+	if got := s.Files(mixed, "Greg.the.Bunny.S01.DVDRip"); len(got) != 2 || got[Ref{1, 12}].Name != mixed[0].Name {
+		t.Error(got)
+	}
+	for name, want := range map[string][]Ref{
+		"Greg.the.Bunny.S01E02.Sock.Like.Me.DVDRip.XviD-GRP":       {{1, 12}},
+		"Greg.the.Bunny.S01E02.DVDRip.XviD-GRP":                    {{1, 2}},
+		"Greg.The.Bunny.s02e05.Blah":                               {{2, 5}},
+		"Greg the Bunny - S01xE03 - Dottie Heat":                   {{1, 11}},
+		"Greg.the.Bunny.s01e06.Rabbit.Redux.DVDRip.XviD-Something": {{1, 6}},
+	} {
+		if _, got := s.Judge(adapter.Release{Title: name, Size: 2e8}, BuiltIn()[0], []string{"en"}); !slices.Equal(got, want) {
+			t.Error(name, got)
+		}
+	}
+	if v, _ := s.Judge(adapter.Release{Title: "Greg.The.Bunny.S01.EXTRAS.DVDRip.XviD-OSiRiS", Size: 9e8}, BuiltIn()[0], []string{"en"}); !strings.Contains(v.Rejected, "extras") {
+		t.Error(v.Rejected)
+	}
+	if v, _ := s.Judge(adapter.Release{Title: "Greg.The.Bunny.S01.Extras.Included.DVDRip.XviD-OSiRiS", Size: 3e9}, BuiltIn()[0], []string{"en"}); v.Rejected != "" {
+		t.Error(v.Rejected)
+	}
+}
+
+// "Series" can be part of a show's name, with its year right behind it. Elsewhere it means a season.
+func TestSeriesInTheName(t *testing.T) {
+	ep := func(n int) (out []string) {
+		for i := range n {
+			out = append(out, fmt.Sprintf("Tale %c", 'A'+i))
+		}
+		return
+	}
+	friday := season13("Friday the 13th: The Series", 1987, ep(26), ep(26), ep(20))
+	british := season13("Taskmaster", 2015, ep(6), ep(5), ep(5))
+	yearly := NewSeries(&adapter.Show{Title: "Digs", Year: 2012, Runtime: 22, Language: "en"}, "standard", []Slot{{Ref: Ref{2019, 1}, Title: "Tale A", Aired: true, Runtime: 22}})
+	for _, x := range []struct {
+		s    *Series
+		name string
+		want Ref
+		n    int
+	}{
+		{friday, "Friday the 13th The Series 1987 S03 DVDRip x264 [i", Ref{3, 1}, 20},
+		{friday, "Friday the 13th The Series 1987 Season 1 Complete DVDRip x264 [i ...", Ref{1, 1}, 26},
+		{friday, "Friday the 13th The Series 1987 Season 2 Complete DVDRip x264 [i ...", Ref{2, 1}, 26},
+		{friday, "Friday the 13th / Friday the 13th, Friday the 13th: The Series / Complete Season 1, Episodes 1-26 [1987, Canada, horror, mysticism, DVDRip]", Ref{1, 1}, 26},
+		{friday, "Friday the 13th the Series, Season 2 (complete, DVDrip)", Ref{2, 1}, 26},
+		{friday, "Friday.the.13th.The.Series.S03E01-The.Prophecies.DVDRip.XviD-MaG-Obfuscated", Ref{3, 1}, 1},
+		{friday, "Friday the 13th The Series Series 2 DVDRip", Ref{2, 1}, 26},
+		{british, "Taskmaster Series 3 1080p WEB-DL", Ref{3, 1}, 5},
+		{british, "Taskmaster.Series.2.720p.HDTV", Ref{2, 1}, 5},
+		{yearly, "Digs Series 2019 1080p WEB", Ref{2019, 1}, 1},
+	} {
+		v, refs := x.s.Judge(adapter.Release{Title: x.name, Size: 4e8 * int64(x.n)}, BuiltIn()[0], []string{"en"})
+		if v.Rejected != "" || len(refs) != x.n || refs[0] != x.want {
+			t.Errorf("%s: %q, %d episodes %v", x.name, v.Rejected, len(refs), refs[:min(1, len(refs))])
+		}
+	}
+	if got := friday.Files([]adapter.File{{Name: "Friday the 13th The Series 1987 S03/05 - Tale E.mkv", Size: 1}}, "Friday the 13th The Series 1987"); got[Ref{3, 5}].Name == "" {
+		t.Error(got)
+	}
+}

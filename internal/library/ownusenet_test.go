@@ -1,9 +1,11 @@
 package library
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -169,5 +171,82 @@ func TestOwnUsenetSeasonOfSingles(t *testing.T) {
 		if e.Copy == nil {
 			t.Errorf("episode %d: %s", e.Number, e.Note)
 		}
+	}
+}
+
+// A season can have many bad posts. Each episode gets its own tries, and a release group whose posts
+// keep failing goes behind the others.
+func TestOwnUsenetPastBadPosts(t *testing.T) {
+	var list []fake.Release
+	for n := range 4 {
+		list = append(list,
+			fake.Release{Title: fmt.Sprintf("Open.Show.S01E%02d.2160p.WEB-DL.H265-BAD", n+1), Hash: hash(string("0123"[n])), Size: 3e9, Usenet: true, Why: "content verification failed: x.mkv matches no media container signature"},
+			fake.Release{Title: fmt.Sprintf("Open.Show.S01E%02d.1080p.WEB-DL.H264-GOOD-Obfuscated", n+1), Hash: hash(string("4567"[n])), Size: 2e9, Usenet: true, Own: n != 3})
+	}
+	h := newHome(t, list...)
+	h.provider("last", "50")
+	x := h.hunt(h.addShow("all").ID, 1, 0, "")
+	if got := x.states(1); got != "rrrm" {
+		t.Fatal(got, h.w.Posts)
+	}
+	bad := 0
+	for _, p := range h.w.Posts {
+		if strings.HasSuffix(p, "-BAD") {
+			bad++
+		}
+	}
+	if bad > 2 {
+		t.Error("the bad group should go last after it failed:", h.w.Posts)
+	}
+	if e := x.season(1).Episodes[3]; !strings.HasPrefix(e.Note, "The releases found didn't work. ") || !strings.Contains(e.Note, "Decypharr couldn't unpack this post.") && !strings.Contains(e.Note, "no longer has all of this post") {
+		t.Error(e.Note)
+	}
+}
+
+// Longer seasons go in rounds, one right after the other, until each episode had its turn.
+func TestSearchCarriesOn(t *testing.T) {
+	defer func(n int) { singles = n }(singles)
+	singles = 1
+	var list []fake.Release
+	for n := range 4 {
+		list = append(list, fake.Release{Title: fmt.Sprintf("Open.Show.S01E%02d.1080p.WEB-DL.H264-POST", n+1), Hash: hash(string("0123"[n])), Size: 2e9, Usenet: true, Own: n != 0})
+	}
+	list = append(list, fake.Release{Title: "Open.Show.S01.1080p.WEB-DL.H264-PACK", Hash: hash("9"), Size: 9e9})
+	h := newHome(t, list...)
+	h.provider("last", "50")
+	x := h.addShow("all")
+	h.db.Exec("DELETE FROM jobs")
+	q := showRequest{ID: x.ID, Season: 1, Actor: "sam"}
+	for round := 1; ; round++ {
+		if err := h.searchShow(t.Context(), q); err != nil {
+			t.Fatal(err)
+		}
+		var payload string
+		err := h.db.QueryRow("SELECT payload FROM jobs WHERE type=? AND payload LIKE '%\"Rest\":true%'", jobShowSearch).Scan(&payload)
+		if err != nil {
+			if round < 4 {
+				t.Error("it stopped after round", round)
+			}
+			break
+		}
+		if s := h.see(x.ID).season(1); s.Working != 0 || !strings.Contains(s.Progress, "of 4 episodes so far") {
+			t.Errorf("%+v", s)
+		}
+		h.db.Exec("DELETE FROM jobs")
+		q = showRequest{}
+		if err := json.Unmarshal([]byte(payload), &q); err != nil {
+			t.Fatal(err)
+		}
+		if round > 6 {
+			t.Fatal("it never ends")
+		}
+	}
+	x = h.see(x.ID)
+	if got := x.states(1); got != "mrrr" || x.season(1).Note != "Linked 3 of 4 episodes. Cachearr will keep looking for the rest." {
+		t.Error(got, x.season(1).Note)
+	}
+	rs, err := h.ShowResults(t.Context(), x.ID, 1, 0)
+	if err != nil || !slices.ContainsFunc(rs, func(r ShowResult) bool { return strings.HasSuffix(r.Title, "-PACK") }) {
+		t.Error("what the first round found is gone:", rs, err)
 	}
 }

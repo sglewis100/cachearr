@@ -162,7 +162,7 @@ func Parse(name string) Info {
 
 // tidy drops site names from the front, and also gives the name with spaces instead of dots.
 func tidy(name string) (raw, flat string) {
-	raw = strings.TrimSpace(name)
+	raw = reposted.ReplaceAllString(strings.TrimSpace(name), "")
 	for {
 		s := site.ReplaceAllString(raw, "")
 		if s == raw || s == "" {
@@ -236,6 +236,9 @@ func Key(s string) string {
 	return strings.Join(w, "")
 }
 
+// reposted is what Usenet sites add to the name of a release that was posted again.
+var reposted = re(`(?:-(?:obfuscated|scrambled|xpost|repost|postbot|asrequested|buymore|chamele0n|altezachen|rakuv\w*))+$`)
+
 var aka = re(`\s+(aka|a k a)\s+|\s*[\[(/|]\s*`)
 
 // titles returns every title a release name could mean.
@@ -247,8 +250,14 @@ func (i Info) titles() []string {
 		}
 	}
 	add(edition.ReplaceAllString(i.Title, ""))
+	several := strings.Contains(i.Title, " / ")
 	for _, p := range aka.Split(i.Title, -1) {
 		add(p)
+		for _, q := range strings.Split(p, ", ") { // some sites list every name there is
+			if several {
+				add(q)
+			}
+		}
 		add(edition.ReplaceAllString(p, ""))
 	}
 	return out

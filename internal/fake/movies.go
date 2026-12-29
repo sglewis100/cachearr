@@ -2,6 +2,7 @@ package fake
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/md5"
 	"encoding/base64"
 	"encoding/hex"
@@ -37,6 +38,7 @@ type Release struct {
 	Never    bool   // added, but never appears in the mount
 	Broken   bool   // appears, but isn't a video
 	Usenet   bool   // offered by a Usenet indexer, and cached on TorBox if Cached says so
+	Why      string // why Decypharr can't get it ready, if not Own
 	Own      bool   // complete at the person's own Usenet provider
 }
 
@@ -483,7 +485,7 @@ func (w *World) Handler() http.Handler {
 			out := []any{}
 			for _, x := range w.Releases {
 				if slices.Contains(w.Posts, x.Title) && !x.Own && !w.Busy && r.FormValue("nzo_ids") == "id-"+x.Hash {
-					out = append(out, obj{"nzo_id": "ID-" + x.Hash, "status": "Failed", "fail_message": "missing"})
+					out = append(out, obj{"nzo_id": "ID-" + x.Hash, "status": "Failed", "fail_message": cmp.Or(x.Why, "missing")})
 				}
 			}
 			send(rw, 200, obj{"history": obj{"slots": out}})

@@ -203,6 +203,9 @@ var (
 	unknown = regexp.MustCompile(`(?i)no debrid clients available`)
 )
 
+// addTries is how often to ask again, waiting twice as long each time.
+const addTries = 3
+
 func (d *client) Add(ctx context.Context, service, hash, title string) error {
 	name := d.names[service]
 	if name == "" {
@@ -223,13 +226,13 @@ func (d *client) Add(ctx context.Context, service, hash, title string) error {
 			return err
 		}
 		// TorBox can accept a release and not know it yet a moment later. By then it has it, so asking again adds no second copy.
-		if try > 0 || !slices.ContainsFunc(out, func(r answer) bool { return early.MatchString(r.Error) }) {
+		if try == addTries || !slices.ContainsFunc(out, func(r answer) bool { return early.MatchString(r.Error) }) {
 			break
 		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(d.pause):
+		case <-time.After(d.pause << try):
 		}
 	}
 	for _, r := range out {
@@ -244,7 +247,10 @@ func (d *client) Add(ctx context.Context, service, hash, title string) error {
 		case trouble.MatchString(r.Error):
 			return &remote.Outage{Message: "Decypharr couldn't add it because of a problem with the debrid service."}
 		default:
-			return &adapter.Refused{Message: "Decypharr couldn't add it. It may no longer be cached.", Soon: early.MatchString(r.Error)}
+			if early.MatchString(r.Error) {
+				return &adapter.Refused{Message: "TorBox had trouble with it for a moment. It can be tried again.", Passing: true}
+			}
+			return &adapter.Refused{Message: "Decypharr couldn't add it. It may no longer be cached."}
 		}
 	}
 	return nil

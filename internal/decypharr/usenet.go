@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -120,6 +121,30 @@ func (p *provider) AddUsenet(ctx context.Context, title string, nzb []byte) (str
 	return strings.ToLower(r.IDs[0]), nil
 }
 
+var (
+	// Decypharr's bug with some packed posts sounds like missing pieces, so it's looked for first.
+	unpacked  = regexp.MustCompile(`(?i)(only partially covered|media container signature|content verification|unsupported (?:rar|archive|compression)|compressed)`)
+	protected = regexp.MustCompile(`(?i)(password|encrypted)`)
+	gappy     = regexp.MustCompile(`(?i)(missing|incomplete|availab|no such article|not found|\b430\b)`)
+	videoless = regexp.MustCompile(`(?i)(no (?:valid |media |video |playable )*files?)`)
+)
+
+// refusal puts Decypharr's reason in plain words. What's missing stays missing, but Decypharr may
+// learn to unpack more.
+func refusal(why string) error {
+	switch {
+	case unpacked.MatchString(why):
+		return &adapter.Refused{Message: "Decypharr couldn't unpack this post.", Days: 3}
+	case protected.MatchString(why):
+		return &adapter.Refused{Message: "This post is protected by a password.", Days: 30}
+	case videoless.MatchString(why):
+		return &adapter.Refused{Message: "This post has no video in it.", Days: 30}
+	case gappy.MatchString(why):
+		return &adapter.Refused{Message: "Your Usenet provider no longer has all of this post.", Days: 14}
+	}
+	return &adapter.Refused{Message: "Decypharr couldn't get this post ready."}
+}
+
 // Find looks for a release by the name Decypharr gave it. One whose pieces are missing is refused, and
 // cleared from Decypharr's list of failures.
 func (p *provider) Find(ctx context.Context, hash, _ string, _ bool) (string, error) {
@@ -144,6 +169,7 @@ func (p *provider) Find(ctx context.Context, hash, _ string, _ bool) (string, er
 			Slots []struct {
 				ID     string `json:"nzo_id"`
 				Status string `json:"status"`
+				Why    string `json:"fail_message"`
 			} `json:"slots"`
 		} `json:"history"`
 	}
@@ -154,7 +180,7 @@ func (p *provider) Find(ctx context.Context, hash, _ string, _ bool) (string, er
 		if strings.EqualFold(x.ID, id) && x.Status == "Failed" {
 			var done struct{}
 			p.call(ctx, remote.Form{"mode": "history", "name": "delete", "value": x.ID}, nil, &done) // only tidying
-			return "", &adapter.Refused{Message: "Your Usenet provider doesn't have all of it, or Decypharr can't stream it."}
+			return "", refusal(x.Why)
 		}
 	}
 	return "", nil

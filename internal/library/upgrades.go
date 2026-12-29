@@ -417,7 +417,7 @@ func (s *Service) upgrade(ctx context.Context, x *better) error {
 	} else if x.show {
 		var show *Show
 		if show, err = s.show(inner, x.id); err == nil {
-			_, err = s.searchSeason(inner, showRequest{ID: x.id, Season: x.season, Upgrade: true, Turn: x.misses}, show)
+			_, _, err = s.searchSeason(inner, showRequest{ID: x.id, Season: x.season, Upgrade: true, Turn: x.misses}, show)
 		}
 	} else {
 		err = s.upgradeMovie(inner, x.id)

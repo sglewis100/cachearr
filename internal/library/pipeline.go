@@ -439,6 +439,9 @@ func (s *Service) failed(ctx context.Context, c *candidate, err error, id, title
 		c.capped = c.nofile == ""
 		return nil
 	}
+	if no.Passing {
+		return events.AddFor(ctx, s.db, id, events.System, "movie.release_failed", title, c.r.Title+": "+no.Message)
+	}
 	if no.Broken {
 		// A full cache or a mount in trouble makes good releases look bad, so other files are tried first.
 		if text, err := s.mountTrouble(ctx, c); err != nil {
@@ -452,8 +455,8 @@ func (s *Service) failed(ctx context.Context, c *candidate, err error, id, title
 		return events.AddFor(ctx, s.db, id, events.System, "movie.release_failed", title, c.r.Title+": "+no.Message)
 	}
 	until := s.Now().Add(24 * time.Hour).Unix()
-	if no.Soon {
-		until = s.Now().Add(time.Hour).Unix()
+	if no.Days > 0 {
+		until = s.Now().AddDate(0, 0, no.Days).Unix()
 	}
 	if no.Forever {
 		until = 0

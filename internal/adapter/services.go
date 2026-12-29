@@ -350,7 +350,8 @@ type Refused struct {
 	Forever  bool
 	Uncached bool // it only isn't there yet
 	Broken   bool // it was added, but its file can't be read
-	Soon     bool // it may well work in an hour
+	Passing  bool // it was only a hiccup, so it can be tried again any time
+	Days     int  // how long to leave it alone, if not a day
 	Limit    bool // it would break a limit set in Cachearr, so nothing is wrong with it
 }
 

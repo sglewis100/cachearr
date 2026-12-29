@@ -24,6 +24,7 @@ type torboxMount struct {
 	root     string
 	torrents bool
 	daily    int
+	pause    time.Duration // before asking again for something TorBox doesn't know yet
 }
 
 // RegisterMount adds TorBox's own mount. Override is as for Register.
@@ -44,7 +45,7 @@ func RegisterMount(r *adapter.Registry, override map[string]string) {
 			slow := *c
 			slow.HTTP = &http.Client{Timeout: 2 * time.Minute, CheckRedirect: c.HTTP.CheckRedirect}
 			daily, _ := strconv.Atoi(v["daily"])
-			return &torboxMount{&client{c}, &client{&slow}, filepath.Clean(v["mount_path"]), v["torrents"] == "true", daily}, nil
+			return &torboxMount{&client{c}, &client{&slow}, filepath.Clean(v["mount_path"]), v["torrents"] == "true", daily, 2 * time.Second}, nil
 		}})
 }
 
@@ -112,6 +113,19 @@ type added struct {
 func (t *torboxMount) create(ctx context.Context, path string, body any) (string, error) {
 	var r added
 	status, err := t.slow.JSON(ctx, "POST", path, body, &r)
+	// TorBox can say it doesn't know something it has just accepted, and does a moment later.
+	for try := 0; try < 3 && status == 404; try++ {
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(t.pause << try):
+		}
+		r = added{}
+		status, err = t.slow.JSON(ctx, "POST", path, body, &r)
+	}
+	if status == 404 {
+		return "", &adapter.Refused{Message: "TorBox had trouble with it for a moment. It can be tried again.", Passing: true}
+	}
 	switch r.Error {
 	case "DOWNLOAD_NOT_CACHED":
 		return "", &adapter.Refused{Message: "It isn't cached.", Uncached: true}
