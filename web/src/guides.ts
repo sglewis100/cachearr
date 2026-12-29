@@ -66,8 +66,8 @@ export const guides: Record<string, Guide> = {
   usenet: {
     name: "Usenet via Decypharr", links: [["Decypharr's Usenet settings", "https://docs.decypharr.com/guides/quick-start/"]],
     steps: [
-      "You need an account with a Usenet provider, and a Usenet indexer in Prowlarr or NZBHydra2.",
-      "In Decypharr, open Settings, then **Usenet**, and enter your provider's server, port, username, password and number of connections. Leave a few connections free if you use the provider elsewhere too.",
+      "You need an account with a Usenet provider, and a Usenet indexer in Prowlarr or NZBHydra2. In Prowlarr, turn off **Redirect** for each Usenet indexer, or Cachearr can't download its NZB files.",
+      "In Decypharr, open Settings, then **Usenet**, and enter your provider's server, port, username, password and number of connections. Leave a few connections free if you use the provider elsewhere too. Turn on **SSL** and use the provider's SSL port, usually 563. Without it, your password is sent unprotected.",
       "Restart Decypharr, then add this service in Cachearr with Decypharr's address and API token.",
       "The mount folder is the one that contains `nzbs`, such as `/mounts/torbox` if it's the same Decypharr.",
     ],
@@ -92,7 +92,7 @@ ${fuse}
       "For the **Download Folder**, enter `/app/downloads`. Cachearr doesn't use it, but Decypharr asks for one.",
       "Under **Mount System**, choose DFS. Set the mount path to `/mnt/mounts/torbox`, `/mnt/mounts/realdebrid` or `/mnt/mounts/alldebrid`, the cache directory to `/app/cache`, and the disk cache size to at least `10GB`, or `50GB` if you have room. With the usual `500MB`, files stop being readable when many are added or played at once.",
       "Finish its setup. Then open Settings, then Auth, and copy the API token.",
-      "In Settings, turn off **Hearsay**, unless you want to share with other Decypharr users which releases your debrid service has. It's on by default.",
+      "In Settings, turn off **Hearsay**, unless you want to share with other Decypharr users which releases your debrid service has. It's on by default, and saving Decypharr's settings later can turn it on again, so look at it after each change. If you have several Decypharrs, do this in each one.",
       "In Cachearr, the mount folder is the same one without `/mnt`, such as `/mounts/torbox`.",
     ],
     note: "One Decypharr can hold several debrid services. With one for each, a backup copy can be the very same release on another service. You can start with one and split later.",
@@ -141,7 +141,7 @@ ${fuse}
   prowlarr: {
     name: "Prowlarr", links: [["Documentation", "https://wiki.servarr.com/prowlarr"]],
     docker: simple("prowlarr", "lscr.io/linuxserver/prowlarr:latest", 9696),
-    steps: ["Open Prowlarr at port 9696 and choose a sign-in.", "Open Indexers, choose **Add Indexer**, and add the ones you use.", "Open Settings, then General, and copy the API key."],
+    steps: ["Open Prowlarr at port 9696 and choose a sign-in.", "Open Indexers, choose **Add Indexer**, and add the ones you use.", "If you use Usenet indexers, open each one's settings in Prowlarr and turn **Redirect** off. With it on, Prowlarr sends Cachearr to the indexer's own site for each NZB file, and Cachearr can't download it. Torrent indexers can stay as they are.", "Open Settings, then General, and copy the API key."],
     note: "The best choice for most people. It covers torrent and Usenet indexers.", also: "byparr",
   },
   jackett: {
