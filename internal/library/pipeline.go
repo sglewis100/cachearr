@@ -228,18 +228,32 @@ func (s *Service) run(ctx context.Context, m *Movie, q request) error {
 		return err
 	}
 	s.note(ctx, m.ID, "Searching your indexers.")
-	list, err := s.find(ctx, t, m, profile)
-	if err != nil {
-		return err
-	}
-	if len(list) > 0 {
-		s.note(ctx, m.ID, "Checking what's cached.")
-	}
-	if err := s.checkCache(ctx, t, list, func(_ *candidate, files []adapter.File) string {
-		_, why := release.MainVideo(files, &m.Info)
-		return why
-	}); err != nil {
-		return err
+	var list []*candidate
+	for n, name := range append([]string{m.Info.Title}, release.OtherNames(m.Info.Title, m.Info.Aliases)...) {
+		// Its other names are only worth a search when nothing suitable is ready yet.
+		if n > 0 && (q.Upgrade || slices.ContainsFunc(list, func(c *candidate) bool {
+			return q.Hash == "" && c.ready() && c.v.Rejected == "" || q.Hash != "" && c.r.Hash == q.Hash
+		})) {
+			break
+		}
+		if n > 0 {
+			s.note(ctx, m.ID, "Searching as "+name+".")
+		}
+		fresh, err := s.find(ctx, t, m, name, profile)
+		if err != nil {
+			return err
+		}
+		fresh = slices.DeleteFunc(fresh, func(c *candidate) bool { return slices.ContainsFunc(list, c.same) })
+		if len(fresh) > 0 {
+			s.note(ctx, m.ID, "Checking what's cached.")
+		}
+		if err := s.checkCache(ctx, t, fresh, func(_ *candidate, files []adapter.File) string {
+			_, why := release.MainVideo(files, &m.Info)
+			return why
+		}); err != nil {
+			return err
+		}
+		list = append(list, fresh...)
 	}
 	wrongs, err := s.wrongs(ctx, m.ID)
 	if err != nil {
@@ -476,9 +490,20 @@ func (s *Service) pause(m *Movie) time.Duration {
 	return time.Duration(min(m.Misses+1, 7)) * 24 * time.Hour
 }
 
-func (s *Service) find(ctx context.Context, t *tools, m *Movie, p release.Profile) ([]*candidate, error) {
+// same reports whether another candidate is this very release.
+func (c *candidate) same(o *candidate) bool {
+	if c.r.Usenet {
+		return o.r.Source == c.r.Source
+	}
+	return o.r.Hash == c.r.Hash && (c.r.Hash != "" || o.r.Title == c.r.Title)
+}
+
+// find searches for a movie by one of its names.
+func (s *Service) find(ctx context.Context, t *tools, m *Movie, name string, p release.Profile) ([]*candidate, error) {
+	as := m.Info
+	as.Title = name
 	return s.gather(ctx, t, func(x adapter.IndexerService) ([]adapter.Release, error) {
-		return x.SearchMovie(ctx, &m.Info, t.usenet())
+		return x.SearchMovie(ctx, &as, t.usenet())
 	},
 		func(r adapter.Release) *candidate {
 			return &candidate{r: r, v: release.Judge(r, &m.Info, p, []string{"en"})}

@@ -67,6 +67,8 @@ type World struct {
 	ShowRoot    string
 	Start       time.Time        // season 2 of Open Show airs around this moment
 	Asked       []string         // TV searches, in order
+	AskedMovies []string         // movie searches, in order
+	Aliases     []string         // other names of Open Show, and of every movie
 	Twins       []map[string]any // more shows, as TMDB describes them
 }
 
@@ -118,14 +120,22 @@ func logo() []byte {
 	return b.Bytes()
 }
 
+func (w *World) aliases() (out []map[string]any) {
+	for _, a := range w.Aliases {
+		out = append(out, map[string]any{"iso_3166_1": "US", "title": a})
+	}
+	return
+}
+
 func (w *World) show() map[string]any {
 	return map[string]any{"id": openShow, "name": "Open Show", "original_name": "Open Show", "original_language": "en", "origin_country": []string{"US"}, "overview": "A made-up show.", "first_air_date": "2020-01-06",
 		"poster_path": "/poster.jpg", "backdrop_path": "/back.jpg", "images": logos, "genres": []any{map[string]any{"name": "Comedy"}}, "status": "Returning Series", "type": "Scripted", "vote_average": 8.1, "vote_count": 99,
 		"networks": []any{map[string]any{"name": "Open TV"}}, "created_by": []any{map[string]any{"name": "Cre Ator"}},
-		"seasons":           []any{map[string]any{"season_number": 0}, map[string]any{"season_number": 1}, map[string]any{"season_number": 2}},
-		"external_ids":      map[string]any{"imdb_id": "tt0000777", "tvdb_id": 7777},
-		"content_ratings":   map[string]any{"results": []any{map[string]any{"iso_3166_1": "US", "rating": "TV-PG"}}},
-		"aggregate_credits": map[string]any{"cast": []any{map[string]any{"name": "Pat Example", "profile_path": "/face.jpg", "roles": []any{map[string]any{"character": "The Lead"}}}}}}
+		"seasons":            []any{map[string]any{"season_number": 0}, map[string]any{"season_number": 1}, map[string]any{"season_number": 2}},
+		"external_ids":       map[string]any{"imdb_id": "tt0000777", "tvdb_id": 7777},
+		"alternative_titles": map[string]any{"results": w.aliases()},
+		"content_ratings":    map[string]any{"results": []any{map[string]any{"iso_3166_1": "US", "rating": "TV-PG"}}},
+		"aggregate_credits":  map[string]any{"cast": []any{map[string]any{"name": "Pat Example", "profile_path": "/face.jpg", "roles": []any{map[string]any{"character": "The Lead"}}}}}}
 }
 
 type film struct {
@@ -195,7 +205,11 @@ func (w *World) Handler() http.Handler {
 	on("tmdb", "GET /3/movie/{id}", key, func(rw http.ResponseWriter, r *http.Request) {
 		for _, f := range films {
 			if strconv.Itoa(f.id) == r.PathValue("id") {
-				send(rw, 200, f.json())
+				o := f.json()
+				if len(w.Aliases) > 0 {
+					o["alternative_titles"] = obj{"titles": w.aliases()}
+				}
+				send(rw, 200, o)
 				return
 			}
 		}
@@ -287,6 +301,8 @@ func (w *World) Handler() http.Handler {
 		words := strings.Fields(strings.ToLower(r.URL.Query().Get("query")))
 		if tv {
 			w.Asked = append(w.Asked, r.URL.Query().Get("query"))
+		} else {
+			w.AskedMovies = append(w.AskedMovies, r.URL.Query().Get("query"))
 		}
 		for n, x := range w.Releases {
 			// Like real indexers, a TV search needs every word to be in the name.

@@ -575,7 +575,11 @@ func (s *Service) prepare(ctx context.Context, t *tools, u *unit, services []int
 		}
 		u.more = len(lacking) >= 3 && u.misses < 2*(len(lacking)/atOnce+1)
 		var out []*candidate
-		for _, name := range x.names() {
+		names := x.names()
+		for n, name := range append(names, x.others()...) {
+			if n >= len(names) && len(out) > 0 {
+				break
+			}
 			for _, w := range words {
 				list, err := s.gather(ctx, t, func(ix adapter.IndexerService) ([]adapter.Release, error) {
 					return ix.SearchTV(ctx, strings.TrimSpace(name+" "+w), t.usenet())

@@ -590,6 +590,11 @@ func (h *hunt) run(ctx context.Context) error {
 			return err
 		}
 	}
+	if !h.q.Upgrade {
+		if err := h.lookFurther(ctx, pack); err != nil {
+			return err
+		}
+	}
 	h.final = true // nothing cached will do for the rest, so their own Usenet provider gets its turn
 	if len(h.left) == 0 || h.t.own == nil {
 		return nil
@@ -603,6 +608,13 @@ func (x *Show) names() []string {
 		return []string{x.Info.Title, x.Info.Romaji}
 	}
 	return []string{x.Info.Title}
+}
+
+// others are names to try when those don't find enough.
+func (x *Show) others() []string {
+	return slices.DeleteFunc(release.OtherNames(x.Info.Title, x.Info.Aliases), func(n string) bool {
+		return slices.ContainsFunc(x.names(), func(o string) bool { return release.Key(o) == release.Key(n) })
+	})
 }
 
 // boxed reports whether a season may come in a release of the complete show.
@@ -640,7 +652,37 @@ func (h *hunt) seen(hash string) bool {
 
 // look runs searches for the show with the words added, and links what suits.
 func (h *hunt) look(ctx context.Context, words ...string) error {
-	names := h.x.names()
+	return h.lookAs(ctx, h.x.names(), words...)
+}
+
+// lookFurther searches under the show's other names for what's still missing, or for a picked release that isn't found yet.
+func (h *hunt) lookFurther(ctx context.Context, pack bool) error {
+	for _, name := range h.x.others() {
+		done := func() bool {
+			return len(h.left) == 0 || h.q.Hash != "" && h.seen(h.q.Hash) || time.Since(h.started) > searchTime
+		}
+		if done() {
+			return nil
+		}
+		h.say(ctx, "Searching as "+name+".")
+		if pack {
+			if err := h.lookAs(ctx, []string{name}, fmt.Sprintf("S%02d", h.season.Number)); err != nil {
+				return err
+			}
+		}
+		for _, e := range h.goal {
+			if h.left[e.ref()] == nil || !h.asked[e.ref()] || done() {
+				continue
+			}
+			if err := h.lookAs(ctx, []string{name}, episodeWords(h.x, h.series, e)...); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (h *hunt) lookAs(ctx context.Context, names []string, words ...string) error {
 	var fresh []*candidate
 	for _, w := range words {
 		for _, name := range names {
@@ -657,13 +699,7 @@ func (h *hunt) look(ctx context.Context, words ...string) error {
 				if h.q.Hash == "" {
 					c.without(h.wrongs)
 				}
-				same := func(o *candidate) bool {
-					if c.r.Usenet {
-						return o.r.Source == c.r.Source
-					}
-					return o.r.Hash == c.r.Hash && (c.r.Hash != "" || o.r.Title == c.r.Title)
-				}
-				if !slices.ContainsFunc(h.list, same) && !slices.ContainsFunc(fresh, same) {
+				if !slices.ContainsFunc(h.list, c.same) && !slices.ContainsFunc(fresh, c.same) {
 					fresh = append(fresh, c)
 				}
 			}
@@ -1046,6 +1082,12 @@ func (h *hunt) link(ctx context.Context, es []*Episode, target string, c *candid
 
 func (h *hunt) save(ctx context.Context) error {
 	sortCandidates(h.list)
+	// Sites also return other seasons and episodes, which are no use here.
+	list := slices.DeleteFunc(slices.Clone(h.list), func(c *candidate) bool {
+		return !slices.ContainsFunc(slices.Concat(c.refs, h.series.Holds(c.r.Title)), func(r release.Ref) bool {
+			return r.Season == h.season.Number && (h.q.Episode == 0 || r.Number == h.q.Episode)
+		})
+	})
 	tx, err := h.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -1054,7 +1096,7 @@ func (h *hunt) save(ctx context.Context) error {
 	if _, err := tx.ExecContext(ctx, "DELETE FROM episode_results WHERE show_id=? AND season=? AND number=?", h.x.ID, h.season.Number, h.q.Episode); err != nil {
 		return err
 	}
-	for n, c := range h.list[:min(len(h.list), keepListed)] {
+	for n, c := range list[:min(len(list), keepListed)] {
 		points, _ := json.Marshal(append([]release.Point{}, c.v.Points...))
 		service := ""
 		if c.service != nil && c.r.Hash != "" {
