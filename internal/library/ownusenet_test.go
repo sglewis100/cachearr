@@ -121,3 +121,18 @@ func TestOwnUsenetForEpisodes(t *testing.T) {
 		}
 	}
 }
+
+// The indexer's own limit says nothing about a release, so it's asked for again next time.
+func TestOwnUsenetIndexerLimit(t *testing.T) {
+	h := newHome(t, own(false)...)
+	h.provider("last", "50")
+	h.w.NZBLimit = true
+	d := h.look(h.add(bunny).ID, "", false)
+	if d.Copy != nil || h.w.NZBs == 0 {
+		t.Fatalf("%d %+v", h.w.NZBs, d.Copy)
+	}
+	h.w.NZBLimit = false
+	if d = h.look(d.ID, "", false); d.Copy == nil || !strings.Contains(d.Copy.Title, "POST") {
+		t.Errorf("%s %+v", d.Note, d.Copy)
+	}
+}

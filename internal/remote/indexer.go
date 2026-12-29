@@ -28,12 +28,14 @@ func Key(key string) func(*http.Request) {
 
 // Follow downloads what a result links to. These links can carry an address that only works
 // elsewhere, so only the part from one of the given paths on is used, always at the service's own address.
+// If that sends it on to the indexer, it goes there without the key.
 func (c *Client) Follow(ctx context.Context, link string, limit int64, paths ...string) (*http.Response, []byte, error) {
 	if u, err := url.Parse(link); err == nil {
 		p := u.EscapedPath()
 		for _, x := range paths {
 			if n := strings.Index(p, x); n >= 0 && !strings.Contains(u.Path, "..") {
-				return c.Raw(ctx, "GET", p[n:]+"?"+u.RawQuery, nil, limit)
+				res, b, err := c.Raw(ctx, "GET", p[n:]+"?"+u.RawQuery, nil, limit)
+				return c.Away(ctx, res, b, err, limit)
 			}
 		}
 	}

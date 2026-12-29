@@ -189,10 +189,10 @@ func (h *client) search(ctx context.Context, words, category string, usenet bool
 
 func (h *client) NZB(ctx context.Context, r *adapter.Release) ([]byte, error) {
 	res, b, err := h.c.Follow(ctx, r.Link, 95<<20, "/getnzb/") // TorBox takes files under 100 MB
-	if err == nil && res.StatusCode != 200 {
-		err = errors.New("the indexer didn't provide the file")
+	if err != nil {
+		return nil, err
 	}
-	return b, err
+	return release.ReplyNZB(res, b)
 }
 
 func (h *client) Resolve(ctx context.Context, r *adapter.Release) error {

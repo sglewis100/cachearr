@@ -151,22 +151,23 @@ func (p *client) search(ctx context.Context, words, category string, usenet bool
 	return out, nil
 }
 
-// fetch downloads what a result links to. Only Prowlarr's own address is ever contacted.
+// fetch downloads what a result links to, from Prowlarr or from the indexer that Prowlarr sends it on to.
 func (p *client) fetch(ctx context.Context, r *adapter.Release, limit int64) (*http.Response, []byte, error) {
 	base, err1 := url.Parse(p.c.Base)
 	u, err2 := url.Parse(r.Link)
 	if err1 != nil || err2 != nil || r.Link == "" || u.Host != base.Host || !strings.HasPrefix(u.Path, base.Path) {
 		return nil, nil, errors.New("the indexer gave no usable link")
 	}
-	return p.c.Raw(ctx, "GET", strings.TrimPrefix(u.EscapedPath(), base.EscapedPath())+"?"+u.RawQuery, nil, limit)
+	res, b, err := p.c.Raw(ctx, "GET", strings.TrimPrefix(u.EscapedPath(), base.EscapedPath())+"?"+u.RawQuery, nil, limit)
+	return p.c.Away(ctx, res, b, err, limit)
 }
 
 func (p *client) NZB(ctx context.Context, r *adapter.Release) ([]byte, error) {
 	res, b, err := p.fetch(ctx, r, 95<<20) // TorBox takes files under 100 MB
-	if err == nil && res.StatusCode != 200 {
-		err = errors.New("the indexer didn't provide the file")
+	if err != nil {
+		return nil, err
 	}
-	return b, err
+	return release.ReplyNZB(res, b)
 }
 
 // Resolve asks Prowlarr for the torrent.

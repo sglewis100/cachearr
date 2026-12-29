@@ -42,14 +42,15 @@ type Release struct {
 
 // World imitates TMDB, Prowlarr, Decypharr and Silo, and keeps a folder as the mount.
 type World struct {
-	Mount string
-	Dav   string   // a mount of TorBox's own WebDAV
-	Hide  bool     // TorBox's WebDAV doesn't show new items yet
-	NZBs  int      // files downloaded
-	Held  []string // Usenet releases in the account
-	Posts []string // given to Decypharr for the own provider, in order
-	Busy  bool     // Decypharr is still checking them
-	NoOwn bool     // Decypharr has no provider
+	Mount    string
+	Dav      string   // a mount of TorBox's own WebDAV
+	Hide     bool     // TorBox's WebDAV doesn't show new items yet
+	NZBs     int      // files downloaded
+	NZBLimit bool     // the indexer says its limit is reached
+	Held     []string // Usenet releases in the account
+	Posts    []string // given to Decypharr for the own provider, in order
+	Busy     bool     // Decypharr is still checking them
+	NoOwn    bool     // Decypharr has no provider
 
 	mu          sync.Mutex
 	Releases    []Release
@@ -323,13 +324,25 @@ func (w *World) Handler() http.Handler {
 	})
 	on("prowlarr", "GET /1/download", nil, func(rw http.ResponseWriter, r *http.Request) {
 		n, _ := strconv.Atoi(r.URL.Query().Get("link"))
-		if x := w.Releases[n]; x.Usenet {
-			w.NZBs++
-			fmt.Fprintf(rw, `<?xml version="1.0" encoding="iso-8859-1"?><nzb><file subject="x"><segments><segment number="1">%s@post</segment></segments></file></nzb>`, x.Hash)
+		if w.Releases[n].Usenet { // Prowlarr always sends these on to the indexer
+			rw.Header().Set("Location", fmt.Sprintf("http://%s/indexer/getnzb?id=%d", r.Host, n))
+			rw.WriteHeader(301)
 			return
 		}
 		rw.Header().Set("Location", "magnet:?xt=urn:btih:"+w.Releases[n].Hash)
 		rw.WriteHeader(302)
+	})
+	on("indexer", "GET /indexer/getnzb", nil, func(rw http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Api-Key") != "" || r.Header.Get("Referer") != "" {
+			panic("Prowlarr's key was carried to the indexer")
+		}
+		n, _ := strconv.Atoi(r.URL.Query().Get("id"))
+		w.NZBs++
+		if w.NZBLimit {
+			fmt.Fprint(rw, `<?xml version="1.0" encoding="UTF-8"?><error code="501" description="Request limit reached"/>`)
+			return
+		}
+		fmt.Fprintf(rw, `<?xml version="1.0" encoding="iso-8859-1"?><nzb><file subject="x"><segments><segment number="1">%s@post</segment></segments></file></nzb>`, w.Releases[n].Hash)
 	})
 
 	on("torbox", "GET /v1/api/torrents/checkcached", nil, func(rw http.ResponseWriter, r *http.Request) {

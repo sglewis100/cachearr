@@ -137,7 +137,7 @@ After you create the account, the wizard opens by itself. It has a step for each
 |---|---|
 | Debrid services | Paste the API key from your debrid account |
 | Mounts | Open Decypharr in another tab, go through its short setup, and copy its API token to Cachearr. Also turn off **Hearsay** there (see below) |
-| Indexers | Open Prowlarr in another tab, add the indexers you want, and copy its API key to Cachearr. For Usenet indexers, turn off **Redirect** (see below) |
+| Indexers | Open Prowlarr in another tab, add the indexers you want, and copy its API key to Cachearr. |
 | Titles and artwork | Paste your TMDB API key |
 | Library folders | Press **Save and continue**. The folders are already filled in |
 | Media servers | Connect Plex, Jellyfin, Emby or Silo. Cachearr also warns you about settings that use up your bandwidth |
@@ -147,10 +147,7 @@ After you create the account, the wizard opens by itself. It has a step for each
 > [!TIP]
 > **Two kinds of addresses.** In your browser, you open Prowlarr at `http://192.168.1.50:9696`. But programs find each other by name, so in Cachearr you enter `http://prowlarr:9696`. `next-steps.txt` lists both.
 
-**Two settings to change in the other programs:**
-
-- **Hearsay, in Decypharr.** It tells other Decypharr users which releases your debrid service has, and it's on by default. If you don't want to share that, open Decypharr's Settings, then **Hearsay**, clear **Enable local Hearsay** and save. Look at it again whenever you've changed other settings in Decypharr, because saving can turn it back on. If you have several Decypharrs, do this in each one.
-- **Redirect, in Prowlarr, only if you use Usenet.** Open **Indexers**, choose your Usenet indexer (such as NZBgeek), turn **Redirect** off and save. Do this for every Usenet indexer. With it on, Cachearr finds releases but can't download their NZB files. Torrent indexers can stay as they are.
+**One setting to change in Decypharr: Hearsay.** It tells other Decypharr users which releases your debrid service has, and it's on by default. If you don't want to share that, open Decypharr's Settings, then **Hearsay**, clear **Enable local Hearsay** and save. Look at it again whenever you've changed other settings in Decypharr, because saving can turn it back on. If you have several Decypharrs, do this in each one.
 
 You can leave the wizard and continue later, or open it again from Settings. [Set up each service](services.md) has the same instructions on one page.
 
@@ -178,7 +175,6 @@ Run commands that start with `docker compose` in Cachearr's folder: type `cd /sr
 | Cachearr can't write to a folder | The folder's owner, and `PUID` and `PGID` in `.env` |
 | It's ready in Cachearr but doesn't play | The two `volumes` lines on your media server, including `rslave`. See [the folders](#how-the-folders-work) |
 | Prowlarr or Bazarr doesn't accept the name in the address | Add its container name, such as `prowlarr`, to the allowed hosts in its Settings, General, then restart it |
-| Usenet releases are found, but none is ever used | In Prowlarr, turn off **Redirect** for each Usenet indexer, then search again |
 | Names like `decypharr` can't be found | Both containers must be on the same Docker network |
 
 ## How the folders work

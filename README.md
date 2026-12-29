@@ -179,7 +179,7 @@ If you'd rather write the Docker files yourself:
 
 ## Privacy
 
-Cachearr collects no usage data. It contacts only the services you connect.
+Cachearr collects no usage data. It contacts only the services you connect, and the indexers in Prowlarr or NZBHydra2 when they send it there for a file.
 
 This product uses the TMDB API but is not endorsed or certified by TMDB. Exact air times come from [TVmaze](https://www.tvmaze.com) (CC BY-SA). It needs no key, and Cachearr sends it only a show's public ID number.
 

@@ -1,6 +1,7 @@
 package release
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -34,4 +35,13 @@ func ReplyHash(res *http.Response, b []byte) (string, error) {
 		return "", errors.New("the indexer didn't provide the torrent")
 	}
 	return TorrentHash(b)
+}
+
+// ReplyNZB returns the file in an indexer's reply. Indexers also report their limits and other trouble
+// as a page or a message in its place, which says nothing about the release.
+func ReplyNZB(res *http.Response, b []byte) ([]byte, error) {
+	if res.StatusCode != 200 || !bytes.Contains(bytes.ToLower(b[:min(len(b), 8<<10)]), []byte("<nzb")) {
+		return nil, errors.New("the indexer didn't provide the file")
+	}
+	return b, nil
 }

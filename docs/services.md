@@ -37,7 +37,7 @@ This streams from your own Usenet provider. It has nothing to do with TorBox's U
 
 [Decypharr's Usenet settings](https://docs.decypharr.com/guides/quick-start/)
 
-1. You need an account with a Usenet provider, and a Usenet indexer in Prowlarr or NZBHydra2. In Prowlarr, turn off **Redirect** for each Usenet indexer, or Cachearr can't download its NZB files.
+1. You need an account with a Usenet provider, and a Usenet indexer in Prowlarr or NZBHydra2.
 2. In Decypharr, open Settings, then **Usenet**, and enter your provider's server, port, username, password and number of connections. Leave a few connections free if you use the provider elsewhere too. Turn on **SSL** and use the provider's SSL port, usually 563. Without it, your password is sent unprotected.
 3. Restart Decypharr, then add this service in Cachearr with Decypharr's address and API token.
 4. The mount folder is the one that contains `nzbs`, such as `/mounts/torbox` if it's the same Decypharr.
@@ -159,8 +159,7 @@ The best choice for most people. It covers torrent and Usenet indexers.
 
 1. Open Prowlarr at port 9696 and choose a sign-in.
 2. Open Indexers, choose **Add Indexer**, and add the ones you use.
-3. If you use Usenet indexers, open each one's settings in Prowlarr and turn **Redirect** off. With it on, Prowlarr sends Cachearr to the indexer's own site for each NZB file, and Cachearr can't download it. Torrent indexers can stay as they are.
-4. Open Settings, then General, and copy the API key.
+3. Open Settings, then General, and copy the API key.
 
 ### Jackett
 
