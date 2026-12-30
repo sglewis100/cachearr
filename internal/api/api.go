@@ -687,6 +687,13 @@ func (s *Server) routes() []route {
 		{"POST", "/api/naming/{kind}/undo", auth.ManageSystem, func(_ http.ResponseWriter, r *request) (any, error) {
 			return done{true}, s.Library.UndoRename(r.Context(), r.user.Username, r.PathValue("kind"))
 		}},
+		{"GET", "/api/shows/order", auth.ManageSystem, func(_ http.ResponseWriter, r *request) (any, error) { return s.Library.Numbering(r.Context()) }},
+		{"PUT", "/api/shows/order", auth.ManageSystem, s.order(func(r *request, b order) error { return s.Library.ChooseOrder(r.Context(), r.user.Username, b.Order) })},
+		{"GET", "/api/shows/order/changes", auth.ManageSystem, func(_ http.ResponseWriter, r *request) (any, error) { return s.Library.Planned() }},
+		{"POST", "/api/shows/order/check", auth.ManageSystem, s.order(func(r *request, b order) error { return s.Library.CheckSwitch(r.Context(), b.Order) })},
+		{"POST", "/api/shows/order/switch", auth.ManageSystem, s.order(func(r *request, b order) error {
+			return s.Library.StartSwitch(r.Context(), r.user.Username, b.Order, b.Acknowledged)
+		})},
 		{"GET", "/api/art/{size}/{file}", auth.ViewLibrary, s.art},
 		{"GET", "/api/settings/library", auth.ViewLibrary, s.librarySettings},
 		{"PUT", "/api/settings/library", auth.ManageSystem, s.saveLibrarySettings},
@@ -1337,6 +1344,22 @@ func (s *Server) saveNaming(_ http.ResponseWriter, r *request) (any, error) {
 	}
 	p.Kind = r.PathValue("kind")
 	return s.Library.SaveNaming(r.Context(), r.user.Username, p)
+}
+
+// order names whose episode numbers to follow. Acknowledged is what someone typed about lost progress.
+type order struct {
+	Order        string `json:"order"`
+	Acknowledged string `json:"acknowledged"`
+}
+
+func (s *Server) order(do func(*request, order) error) func(http.ResponseWriter, *request) (any, error) {
+	return func(_ http.ResponseWriter, r *request) (any, error) {
+		b, err := read[order](r)
+		if err != nil {
+			return nil, err
+		}
+		return done{true}, do(r, b)
+	}
 }
 
 func (s *Server) searchMovie(_ http.ResponseWriter, r *request) (any, error) {

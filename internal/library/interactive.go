@@ -70,7 +70,7 @@ type Opened struct {
 	Where string     `json:"where"`
 	Added bool       `json:"added"` // it had to be added to find out
 	Files []OpenFile `json:"files"`
-	Plain []OpenFile `json:"byNumber,omitempty"` // by TMDB's own numbers, where releases go by others
+	Plain []OpenFile `json:"byNumber,omitempty"` // by the library's own numbers, where releases go by others
 }
 
 type OpenFile struct {

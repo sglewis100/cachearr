@@ -104,6 +104,8 @@ export const words: Record<string, (e: Activity) => string> = {
   "naming.changed": (e) => `changed the naming profile ${e.subject}`,
   "naming.removed": (e) => `deleted the naming profile ${e.subject}`,
   "naming.chosen": (e) => `chose the naming profile ${e.subject} for ${e.detail}`,
+  "library.order": (e) => `set the episode order to ${e.subject}`,
+  "library.switching": () => `started renaming shows to the other episode order`,
   "library.renaming": (e) => `started renaming ${e.subject}`,
   "library.unrenaming": (e) => `started giving ${e.subject} their old names back`,
   "movie.added": (e) => `added ${e.subject}`,

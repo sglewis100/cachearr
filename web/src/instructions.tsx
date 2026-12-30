@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { useApi } from "./api";
-import { guides, parts, type Guide } from "./guides";
+import { guides, orderSetting, parts, stepsFor, type EpisodeOrder, type Guide } from "./guides";
 import { listed } from "./words";
 import { Problem, useAction } from "./ui";
 
@@ -36,6 +36,7 @@ const Steps = ({ list }: { list: string[] }) => <ol className="bullets">{list.ma
 
 export function Instructions({ type }: { type: string }) {
   const g: Guide | undefined = guides[type];
+  const { data } = useApi<{ order: EpisodeOrder }>(["plex", "emby", "jellyfin", "silo"].includes(type) ? "/api/shows/order" : "", "order");
   if (!g) return null;
   return (
     <div className="instructions">
@@ -48,7 +49,7 @@ export function Instructions({ type }: { type: string }) {
         {g.docker && <><p>Then start it:</p><CodeBlock label="Command" text="docker compose up -d" /></>}
         {g.volumes && <><p>{g.docker ? "Already running it?" : ""} Add these to its <code>volumes</code>. Without them, titles show up but don't play.</p><CodeBlock label="volumes" text={g.volumes} /></>}
       </details>}
-      <Steps list={g.steps} />
+      <Steps list={stepsFor(type, data?.order)} />
       {g.also && <details><summary>If an indexer is behind Cloudflare</summary><Instructions type={g.also} /></details>}
       {g.careful && <Careful careful={g.careful} />}
     </div>
@@ -63,13 +64,12 @@ const Careful = ({ careful: c }: { careful: NonNullable<Guide["careful"]> }) => 
   </div>
 );
 
-type ServerSetup = { id: string; name: string; movies: boolean; shows: boolean; wide: string[]; libraries: { name: string; settings: string[] }[]; type: string; order: Order; orders: { name: string; order: Order }[]; error?: string };
-type Order = "TMDB" | "TheTVDB";
+type ServerSetup = { id: string; name: string; movies: boolean; shows: boolean; wide: string[]; libraries: { name: string; settings: string[] }[]; type: string; order: EpisodeOrder; orders: { name: string; order: EpisodeOrder }[]; error?: string };
 const trash = "Empty trash automatically after every scan";
 
 // What each media server says about its own libraries and risky settings. Cachearr only reads them.
 export function ServerCheck() {
-  const { data, error, reload } = useApi<ServerSetup[]>("/api/media-servers/setup", "integrations");
+  const { data, error, reload } = useApi<ServerSetup[]>("/api/media-servers/setup", "integrations order");
   const act = useAction();
   if (error) return <Problem>{error}</Problem>;
   if (data && !data.length) return null;
@@ -89,7 +89,7 @@ export function ServerCheck() {
             {!s.error && folders.length > 0 && <p className="note warning"><strong>No library covers your {listed(folders)} folder{folders.length > 1 ? "s" : ""} yet.</strong> Add {folders.length > 1 ? "them" : "it"} in {s.name}, at the same path as in Cachearr.</p>}
             {(heavy.length > 0 || s.libraries.length > 0) && <div className="note warning"><strong>These read whole files from your debrid service. Turn them off:</strong>
               <ul className="bullets">{heavy.map((x) => <li key={x}>{x}</li>)}{s.libraries.map((l) => <li key={l.name}>{l.name} library: {listed(l.settings)}</li>)}</ul></div>}
-            {s.orders.length > 0 && <div className="note warning"><strong>{listed(s.orders.map((l) => l.name))} number{s.orders.length > 1 ? "" : "s"} episodes like {s.orders[0].order}, but Cachearr uses {s.order}.</strong>
+            {s.orders.length > 0 && <div className="note warning"><strong>{listed(s.orders.map((l) => l.name))} number{s.orders.length > 1 ? "" : "s"} episodes like {s.orders[0]!.order}, but Cachearr uses {s.order}.</strong>
               <p>Some episodes can get the wrong title or picture. <Rich text={orderSetting(s.type, s.order)} /></p></div>}
             {s.wide.includes(trash) && <p className="note warning"><strong>{trash} is on.</strong> Turn it off, or Plex can drop titles while a mount is briefly down.</p>}
           </div></li>

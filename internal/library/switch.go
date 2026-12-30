@@ -840,12 +840,13 @@ type SwitchPlan struct {
 }
 
 type PlannedShow struct {
-	ID    string   `json:"id"`
-	Title string   `json:"title"`
-	Year  int      `json:"year"`
-	Moved int      `json:"moved"` // files with other numbers
-	Files []Rename `json:"files"`
-	Stays string   `json:"stays"` // why it can't be switched
+	ID      string   `json:"id"`
+	Title   string   `json:"title"`
+	Year    int      `json:"year"`
+	Moved   int      `json:"moved"` // files with other numbers
+	Renamed int      `json:"renamed"`
+	Files   []Rename `json:"files,omitempty"` // only for the list of changes
+	Stays   string   `json:"stays"`           // why it can't be switched
 }
 
 // SwitchServer is a media server that has to follow.
@@ -866,6 +867,14 @@ func (s *Service) planned() *SwitchPlan {
 	c := *s.switchTo
 	c.Shows, c.Servers = slices.Clone(c.Shows), slices.Clone(c.Servers)
 	return &c
+}
+
+// Planned is everything the latest check found, with each file's new name.
+func (s *Service) Planned() (*SwitchPlan, error) {
+	if p := s.planned(); p != nil && p.At > 0 {
+		return p, nil
+	}
+	return nil, &Stop{"Check what would change first."}
 }
 
 // CheckSwitch starts working out what a switch would do. Nothing is changed.
@@ -995,7 +1004,8 @@ func (p *SwitchPlan) count(w *switching, profile naming.Profile) {
 			x.Files = c.Files
 		}
 	}
-	p.Files += len(x.Files)
+	x.Renamed = len(x.Files)
+	p.Files += x.Renamed
 	switch {
 	case x.Moved > 0:
 		p.Affected += x.Moved

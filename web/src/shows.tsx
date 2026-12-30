@@ -18,7 +18,7 @@ import { Suspects, type Suspect } from "./wrong";
 export type Info = { tmdbId: number; title: string; listedTitle?: string; originalTitle?: string; aliases?: string[]; year: number; first?: string; overview?: string; tagline?: string; runtime?: number; genres?: string[]; poster?: string; backdrop?: string; logo?: string; language?: string;
   rating?: string; score?: number; votes?: number; stage?: string; networks?: string[]; creators?: string[]; cast?: { name: string; role?: string; photo?: string }[]; keywords?: string[] };
 type Found = Info & { id?: string };
-type Show = { id: string; profile: string; kind: "standard" | "daily" | "anime"; follow: boolean; keep: number; createdAt: number; info: Info };
+type Show = { id: string; profile: string; kind: "standard" | "daily" | "anime"; follow: boolean; keep: number; createdAt: number; info: Info; order: string; apart?: string };
 export type Next = { season: number; number: number; title: string; airAt: number; aired: string };
 export type Listed = Show & { addedBy: string; ready: number; missing: number; specialsReady: number; specialsMissing: number; searching: number; specialsSearching: number; broken: number; better: number; unaired: number; working: boolean; next: Next | null; files: { service: string; resolution: number; score: number; count: number }[] };
 type Episode = { season: number; number: number; title: string; overview: string; aired: string; airAt: number; runtime: number; wanted: boolean; note: string; searchedAt: number; nextAt: number; status: "ready" | "missing" | "unaired" | "skipped" | "old"; better?: boolean; older: boolean; kept: boolean; copy: Copied | null; coming?: Coming; backups?: Backup[] };
@@ -450,7 +450,8 @@ export function ShowPage({ id, me, go }: { id: string; me: User; go: (p: string)
         </div>
       </div>
       <section><div className="season-bar"><h2>Seasons</h2>{s.seasons.length > 1 && <Choice label="Seasons Sort" value={order} onChange={setOrder} options={orders} />}</div>
-        {s.seasons.length ? <ul className="seasons">{inOrder(s.seasons, order).map((x) => <SeasonBlock key={x.number} start={x.number === first[0] ? first[1] ?? 0 : -1} show={id} title={i.title} words={s.words} seasons={s.seasons} keep={s.keep} target={s.target} season={x} manage={manage} me={me} go={go} look={s.look} reload={reload} />)}</ul> : <p className="muted">TMDB doesn't list any episodes yet. Cachearr checks twice a day.</p>}
+        {s.seasons.length ? <ul className="seasons">{inOrder(s.seasons, order).map((x) => <SeasonBlock key={x.number} start={x.number === first[0] ? first[1] ?? 0 : -1} show={id} title={i.title} words={s.words} seasons={s.seasons} keep={s.keep} target={s.target} season={x} manage={manage} me={me} go={go} look={s.look} reload={reload} />)}</ul> : <p className="muted">{s.order} doesn't list any episodes yet. Cachearr checks twice a day.</p>}
+        {s.apart && <p className="muted">This show is numbered like {s.order}, not like the rest of your library: {s.apart}</p>}
         <p className="help">Exact air times come from <a href="https://www.tvmaze.com" target="_blank" rel="noreferrer">TVmaze</a>.</p>
       </section>
       {!!i.cast?.length && <section><h2>Cast</h2><ul className="cast">{i.cast.map((p, n) => <li key={n}><Face photo={p.photo} /><span><strong>{p.name}</strong>{p.role && <span className="muted">{p.role}</span>}</span></li>)}</ul></section>}

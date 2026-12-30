@@ -547,6 +547,18 @@ func TestMovieRoles(t *testing.T) {
 		mover.want(403, r[0], r[1], o{})
 	}
 	admin.want(200, "DELETE", "/api/naming/movies/"+short, nil)
+	if n := admin.want(200, "GET", "/api/shows/order", nil); n["order"] != "TMDB" || n["ready"] != false || n["plan"] != nil {
+		t.Error(n)
+	}
+	admin.want(200, "PUT", "/api/shows/order", o{"order": "TMDB"})
+	admin.want(409, "PUT", "/api/shows/order", o{"order": "TheTVDB"}) // there's no key for it
+	admin.want(409, "PUT", "/api/shows/order", o{"order": "Other"})
+	admin.want(409, "POST", "/api/shows/order/check", o{"order": "TheTVDB"})
+	admin.want(409, "GET", "/api/shows/order/changes", nil)
+	admin.want(409, "POST", "/api/shows/order/switch", o{"order": "TheTVDB", "acknowledged": "I Acknowledge"})
+	for _, r := range [][2]string{{"GET", "/api/shows/order"}, {"PUT", "/api/shows/order"}, {"GET", "/api/shows/order/changes"}, {"POST", "/api/shows/order/check"}, {"POST", "/api/shows/order/switch"}} {
+		mover.want(403, r[0], r[1], o{"order": "TMDB"})
+	}
 	undated := admin.want(200, "POST", "/api/movies", o{"tmdbId": 999002, "profile": "balanced"})["id"].(string)
 	full, _ := a.user(admin, "helper", "full")
 	if n := full.want(200, "POST", "/api/movies/"+undated+"/refresh", nil); n["changed"] != false {

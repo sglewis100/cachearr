@@ -258,7 +258,7 @@ Some indexers are behind Cloudflare, which Prowlarr and Jackett can't get past a
 
 ### TheTVDB
 
-Optional. Releases often follow TheTVDB's numbers, which split or join some episodes differently than TMDB. With its list, Cachearr can tell which episode such a file really is, and names it the TMDB way. Without a key it uses TVmaze's list, which needs none but covers less. TheTVDB is sent only a show's number.
+Optional. Releases often follow TheTVDB's numbers, which split or join some episodes differently than TMDB. With its list, Cachearr can tell which episode such a file really is. You can also number your whole library like TheTVDB. Without a key it uses TVmaze's list, which needs none but covers less. TheTVDB is sent only a show's number.
 
 [Get a key](https://www.thetvdb.com/dashboard/account/apikey) · [How its keys work](https://www.thetvdb.com/api-information)
 
@@ -313,8 +313,10 @@ Then:
 1. Open Plex at port 32400, at `/web`, and sign in.
 2. Turn off the settings below **before** you add a library.
 3. Add `/library/movies` as a movie library and `/library/shows` as a TV library. Don't add `/mounts`: it would show everything in your account.
-4. For the TV library, open **Advanced** and check that **Episode Ordering** is **The Movie Database (Aired)**, which is usual for new libraries. Cachearr names episodes with TMDB's numbers. With another order, some episodes get the wrong title or picture.
+4. In the TV library's **Advanced** settings, set **Episode Ordering** to **The Movie Database (Aired)**, which is usual for new libraries. With another order than Cachearr's, some episodes get the wrong title or picture.
 5. Find your token, and enter it here.
+
+If Cachearr follows TheTVDB's episode order instead: In the TV library's **Advanced** settings, set **Episode Ordering** to **TheTVDB (Aired)**.
 
 > [!WARNING]
 > **Turn these off first.** Your files aren't on your disk, so your debrid service has to send every file that gets read. Reading a whole library that way is terabytes, and it can get your account limited.
@@ -350,8 +352,10 @@ Already running it? Add these to its `volumes`:
 
 1. Open Emby at port 8096 and follow its setup.
 2. Add `/library/movies` as a movie library and `/library/shows` as a TV library. Don't add `/mounts`: it would show everything in your account. Choose the settings below while you add each one.
-3. For the TV library, turn on **TheMovieDb** and move it to the top in every list of metadata downloaders and image fetchers: for series, seasons and episodes. Emby prefers TheTVDB unless you change this. Cachearr names episodes with TMDB's numbers. With another order, some episodes get the wrong title or picture.
+3. In the TV library's options, turn on **TheMovieDb** and move it to the top in every list of metadata downloaders and image fetchers: for series, seasons and episodes. Emby prefers TheTVDB unless you change this. With another order than Cachearr's, some episodes get the wrong title or picture.
 4. In its settings, open API Keys under Advanced and create one for Cachearr.
+
+If Cachearr follows TheTVDB's episode order instead: In the TV library's options, turn on **TheTVDB** and move it to the top in every list of metadata downloaders and image fetchers: for series, seasons and episodes. Emby does this unless you change it.
 
 > [!WARNING]
 > **Turn these off first.** Your files aren't on your disk, so your debrid service has to send every file that gets read. Reading a whole library that way is terabytes, and it can get your account limited.
@@ -386,8 +390,10 @@ Already running it? Add these to its `volumes`:
 
 1. Open Jellyfin at port 8096 and follow its setup.
 2. Add `/library/movies` as a movie library and `/library/shows` as a TV library. Don't add `/mounts`: it would show everything in your account. Choose the settings below while you add each one.
-3. For the TV library, turn on **TheMovieDb** in every list of metadata downloaders and image fetchers: for series, seasons and episodes. If you use the TheTVDB plugin, keep TheMovieDb above it. Cachearr names episodes with TMDB's numbers. With another order, some episodes get the wrong title or picture.
+3. In the TV library's options, turn on **TheMovieDb** in every list of metadata downloaders and image fetchers: for series, seasons and episodes. If you use the TheTVDB plugin, keep TheMovieDb above it. With another order than Cachearr's, some episodes get the wrong title or picture.
 4. In its dashboard, open API Keys and create one for Cachearr.
+
+If Cachearr follows TheTVDB's episode order instead: Install the **TheTVDB** plugin under Plugins in the dashboard, and restart Jellyfin. Then, in the TV library's options, turn on **TheTVDB** and move it to the top in every list of metadata downloaders and image fetchers: for series, seasons and episodes.
 
 > [!WARNING]
 > **Turn these off first.** Your files aren't on your disk, so your debrid service has to send every file that gets read. Reading a whole library that way is terabytes, and it can get your account limited.
@@ -437,8 +443,10 @@ Then:
 
 1. Open Silo at port 8090 and follow its setup.
 2. Add `/library/movies` as a movie library and `/library/shows` as a TV library. Don't add `/mounts`: it would show everything in your account. Choose the settings below while you add each one.
-3. For the TV library, open **Metadata**. Under **Episode order** choose **TMDB**, and under **Provider Priority** move **tmdb** above **tvdb** for series, seasons and episodes. Cachearr names episodes with TMDB's numbers. With another order, some episodes get the wrong title or picture.
+3. In the TV library's settings, open **Metadata**. Under **Episode order** choose **TMDB**, and under **Provider Priority** move **tmdb** above **tvdb** for series, seasons and episodes. With another order than Cachearr's, some episodes get the wrong title or picture.
 4. Sign in as an admin, open API Keys in your settings and create one for Cachearr.
+
+If Cachearr follows TheTVDB's episode order instead: In the TV library's settings, open **Metadata**. Under **Episode order** choose **TVDB**, and under **Provider Priority** move **tvdb** above **tmdb** for series, seasons and episodes.
 
 > [!WARNING]
 > **Turn these off first.** Your files aren't on your disk, so your debrid service has to send every file that gets read. Reading a whole library that way is terabytes, and it can get your account limited.

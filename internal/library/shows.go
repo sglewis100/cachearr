@@ -1019,9 +1019,19 @@ func (s *Service) refreshShows(ctx context.Context) error {
 	if err != nil {
 		return nil // no TMDB key, so nothing to do
 	}
+	order, err := s.Order(ctx)
+	if err != nil {
+		return err
+	}
 	for _, x := range list {
 		if _, err := s.renewShow(ctx, meta, x.ID, false); err != nil && !errors.Is(err, ErrNotFound) {
 			return err
+		}
+		// A new show may not have been on TheTVDB yet. Without files, nobody notices that it changes.
+		if x.Order != order && x.Apart != "" && x.folder == "" {
+			if _, err := s.switchShow(ctx, "", x.ID, order); err != nil && ctx.Err() != nil {
+				return err
+			}
 		}
 	}
 	return nil

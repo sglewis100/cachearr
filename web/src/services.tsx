@@ -4,6 +4,7 @@ import { servicePage, SetupNote } from "./movies";
 import { anotherDecypharr, MountUse, type Start } from "./mounts";
 import { ConnectBazarr } from "./subtitles";
 import { guides } from "./guides";
+import { EpisodeOrderSetting, useOrder } from "./order";
 import { Instructions, ServerCheck } from "./instructions";
 import { Address, PageDefault, ChannelDialog, TestButton, type Channels } from "./notices";
 import { AdapterField, Check, Confirm, Dialog, HealthNote, Input, moment, Problem, StatusMark, Tabs, useAction } from "./ui";
@@ -11,8 +12,8 @@ import { AdapterField, Check, Confirm, Dialog, HealthNote, Input, moment, Proble
 // Several services of a kind can work side by side, unless there's only one to choose from.
 const kinds: { kind: string; path: string; tab?: string; title: string; about: string; add: string; one?: boolean; more?: { kind: string; about: string; add: string }[] }[] = [
   { kind: "debrid", path: "/settings/services", tab: "Debrid", title: "Debrid Services", about: "TorBox is asked what it has cached. Real-Debrid and AllDebrid can't say, so Cachearr tries the best few releases there. Each one also needs a mount. Your own Usenet provider can be used through Decypharr as well.", add: "Add debrid service" },
-  { kind: "metadata", path: "/settings/services/metadata", title: "Metadata", about: "TMDB gives titles, release dates and artwork, and decides how seasons and episodes are numbered in your library. The others are optional and add to it.", add: "Add TMDB", one: true, more: [
-    { kind: "numbering", about: "Helps when a release numbers its episodes differently than TMDB, such as a two-parter in one file. Names in your library stay TMDB's.", add: "Add TheTVDB" },
+  { kind: "metadata", path: "/settings/services/metadata", title: "Metadata", about: "TMDB gives titles, release dates and artwork. The others are optional and add to it.", add: "Add TMDB", one: true, more: [
+    { kind: "numbering", about: "Helps when a release numbers its episodes differently than TMDB, such as a two-parter in one file. Your library can also follow its episode order, below.", add: "Add TheTVDB" },
     { kind: "ratings", about: "Adds IMDb's score and Rotten Tomatoes' critics to the pages of your movies and shows. TMDB's own score is always there.", add: "Add OMDb" },
   ] },
   { kind: "indexer", path: "/settings/services/indexers", title: "Indexers", about: "Where Cachearr searches for releases. If you add several, it searches them all.", add: "Add indexer" },
@@ -35,7 +36,7 @@ export function Services({ me, path, go }: { me: User; path: string; go: (p: str
   const [removing, setRemoving] = useState<Integration>();
   const [choosing, setChoosing] = useState<Integration>();
   const notices = useApi<Channels>("/api/notifications", "integrations notices");
-  const act = useAction();
+  const act = useAction(), order = useOrder();
   const of = (kind: string) => list.data?.filter((i) => i.kind === kind) ?? [];
   const move = (kind: string, n: number, by: number) => act.run(async () => {
     const ids = of(kind).map((i) => i.id);
@@ -87,6 +88,7 @@ export function Services({ me, path, go }: { me: User; path: string; go: (p: str
               {m.kind === "numbering" && of(m.kind).length > 0 && <p className="muted credit">Metadata provided by <a href="https://thetvdb.com" target="_blank" rel="noreferrer">TheTVDB</a>. Please consider adding missing information or <a href="https://thetvdb.com/subscribe" target="_blank" rel="noreferrer">subscribing</a>.</p>}
             </div>
           ))}
+          {k.kind === "metadata" && of("metadata").length > 0 && <EpisodeOrderSetting adapters={adapters.data!} />}
           {k.kind === "storage" && of(k.kind).length > 0 && <button className="primary" onClick={() => go("/settings/backups")}>Set up backups</button>}
           {k.kind === "manager" && of(k.kind).length > 0 && <button className="primary" onClick={() => go("/settings/import")}>Choose what to import</button>}
           {k.kind === "subtitles" && of(k.kind).length > 0 && <ConnectBazarr />}
@@ -105,7 +107,7 @@ export function Services({ me, path, go }: { me: User; path: string; go: (p: str
       )}
       {open && "adapter" in open && <ServiceForm key={open.adapter.type} {...open} onClose={() => setOpen(undefined)} onSaved={() => { setOpen(undefined); void list.reload(); }} />}
       {choosing && notices.data && <ChannelDialog id={choosing.id} name={choosing.name} page={notices.data} onClose={() => setChoosing(undefined)} onSaved={() => { setChoosing(undefined); void notices.reload(); }} />}
-      {removing && <Confirm title={`Remove ${removing.name}?`} text="Cachearr will stop using this service and delete its saved key. Nothing in the service itself changes." action="Remove service"
+      {removing && <Confirm title={`Remove ${removing.name}?`} text={`Cachearr will stop using this service and delete its saved key. Nothing in the service itself changes.${removing.kind === "numbering" && order === "TheTVDB" ? " Your library follows TheTVDB's episode order, so your shows won't get new episodes in the right order without it. You can switch to TMDB first." : ""}`} action="Remove service"
         onConfirm={async () => { await api("DELETE", `/api/integrations/${removing.id}`); await list.reload(); }} onClose={() => setRemoving(undefined)} />}
     </>
   );

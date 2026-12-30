@@ -4,6 +4,7 @@ import { guides, seen } from "./guides";
 import { CodeBlock, Instructions, ServerCheck } from "./instructions";
 import { AddMovie } from "./movies";
 import type { Spread } from "./mounts";
+import { EpisodeOrderSetting } from "./order";
 import { ServiceForm } from "./services";
 import { starting } from "./starting";
 import { listed } from "./words";
@@ -66,7 +67,7 @@ export function Wizard({ go }: { go: (p: string) => void }) {
         <h1 ref={top} tabIndex={-1}>{step ? step.title : "Cachearr Is Ready"}</h1>
         {error && <Problem>{error}</Problem>}
         {step && <p>{step.about}</p>}
-        {step?.kind && <ServicesStep key={step.id} step={step} all={list.data} mine={of(step.kind)} adapters={adapters.data.filter((a) => a.kind === step.kind).sort((a, b) => order.indexOf(a.type) - order.indexOf(b.type))} reload={list.reload} />}
+        {step?.kind && <ServicesStep key={step.id} step={step} all={list.data} mine={of(step.kind)} adapters={adapters.data.filter((a) => a.kind === step.kind).sort((a, b) => order.indexOf(a.type) - order.indexOf(b.type))} every={adapters.data} reload={list.reload} />}
         {step?.id === "library" && <FoldersStep settings={set.data} onSaved={async () => { await set.reload(); await next(); }} />}
         {step?.id === "quality" && <QualityStep settings={set.data} onSaved={set.reload} />}
         {step?.id === "test" && <TestStep settings={set.data} />}
@@ -85,7 +86,7 @@ export function Wizard({ go }: { go: (p: string) => void }) {
   );
 }
 
-function ServicesStep({ step, all, mine, adapters, reload }: { step: Step; all: Integration[]; mine: Integration[]; adapters: Adapter[]; reload: () => Promise<void> }) {
+function ServicesStep({ step, all, mine, adapters, every, reload }: { step: Step; all: Integration[]; mine: Integration[]; adapters: Adapter[]; every: Adapter[]; reload: () => Promise<void> }) {
   const [picked, setPicked] = useState<Adapter | undefined>(() => (step.one && !mine.length ? adapters[0] : undefined));
   const [adding, setAdding] = useState(false), [editing, setEditing] = useState<Integration>(), [removing, setRemoving] = useState<Integration>();
   const spread = useApi<Spread[]>(step.kind === "mount" ? "/api/mounts" : "", "integrations");
@@ -116,6 +117,7 @@ function ServicesStep({ step, all, mine, adapters, reload }: { step: Step; all: 
       {act.error && <Problem>{act.error}</Problem>}
       {mine.length > 0 && bare.length > 0 && <div className="note warning"><strong>{listed(bare.map((x) => x.service))} {bare.length > 1 ? "have" : "has"} no mount yet.</strong><p>Add another mount, or edit the one above if it also holds {bare.length > 1 ? "those services" : "that service"}. Until then, Cachearr can't use {bare.length > 1 ? "them" : "it"}.</p></div>}
       {step.kind === "media_server" && mine.length > 0 && <ServerCheck />}
+      {step.kind === "metadata" && mine.some(working) && <EpisodeOrderSetting adapters={every} />}
       {mine.length > 0 && !picked && !adding && !step.one && <button onClick={() => setAdding(true)}>{step.add}</button>}
       {choosing && <div className="picker">{adapters.map((a) => <button key={a.type} onClick={() => setPicked(a)}><strong>{a.name}</strong><span>{a.description}</span></button>)}</div>}
       {choosing && adding && <button onClick={() => setAdding(false)}>Cancel</button>}

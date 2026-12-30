@@ -151,7 +151,13 @@ func (s *Service) Numbering(ctx context.Context) (*Numbering, error) {
 			n.Apart = append(n.Apart, Apart{x.ID, x.Info.Title, x.Info.Year, x.Order, cmp.Or(x.Apart, "It hasn't been switched yet.")})
 		}
 	}
-	n.Plan = s.planned()
+	if n.Plan = s.planned(); n.Plan != nil {
+		for i, x := range n.Plan.Shows {
+			y := *x
+			y.Files = nil // there can be a thousand, and this is asked for with every bit of progress
+			n.Plan.Shows[i] = &y
+		}
+	}
 	n.Marks, err = s.marksState(ctx)
 	return n, err
 }

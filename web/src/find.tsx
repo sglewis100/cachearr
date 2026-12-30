@@ -145,7 +145,7 @@ function Match({ kind, seasons, opened, busy, onBack, onUse }: { kind: Kind; sea
     <>
       <p className="release">{opened.title}</p>
       <p>{opened.added ? `It's on ${opened.where} now.` : `It's cached on ${opened.where}.`} {kind === "movies" ? "Choose the file that is the movie." : "Check which episode each file is. Cachearr filled in those it's sure of."} Nothing is linked until you confirm, and current files stay until the new ones have been read successfully.</p>
-      {opened.byNumber && <Choice label="Fill in by" value={order} onChange={(v) => { setOrder(v); setFiles(v === "tmdb" ? opened.byNumber! : opened.files); }} options={[{ value: "releases", label: "The order other releases show" }, { value: "tmdb", label: "The files' own numbers" }]} help="Releases that name their episodes number this season in another order than TMDB. Changing this fills in every file again." />}
+      {opened.byNumber && <Choice label="Fill in by" value={order} onChange={(v) => { setOrder(v); setFiles(v === "tmdb" ? opened.byNumber! : opened.files); }} options={[{ value: "releases", label: "The order other releases show" }, { value: "tmdb", label: "The files' own numbers" }]} help="Releases that name their episodes number this season in another order than your library. Changing this fills in every file again." />}
       <ul className="rows found match">{files.map((f, n) => {
         const now = f.episodes.length ? `${f.season}/${f.episodes.join("+")}` : "";
         const several = f.episodes.length > 1 ? [{ value: now, label: code(f.season, f.episodes) }] : [];
