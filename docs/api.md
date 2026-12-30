@@ -14,6 +14,18 @@ Cachearr has an API, for scripts and dashboards, and an MCP server, for AI apps 
 
 A key acts as you, and never does more than your own role allows. Whatever a key can do, it can't touch passwords, users, services, settings or backups: those need someone who signs in. If a key gets into the wrong hands, delete it on the same page, and it stops working at once.
 
+## Where Apps Can Connect From
+
+An admin chooses this in **Settings**, under **Users**, for the API and the MCP server apart:
+
+| Choice | What it means |
+| --- | --- |
+| On (Everywhere) | Any address, as far as your router and proxy let it in. |
+| On (LAN Only) | Private addresses: 192.168.x.x, 10.x.x.x, 172.16.x.x to 172.31.x.x, their IPv6 counterparts, and the server itself. |
+| Off | Nobody. |
+
+To begin with, the API is on for the LAN only and the MCP server is off. Each works without the other. An app that comes through a reverse proxy only counts as being on the LAN if [Cachearr knows the proxy](reverse-proxy.md#tell-cachearr-about-your-proxy).
+
 ## Your First Call
 
 Send the key with every call, in a header. Put your own address and key in this example:
@@ -38,7 +50,7 @@ curl -X POST -H "Authorization: Bearer YOUR_KEY" \
 | --- | --- |
 | 400 | The call couldn't be read. A name may be misspelled. |
 | 401 | The key is missing or doesn't work. |
-| 403 | The key can only read, its owner's role doesn't allow this, or keys can't be used for it. |
+| 403 | The key can only read, its owner's role doesn't allow this, keys can't be used for it, or apps may not connect from there. The answer says which. |
 | 404 | There's no such movie, show or request. |
 | 409 | It can't be done right now. The answer says why. |
 | 422 | A value isn't right. `fields` says which. |
@@ -73,6 +85,25 @@ What people and Cachearr have done, newest first.
 | --- | --- | --- |
 | `before` | number | Optional. Only entries older than this ID, for the next page. |
 
+**`POST /api/activity/search`**\
+Searches everything people and Cachearr have done, newest first. Only for admins. Gives: up to 50 entries.
+
+| In the body | Type | |
+| --- | --- | --- |
+| `words` | list | Optional. Words that must all be there, each as {"text": "word"}. |
+| `actor` | text | Optional. The username of who did it. |
+| `actions` | list | Optional. Only these actions, as entries name them. |
+| `from` | number | Optional. Not before this time. |
+| `to` | number | Optional. Not after this time. |
+| `before` | number | Optional. Only entries older than this ID, for the next page. |
+
+**`POST /api/inbox/read`**\
+Marks notifications as read. *Needs a read and write key.*
+
+| In the body | Type | |
+| --- | --- | --- |
+| `ids` | list | The IDs of the notifications. |
+
 ### Library
 
 **`GET /api/wanted`**\
@@ -102,7 +133,7 @@ One movie, with its file, backups, search results and history.
 Its collection and similar movies.
 
 **`GET /api/movies/{id}/scores`**\
-Its scores on IMDb, Rotten Tomatoes and Metacritic, if OMDb is connected.
+Its scores on IMDb and Rotten Tomatoes, if OMDb is connected.
 
 **`GET /api/shows`**\
 Every TV show. Gives: a list with each show's ID, details and how many episodes are ready or missing.
@@ -114,7 +145,7 @@ One show, with every season and episode.
 Similar shows.
 
 **`GET /api/shows/{id}/scores`**\
-Its scores on IMDb, Rotten Tomatoes and Metacritic, if OMDb is connected.
+Its scores on IMDb and Rotten Tomatoes, if OMDb is connected.
 
 **`GET /api/shows/{id}/history`**\
 What happened to a show, or to one episode.
@@ -147,6 +178,9 @@ Finds TV shows on TMDB by title. Gives: a list of shows. Those with an id are in
 | In the address | Type | |
 | --- | --- | --- |
 | `q` | text | The title to look for. A year narrows it down. |
+
+**`GET /api/describe/{kind}/{tmdb}`**\
+Everything about a title before it's added: its details, and its scores if OMDb is connected. The kind is movies or shows, and tmdb is its number from a lookup. Gives: its details and scores, and its id if it's in the library already.
 
 **`POST /api/movies`**\
 Adds a movie and looks for it. *Needs a read and write key.* Gives: the movie.
@@ -199,6 +233,20 @@ Chooses whether to get an episode or a whole season. *Needs a read and write key
 | `season` | number | The season. Specials are season 0. |
 | `episode` | number | Optional. The episode. Leave it out for the whole season. |
 | `wanted` | yes/no | Whether to get it. |
+
+**`PUT /api/movies/{id}/title`**\
+Lists a movie under another of the names TMDB has for it. *Needs a read and write key.*
+
+| In the body | Type | |
+| --- | --- | --- |
+| `title` | text | One of its aliases, or its own title. |
+
+**`PUT /api/shows/{id}/title`**\
+Lists a show under another of the names TMDB has for it. *Needs a read and write key.*
+
+| In the body | Type | |
+| --- | --- | --- |
+| `title` | text | One of its aliases, or its own title. |
 
 **`DELETE /api/movies/{id}`**\
 Removes a movie from the library. Nothing is deleted from the debrid accounts. *Needs a read and write key.*
@@ -268,13 +316,149 @@ Lets a release be used again. *Needs a read and write key.*
 | `service` | text | The service from the blacklist, or * for a release that isn't used anywhere. |
 | `hash` | text | The release's hash from the blacklist. |
 
+### Interactive Search
+
+**`POST /api/movies/{id}/find`**\
+Starts an interactive search for a movie: everything the indexers have, for a person to choose from. Nothing changes until you use a release. *Needs a read and write key.* Gives: the search, with its ID. It goes on after the answer.
+
+| In the body | Type | |
+| --- | --- | --- |
+| `words` | text | What to ask the indexers for, such as the title and the year. |
+
+**`GET /api/movies/{id}/find/{find}`**\
+How an interactive search is getting on. Ask about once a second, until working is empty. Gives: the releases found, each with a key, its score and where it's cached. Then the files of an opened release, and how using it went.
+
+**`POST /api/movies/{id}/find/{find}/open`**\
+Looks at the files of a release. Some have to be added to the debrid account for that. *Needs a read and write key.* Gives: the search. Follow it as above until opened has the files.
+
+| In the body | Type | |
+| --- | --- | --- |
+| `key` | number | The release's key in the search. |
+
+**`POST /api/movies/{id}/find/{find}/use`**\
+Links files of the opened release. *Needs a read and write key.* Gives: the search. Follow it as above until done says how it went.
+
+| In the body | Type | |
+| --- | --- | --- |
+| `key` | number | The opened release's key. |
+| `files` | list | The files to use, as opened gave them, with movie set to true for the right one. |
+| `anyway` | yes/no | Optional. Replace files even while someone is playing them. |
+
+**`DELETE /api/movies/{id}/find/{find}`**\
+Ends an interactive search. Otherwise it's forgotten after two hours. *Needs a read and write key.*
+
+**`POST /api/shows/{id}/find`**\
+Starts an interactive search for a show: everything the indexers have, for a person to choose from. Nothing changes until you use a release. *Needs a read and write key.* Gives: the search, with its ID. It goes on after the answer.
+
+| In the body | Type | |
+| --- | --- | --- |
+| `words` | text | What to ask the indexers for, such as the title and the season. |
+
+**`GET /api/shows/{id}/find/{find}`**\
+How an interactive search is getting on. Ask about once a second, until working is empty. Gives: the releases found, each with a key, its score and where it's cached. Then the files of an opened release, and how using it went.
+
+**`POST /api/shows/{id}/find/{find}/open`**\
+Looks at the files of a release. Some have to be added to the debrid account for that. *Needs a read and write key.* Gives: the search. Follow it as above until opened has the files.
+
+| In the body | Type | |
+| --- | --- | --- |
+| `key` | number | The release's key in the search. |
+
+**`POST /api/shows/{id}/find/{find}/use`**\
+Links files of the opened release. *Needs a read and write key.* Gives: the search. Follow it as above until done says how it went.
+
+| In the body | Type | |
+| --- | --- | --- |
+| `key` | number | The opened release's key. |
+| `files` | list | The files to use, as opened gave them, each with its season and episodes. |
+| `anyway` | yes/no | Optional. Replace files even while someone is playing them. |
+
+**`DELETE /api/shows/{id}/find/{find}`**\
+Ends an interactive search. Otherwise it's forgotten after two hours. *Needs a read and write key.*
+
+### Files and Folders
+
+**`GET /api/files/folders`**\
+Compares every title's folder with what's on record, by the names of the files. Nothing changes. Gives: the titles that differ, and folders that belong to no title.
+
+**`GET /api/mounts/folders`**\
+Finds release folders in the mounts by the words in their names. Gives: up to 50 folders, each with its path.
+
+| In the address | Type | |
+| --- | --- | --- |
+| `q` | text | Words from the name of the release. |
+
+**`GET /api/movies/{id}/folder`**\
+Compares a movie's folder with what's on record. Nothing changes. Gives: files Cachearr doesn't know (found), with what each seems to be, and files that are missing (gone).
+
+| In the address | Type | |
+| --- | --- | --- |
+| `from` | text | Optional. A folder in a mount to look in instead, from /api/mounts/folders. |
+
+**`POST /api/movies/{id}/folder/apply`**\
+Settles what a folder check found, at most 100 files at a time. *Needs a read and write key.* Gives: how many were done, and which weren't, with why.
+
+| In the body | Type | |
+| --- | --- | --- |
+| `add` | list | Optional. Files to use, each with path, season, episodes, more (the paths of an episode's other parts), rename (give it Cachearr's name) and replace (even if there's a file already). |
+| `gone` | list | Optional. What to do about missing files, each with season, episodes and do: restore, search or stop. |
+| `from` | text | Optional. The folder in a mount, if the files are there. |
+| `last` | yes/no | Optional. Send true with the last of several calls, so media servers are told once. |
+
+**`GET /api/shows/{id}/folder`**\
+Compares a show's folder with what's on record. Nothing changes. Gives: files Cachearr doesn't know (found), with what each seems to be, and files that are missing (gone).
+
+| In the address | Type | |
+| --- | --- | --- |
+| `from` | text | Optional. A folder in a mount to look in instead, from /api/mounts/folders. |
+
+**`POST /api/shows/{id}/folder/apply`**\
+Settles what a folder check found, at most 100 files at a time. *Needs a read and write key.* Gives: how many were done, and which weren't, with why.
+
+| In the body | Type | |
+| --- | --- | --- |
+| `add` | list | Optional. Files to use, each with path, season, episodes, more (the paths of an episode's other parts), rename (give it Cachearr's name) and replace (even if there's a file already). |
+| `gone` | list | Optional. What to do about missing files, each with season, episodes and do: restore, search or stop. |
+| `from` | text | Optional. The folder in a mount, if the files are there. |
+| `last` | yes/no | Optional. Send true with the last of several calls, so media servers are told once. |
+
+**`POST /api/shows/{id}/confirm`**\
+Says that an episode's file is the right one, where Cachearr has doubts. *Needs a read and write key.*
+
+| In the body | Type | |
+| --- | --- | --- |
+| `season` | number | The season. Specials are season 0. |
+| `number` | number | The episode. |
+
+**`POST /api/shows/{id}/order`**\
+Puts a season's files with the right episodes. It goes on after the answer. *Needs a read and write key.*
+
+| In the body | Type | |
+| --- | --- | --- |
+| `season` | number | The season. Specials are season 0. |
+| `anyway` | yes/no | Optional. Even while someone is playing one of them. |
+
+**`POST /api/shows/{id}/backups/forget`**\
+Forgets backups that hold the wrong episode. Nothing is deleted from the debrid accounts. *Needs a read and write key.* Gives: how many were forgotten.
+
+| In the body | Type | |
+| --- | --- | --- |
+| `ids` | list | The IDs of the backups, from the show's suspects. |
+
+**`POST /api/shows/{id}/backups/keep`**\
+Says that backups in question are right after all. *Needs a read and write key.*
+
+| In the body | Type | |
+| --- | --- | --- |
+| `ids` | list | The IDs of the backups, from the show's suspects. |
+
 ### Requests
 
 **`GET /api/requests`**\
 Requests. People who can't approve them only see their own.
 
 **`GET /api/requests/{id}`**\
-One request.
+The title that a request is about.
 
 **`POST /api/requests`**\
 Asks for a movie or a show. *Needs a read and write key.* Gives: the request.
@@ -342,6 +526,17 @@ A read-only key is the safe way to start: the AI can answer questions and can't 
 | `search_results` | Read only | What the latest search for a season or an episode found, and why each release was or wasn't used. For a movie, get_title has them. |
 | `set_wanted` | Read and write | Chooses whether to get a movie, a season or an episode. Turning it off stops the searches and keeps a file that's there. |
 | `fix_file` | Read and write | Checks the file of a movie or an episode and replaces it if it's broken. Say it's wrong to replace one that plays but is the wrong video or a bad copy. |
+| `interactive_search` | Read and write | Asks every indexer and lists everything they have, so the person can choose. Nothing is linked. Next, use interactive_open with a release's number. |
+| `interactive_results` | Read only | The results of an interactive search again, or the next ones, or how it's getting on. |
+| `interactive_open` | Read and write | Shows the files of a release from an interactive search, and what Cachearr thinks each one is. A release may have to be added to the debrid account for that. |
+| `interactive_use` | Read and write | Links files of the release that interactive_open showed, in place of what's there. Tell the person which files go where, and let them agree first. |
+| `interactive_end` | Read and write | Ends an interactive search that's no longer needed. Otherwise it's forgotten after two hours. |
+| `change_title` | Read and write | Changes the quality profile of a movie or a show, and for a show whether it's followed, how many episodes it keeps and how they're numbered. Send only what should change. |
+| `refresh_title` | Read and write | Fetches a title's details from TMDB again, and a show's episodes with them. Searches do this by themselves now and then. |
+| `related_titles` | Read only | The rest of a movie's collection, and titles like this one. Those with an id are in the library already. |
+| `scores` | Read only | A title's score on IMDb, of 10, and its Rotten Tomatoes percentage, if OMDb is connected. |
+| `show_history` | Read only | What happened to a show, or to one of its episodes, newest first. For a movie, get_title has it. |
+| `this_week` | Read only | How many files arrived and were replaced on each of the last seven days. |
 | `remove_title` | Read and write | Takes a movie or a whole show out of the library. Nothing is deleted from the debrid accounts. Only use this when the person clearly asked for it. |
 | `wanted` | Read only | Movies and episodes that are out and wanted but have no file, with why, and when each is searched for next. |
 | `calendar` | Read only | Movies and episodes that come out between two days. |
@@ -353,6 +548,20 @@ A read-only key is the safe way to start: the AI can answer questions and can't 
 | `request_title` | Read and write | Asks for a movie or a show, for someone to approve. People who manage the library can use add_title instead. |
 | `approve_request` | Read and write | Approves a request, which adds the title and looks for it. |
 | `decline_request` | Read and write | Declines a request, with a reason for whoever asked. |
+| `request_details` | Read only | What a requested title is about, to help decide. Use requests for who asked and what came of it. |
+| `withdraw_request` | Read and write | Takes back a request of this person's own. |
+| `whoami` | Read only | Who the API key belongs to, and what they may do. |
 | `notifications` | Read only | The latest news: what's ready, what broke, and what needs attention. |
 | `activity` | Read only | What people and Cachearr have done, newest first. |
 | `quality_profiles` | Read only | The quality profiles that a title can have. |
+| `title_details` | Read only | Everything about a movie or show that may not be in the library yet, with its scores if OMDb is connected. |
+| `rename_title` | Read and write | Shows a movie or show under another of the names TMDB has for it, and searches for that one first. get_title lists them. Folders and files keep their names. |
+| `check_library` | Read only | Compares every title's folder with what's on record, and lists those with files Cachearr doesn't know or that are missing. Nothing changes. Next, use check_folder on one. |
+| `find_in_mounts` | Read only | Finds release folders in the debrid mounts by the words in their names, to link files from. Next, use check_folder with a folder's path. |
+| `check_folder` | Read only | Compares a title's folder with what's on record, or looks at what a folder in a mount has for it. Nothing changes. Next, use settle_folder. |
+| `settle_folder` | Read and write | Uses files that check_folder found, and settles those that are missing. A file takes the place of what's there. Tell the person which files go where, and let them agree first. |
+| `confirm_file` | Read and write | Tells Cachearr that an episode's file is the right one, where it has doubts. Only the person can know, so ask them. |
+| `fix_order` | Read and write | Puts a season's files with the right episodes, where Cachearr knows which they are. It runs in the background. |
+| `settle_backups` | Read and write | Forgets or keeps a show's backups that likely hold the wrong episode, as get_title lists them. Nothing is deleted from the debrid accounts. |
+| `mark_read` | Read and write | Marks one notification as read, or all of the latest ones. |
+| `search_activity` | Read only | Searches everything people and Cachearr have done, newest first, by words, person and days. |

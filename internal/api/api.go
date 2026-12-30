@@ -53,6 +53,7 @@ type Server struct {
 	Version      string
 
 	proxies proxies
+	reaches reachKept
 }
 
 // Access for routes that aren't tied to one permission.
@@ -121,7 +122,7 @@ func (s *Server) routes() []route {
 		{"DELETE", "/api/me/keys/{id}", signedIn, func(_ http.ResponseWriter, r *request) (any, error) {
 			return done{true}, s.Auth.RemoveKey(r.Context(), r.user, r.PathValue("id"))
 		}},
-		{"GET", "/api/guide", signedIn, func(_ http.ResponseWriter, r *request) (any, error) { return s.guide(r.user), nil }},
+		{"GET", "/api/guide", signedIn, func(_ http.ResponseWriter, r *request) (any, error) { return s.guide(r.Context(), r.user) }},
 		{"GET", "/api/stream", signedIn, s.stream},
 
 		{"GET", "/api/inbox", signedIn, func(_ http.ResponseWriter, r *request) (any, error) { return s.Notify.Inbox(r.Context(), r.user) }},
@@ -685,6 +686,8 @@ func (s *Server) routes() []route {
 		{"PUT", "/api/settings/appearance", auth.ManageSystem, s.setDefaults},
 		{"GET", "/api/settings/proxies", auth.ManageSystem, s.proxySettings},
 		{"PUT", "/api/settings/proxies", auth.ManageSystem, s.saveProxies},
+		{"GET", "/api/settings/reach", auth.ManageSystem, s.reachSettings},
+		{"PUT", "/api/settings/reach", auth.ManageSystem, s.saveReach},
 		{"GET", "/api/settings/home", signedIn, s.home}, // it arranges Home for everybody
 		{"PUT", "/api/settings/home", auth.ManageSystem, s.saveHome},
 	}
@@ -775,7 +778,10 @@ func (s *Server) fail(w http.ResponseWriter, r *request, err error) {
 	var we *auth.WaitError
 	var st *library.Stop
 	var nf *notify.Failure
+	var no *notAllowed
 	switch {
+	case errors.As(err, &no):
+		reply(w, http.StatusForbidden, problem{Error: no.text})
 	case errors.As(err, &nf):
 		reply(w, http.StatusConflict, problem{Error: nf.Message})
 	case errors.As(err, &fe):

@@ -665,6 +665,9 @@ func (s *Service) addFound(ctx context.Context, actor, kind, id, from string, li
 			return nil, nil, err
 		}
 		list = brought
+		if m.show != nil {
+			m.show.folder = t.folder // it may have none until now
+		}
 	}
 	// Reading them is the slow part, and it needs nothing else to wait.
 	var wait sync.WaitGroup

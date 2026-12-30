@@ -105,7 +105,7 @@ func TestGuideIsRight(t *testing.T) {
 		if !routes[x.Method+" "+x.Path] {
 			t.Errorf("%s %s isn't there", x.Method, x.Path)
 		}
-		if x.Reads != (x.Method == "GET") {
+		if x.Reads != (x.Method == "GET" || x.Path == "/api/activity/search") {
 			t.Errorf("%s %s: only looking must never change anything", x.Method, x.Path)
 		}
 		body, q := o{}, []string{}
@@ -119,7 +119,7 @@ func TestGuideIsRight(t *testing.T) {
 			}
 			q = append(q, p.Name+"="+v)
 		}
-		path := strings.ReplaceAll(x.Path, "{id}", "nope")
+		path := strings.NewReplacer("{id}", "nope", "{kind}", "movies", "{tmdb}", "1").Replace(x.Path)
 		if len(q) > 0 {
 			path += "?" + strings.Join(q, "&")
 		}
@@ -212,6 +212,18 @@ Cachearr has an API, for scripts and dashboards, and an MCP server, for AI apps 
 
 A key acts as you, and never does more than your own role allows. Whatever a key can do, it can't touch passwords, users, services, settings or backups: those need someone who signs in. If a key gets into the wrong hands, delete it on the same page, and it stops working at once.
 
+## Where Apps Can Connect From
+
+An admin chooses this in **Settings**, under **Users**, for the API and the MCP server apart:
+
+| Choice | What it means |
+| --- | --- |
+| On (Everywhere) | Any address, as far as your router and proxy let it in. |
+| On (LAN Only) | Private addresses: 192.168.x.x, 10.x.x.x, 172.16.x.x to 172.31.x.x, their IPv6 counterparts, and the server itself. |
+| Off | Nobody. |
+
+To begin with, the API is on for the LAN only and the MCP server is off. Each works without the other. An app that comes through a reverse proxy only counts as being on the LAN if [Cachearr knows the proxy](reverse-proxy.md#tell-cachearr-about-your-proxy).
+
 ## Your First Call
 
 Send the key with every call, in a header. Put your own address and key in this example:
@@ -231,7 +243,7 @@ For apps that can only send a header called ` + "`X-Api-Key`" + `, that works to
 | --- | --- |
 | 400 | The call couldn't be read. A name may be misspelled. |
 | 401 | The key is missing or doesn't work. |
-| 403 | The key can only read, its owner's role doesn't allow this, or keys can't be used for it. |
+| 403 | The key can only read, its owner's role doesn't allow this, keys can't be used for it, or apps may not connect from there. The answer says which. |
 | 404 | There's no such movie, show or request. |
 | 409 | It can't be done right now. The answer says why. |
 | 422 | A value isn't right. ` + "`fields`" + ` says which. |

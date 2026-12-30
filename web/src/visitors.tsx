@@ -1,9 +1,41 @@
 import { useEffect, useState } from "react";
 import { api, useApi } from "./api";
-import { Input, Problem, useAction } from "./ui";
+import { Choice, Input, Problem, useAction } from "./ui";
 import { SaveLine, useUnsaved } from "./unsaved";
 
 type View = { proxies: string[]; through: string; you: string };
+
+export type ReachView = { api: "everywhere" | "lan" | "off"; mcp: "everywhere" | "lan" | "off" };
+const from = [{ value: "everywhere", label: "On (Everywhere)" }, { value: "lan", label: "On (LAN Only)" }, { value: "off", label: "Off" }];
+
+// Where other apps may connect from, for the API and the MCP server apart.
+export function Reach() {
+  const { data, error, reload } = useApi<ReachView>("/api/settings/reach");
+  const [v, setV] = useState<ReachView>();
+  const [saved, setSaved] = useState(false);
+  const act = useAction();
+  useEffect(() => { if (data) setV(data); }, [data]);
+  const dirty = !!v && !!data && (v.api !== data.api || v.mcp !== data.mcp);
+  const save = () => act.run(async () => { await api("PUT", "/api/settings/reach", v); setSaved(true); await reload(); });
+  useUnsaved(dirty, save);
+  if (!v) return error ? <Problem>{error}</Problem> : null;
+  return (
+    <section className="after-list">
+      <h2>API and MCP</h2>
+      <p className="muted">Where other apps can use Cachearr from. They always need an API key as well, which each person makes in My Profile. Your own pages in a browser and Bazarr aren't affected.</p>
+      <form className="narrow" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+        <Choice label="API, for scripts and dashboards" value={v.api} onChange={(x) => setV({ ...v, api: x as ReachView["api"] })} options={from} error={act.fields.api} />
+        <Choice label="MCP server, for AI apps" value={v.mcp} onChange={(x) => setV({ ...v, mcp: x as ReachView["mcp"] })} options={from} error={act.fields.mcp} />
+        {act.error && <Problem>{act.error}</Problem>}
+        <SaveLine dirty={dirty} saved={saved} busy={act.busy} />
+      </form>
+      <details><summary>What counts as LAN</summary>
+        <p>Addresses that only exist on private networks: 192.168.x.x, 10.x.x.x and 172.16.x.x to 172.31.x.x, their IPv6 counterparts, and the server itself. Tailscale's own addresses (100.x.x.x) don't count.</p>
+        <p>Visitors who come through a reverse proxy only count if the proxy is named below, because Cachearr can't tell where they are otherwise. On doesn't open Cachearr to the internet by itself: your router or proxy decides that.</p>
+      </details>
+    </section>
+  );
+}
 
 // Which reverse proxies are believed about who's visiting, so wrong passwords count against the right person.
 export function TrustedProxies() {

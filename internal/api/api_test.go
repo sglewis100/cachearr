@@ -43,6 +43,8 @@ import (
 )
 
 type app struct {
+	w   *fake.World
+	svc string // the address where it answers for every service
 	t   *testing.T
 	db  *sql.DB
 	srv *httptest.Server
@@ -62,7 +64,8 @@ func newApp(t *testing.T) *app {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { d.Close() })
-	svc := httptest.NewServer((&fake.World{}).Handler())
+	w := &fake.World{}
+	svc := httptest.NewServer(w.Handler())
 	t.Cleanup(svc.Close)
 	box, _ := secret.New(make([]byte, 32))
 	reg := adapter.NewRegistry()
@@ -83,7 +86,7 @@ func newApp(t *testing.T) *app {
 	}), Log: log, Version: "test",
 		Integrations: conn, Library: lib, Imports: imports.New(d, conn, lib, hub, log), Copies: appbackup.New(d, box, conn, hub, log, t.TempDir(), "test"),
 		Web: fstest.MapFS{"index.html": {Data: []byte("<html>app")}, "assets/a-1.js": {Data: []byte("js")}}}
-	a := &app{t: t, db: d, s: s, log: buf, srv: httptest.NewServer(s.Handler())}
+	a := &app{t: t, db: d, s: s, w: w, svc: svc.URL, log: buf, srv: httptest.NewServer(s.Handler())}
 	t.Cleanup(a.srv.Close)
 	a.run = func() func() {
 		ctx, cancel := context.WithCancel(t.Context())

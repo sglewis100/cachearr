@@ -119,13 +119,21 @@ func (t *tool) read(raw json.RawMessage) (args, string) {
 }
 
 var (
-	aKind    = arg{"kind", "string", true, "Whether it's a movie or a TV show.", []string{"movie", "show"}}
-	anID     = arg{"id", "string", true, "The title's id in the library, from search_library.", nil}
-	aTMDB    = arg{"tmdb_id", "integer", true, "The title's number on TMDB, from find_title.", nil}
-	aProfile = arg{"profile", "string", false, "The id of a quality profile, from quality_profiles. Leave it out for the usual one.", nil}
-	aSeason  = arg{"season", "integer", false, "The season. Specials are season 0.", nil}
-	anEp     = arg{"episode", "integer", false, "The episode in that season.", nil}
-	aGet     = arg{"get", "string", false, "For a show, which episodes: all, latest (the latest season), new (only as they air) or first (the first season). all if left out.", []string{"all", "latest", "new", "first"}}
+	aKind      = arg{"kind", "string", true, "Whether it's a movie or a TV show.", []string{"movie", "show"}}
+	anID       = arg{"id", "string", true, "The title's id in the library, from search_library.", nil}
+	aTMDB      = arg{"tmdb_id", "integer", true, "The title's number on TMDB, from find_title.", nil}
+	aProfile   = arg{"profile", "string", false, "The id of a quality profile, from quality_profiles. Leave it out for the usual one.", nil}
+	aSeason    = arg{"season", "integer", false, "The season. Specials are season 0.", nil}
+	aGetAny    = arg{"get", "string", false, "For a show, which episodes: all, latest (the latest season), new (only as they air), first (the first season) or none.", []string{"all", "latest", "new", "first", "none"}}
+	aLater     = arg{"later", "boolean", false, "For a movie, only add it, without a search.", nil}
+	aKeep      = arg{"keep", "integer", false, "For a show, keep only this many of the latest episodes. 0 keeps them all.", nil}
+	aSearch    = arg{"search", "string", true, "The search's id, from interactive_search.", nil}
+	aNumber    = arg{"release", "integer", true, "The release's number in the search.", nil}
+	aFilter    = arg{"query", "string", false, "Only releases with these words in their name.", nil}
+	onlyCached = arg{"cached_only", "boolean", false, "Only releases that are ready to stream.", nil}
+	anyway     = arg{"anyway", "boolean", false, "Replace a file even while someone is playing it. Ask the person first.", nil}
+	anEp       = arg{"episode", "integer", false, "The episode in that season.", nil}
+	aGet       = arg{"get", "string", false, "For a show, which episodes: all, latest (the latest season), new (only as they air) or first (the first season). all if left out.", []string{"all", "latest", "new", "first"}}
 )
 
 const most = 50 // of anything in one answer
@@ -204,6 +212,14 @@ func aRelease(r map[string]any) any {
 	return pick(r, "title:release", "hash", "indexer", "size:bytes", "score", "service:cached_on", "reason:not_used_because", "covers:holds")
 }
 
+func aLookup(m map[string]any) any {
+	return pick(m, "tmdbId:tmdb_id", "title", "year", "overview", "id")
+}
+
+func anEvent(m map[string]any) any {
+	return pick(m, "id", "at", "actor:who", "action", "subject", "detail")
+}
+
 func firstOf(list []map[string]any, n int, say func(map[string]any) any) []any {
 	out := []any{}
 	for _, x := range list[:min(len(list), n)] {
@@ -231,7 +247,9 @@ func (c *caller) usual(profile string) (string, error) {
 	return set.Profile, err
 }
 
-var tools = []*tool{
+var tools = slices.Concat(basic, everyday)
+
+var basic = []*tool{
 	{"search_library", "Search the library", "Finds movies and TV shows in the library, with how much of each is ready to watch. Without a query it lists everything, a page at a time.", []string{"GET /api/movies", "GET /api/shows"},
 		[]arg{{"query", "string", false, "Words from the title, or a year.", nil}, {"kind", "string", false, "Only movies or only shows.", []string{"movie", "show"}}, {"skip", "integer", false, "How many results to skip.", nil}}, false,
 		func(c *caller, a args) (any, error) {
@@ -280,7 +298,7 @@ var tools = []*tool{
 				return nil, err
 			}
 			i := inner(d, "info")
-			x := pick(i, "title", "year", "tmdbId:tmdb_id", "imdbId:imdb_id", "overview", "genres", "rating", "runtime:minutes", "directors", "creators", "networks", "cinema", "digital", "physical", "first:first_aired", "stage")
+			x := pick(i, "title", "year", "tmdbId:tmdb_id", "imdbId:imdb_id", "overview", "genres", "rating", "runtime:minutes", "directors", "creators", "networks", "cinema", "digital", "physical", "first:first_aired", "stage", "listedTitle:tmdb_title", "aliases:other_titles")
 			x["kind"], x["id"], x["profile"] = a["kind"], d["id"], d["profile"]
 			if a.text("kind") == "movie" {
 				for k, v := range pick(d, "status", "note", "searchedAt:last_searched", "nextAt:next_search") {
@@ -295,7 +313,7 @@ var tools = []*tool{
 				es := listOf(s, "episodes")
 				if a.has("season") {
 					if s["number"] == a["season"] {
-						x["season"] = pick(s, "number", "note", "progress", "searchedAt:last_searched")
+						x["season"] = pick(s, "number", "note", "progress", "searchedAt:last_searched", "order:files_in_doubt")
 						x["episodes"] = firstOf(es, len(es), func(e map[string]any) any {
 							o := pick(e, "number", "title", "aired", "status", "note", "nextAt:next_search")
 							if f := aFile(inner(e, "copy")); f != nil {
@@ -311,7 +329,7 @@ var tools = []*tool{
 				for _, e := range es {
 					n[fmt.Sprint(e["status"])]++
 				}
-				o := pick(s, "number", "note", "progress")
+				o := pick(s, "number", "note", "progress", "order:files_in_doubt")
 				o["episodes"], o["by_status"] = len(es), n
 				seasons = append(seasons, o)
 			}
@@ -319,6 +337,9 @@ var tools = []*tool{
 				return nil, &refusal{"That show has no such season."}
 			}
 			x["seasons"], x["gets_new_episodes"] = seasons, d["follow"]
+			if l := listOf(d, "suspects"); len(l) > 0 {
+				x["backups_in_question"] = firstOf(l, most, func(m map[string]any) any { return pick(m, "season", "number:episode", "service", "file") })
+			}
 			return x, nil
 		}},
 	{"find_title", "Find a title on TMDB", "Finds movies or TV shows on TMDB, for adding or requesting one. Those with an id are in the library already.", []string{"GET /api/lookup/movies", "GET /api/lookup/shows"},
@@ -326,10 +347,10 @@ var tools = []*tool{
 		func(c *caller, a args) (any, error) {
 			var list []map[string]any
 			err := c.call(c.r.Context(), "GET", "/api/lookup/"+a.text("kind")+"s?q="+url.QueryEscape(a.text("query")), nil, &list)
-			return capped("titles", firstOf(list, 20, func(m map[string]any) any { return pick(m, "tmdbId:tmdb_id", "title", "year", "overview", "id") }), len(list)), err
+			return capped("titles", firstOf(list, 20, aLookup), len(list)), err
 		}},
 	{"add_title", "Add a title", "Adds a movie or a show to the library and starts looking for it.", []string{"POST /api/movies", "POST /api/shows", "GET /api/profiles"},
-		[]arg{aKind, aTMDB, aProfile, aGet}, false,
+		[]arg{aKind, aTMDB, aProfile, aGetAny, aLater, aKeep}, false,
 		func(c *caller, a args) (any, error) {
 			p, err := c.usual(a.text("profile"))
 			if err != nil {
@@ -340,6 +361,11 @@ var tools = []*tool{
 				if body["get"] = "all"; a.has("get") {
 					body["get"] = a.text("get")
 				}
+				if a.has("keep") {
+					body["keep"] = a["keep"]
+				}
+			} else if a.has("later") {
+				body["later"] = a["later"]
 			}
 			var d map[string]any
 			if err := c.call(c.r.Context(), "POST", "/api/"+a.text("kind")+"s", body, &d); err != nil {
@@ -347,13 +373,16 @@ var tools = []*tool{
 			}
 			x := pick(inner(d, "info"), "title", "year")
 			x["id"], x["kind"], x["note"] = d["id"], a["kind"], "Added. Cachearr is looking for it now, so use get_title in a minute to see how that went."
+			if a.on("later") && a.text("kind") == "movie" || a.text("get") == "none" {
+				x["note"] = "Added, without a search."
+			}
 			return x, nil
 		}},
 	{"search_now", "Search for a file", "Searches right away for a movie, an episode, a season, or everything a show is missing. It runs in the background.", []string{"POST /api/movies/{id}/search", "POST /api/shows/{id}/search"},
-		[]arg{aKind, anID, aSeason, anEp, {"hash", "string", false, "Use this release from search_results, rather than the best one.", nil}}, false,
+		[]arg{aKind, anID, aSeason, anEp, {"hash", "string", false, "Use this release from search_results, rather than the best one.", nil}, anyway}, false,
 		func(c *caller, a args) (any, error) {
 			body := map[string]any{}
-			for _, k := range []string{"season", "episode", "hash"} {
+			for _, k := range []string{"season", "episode", "hash", "anyway"} {
 				if a.has(k) {
 					body[k] = a[k]
 				}
@@ -398,6 +427,125 @@ var tools = []*tool{
 				body["season"], body["episode"] = a["season"], a["episode"]
 			}
 			return "Cachearr is working on it. Use get_title in a minute to see how it went.", c.call(c.r.Context(), "POST", a.path()+"/fix", body, nil)
+		}},
+	{"interactive_search", "Search interactively", "Asks every indexer and lists everything they have, so the person can choose. Nothing is linked. Next, use interactive_open with a release's number.", []string{"POST /api/movies/{id}/find", "POST /api/shows/{id}/find", "GET /api/movies/{id}/find/{find}", "GET /api/shows/{id}/find/{find}"},
+		[]arg{aKind, anID, {"words", "string", true, "What to ask the indexers for: the title with the year, or with a season or episode, as in S01 or S01E02.", nil}, aFilter, onlyCached}, false,
+		func(c *caller, a args) (any, error) {
+			var f map[string]any
+			if err := c.call(c.r.Context(), "POST", a.path()+"/find", map[string]any{"words": a["words"]}, &f); err != nil {
+				return nil, err
+			}
+			id, _ := f["id"].(string)
+			f, err := c.follow(a.path() + "/find/" + url.PathEscape(id))
+			return aFind(f, a), err
+		}},
+	{"interactive_results", "See an interactive search", "The results of an interactive search again, or the next ones, or how it's getting on.", []string{"GET /api/movies/{id}/find/{find}", "GET /api/shows/{id}/find/{find}"},
+		[]arg{aKind, anID, aSearch, aFilter, onlyCached, {"skip", "integer", false, "How many to skip.", nil}}, false,
+		func(c *caller, a args) (any, error) {
+			f, err := c.follow(a.find())
+			return aFind(f, a), err
+		}},
+	{"interactive_open", "Look inside a release", "Shows the files of a release from an interactive search, and what Cachearr thinks each one is. A release may have to be added to the debrid account for that.", []string{"POST /api/movies/{id}/find/{find}/open", "POST /api/shows/{id}/find/{find}/open", "GET /api/movies/{id}/find/{find}", "GET /api/shows/{id}/find/{find}"},
+		[]arg{aKind, anID, aSearch, aNumber}, false,
+		func(c *caller, a args) (any, error) {
+			f, err := c.follow(a.find())
+			if err == nil && f["working"] == "" {
+				if err = c.call(c.r.Context(), "POST", a.find()+"/open", map[string]any{"key": a["release"]}, nil); err == nil {
+					f, err = c.follow(a.find())
+				}
+			}
+			return aFind(f, a), err
+		}},
+	{"interactive_use", "Use a release", "Links files of the release that interactive_open showed, in place of what's there. Tell the person which files go where, and let them agree first.", []string{"POST /api/movies/{id}/find/{find}/use", "POST /api/shows/{id}/find/{find}/use", "GET /api/movies/{id}/find/{find}", "GET /api/shows/{id}/find/{find}"},
+		[]arg{aKind, anID, aSearch, aNumber, {"files", "string", false, "Which file is what, by the numbers from interactive_open: 1=S01E02, 2=S01E03E04, 3=S01E05 part 1. For a movie, 1=movie. Left out, Cachearr goes by its own guesses.", nil}, anyway}, true,
+		func(c *caller, a args) (any, error) {
+			f, err := c.follow(a.find())
+			if err != nil {
+				return nil, err
+			}
+			o := inner(f, "opened")
+			if o == nil || f["working"] != "" || o["key"] != a["release"] {
+				return nil, &refusal{"Look inside that release first, with interactive_open."}
+			}
+			use, why := matched(listOf(o, "files"), a.text("files"), a.text("kind") == "movie")
+			if why != "" {
+				return nil, &refusal{why}
+			}
+			if err = c.call(c.r.Context(), "POST", a.find()+"/use", map[string]any{"key": a["release"], "files": use, "anyway": a.on("anyway")}, nil); err != nil {
+				return nil, err
+			}
+			f, err = c.follow(a.find())
+			return aFind(f, a), err
+		}},
+	{"interactive_end", "End an interactive search", "Ends an interactive search that's no longer needed. Otherwise it's forgotten after two hours.", []string{"DELETE /api/movies/{id}/find/{find}", "DELETE /api/shows/{id}/find/{find}"},
+		[]arg{aKind, anID, aSearch}, false,
+		func(c *caller, a args) (any, error) {
+			return "Ended.", c.call(c.r.Context(), "DELETE", a.find(), nil, nil)
+		}},
+	{"change_title", "Change a title", "Changes the quality profile of a movie or a show, and for a show whether it's followed, how many episodes it keeps and how they're numbered. Send only what should change.", []string{"PATCH /api/movies/{id}", "PATCH /api/shows/{id}"},
+		[]arg{aKind, anID, {"profile", "string", false, "The id of a quality profile, from quality_profiles.", nil}, {"follow", "boolean", false, "For a show, get new episodes as they air.", nil}, aKeep, {"numbering", "string", false, "For a show, how releases number its episodes.", []string{"standard", "daily", "anime"}}}, false,
+		func(c *caller, a args) (any, error) {
+			body := map[string]any{}
+			for k, to := range map[string]string{"profile": "profile", "follow": "follow", "keep": "keep", "numbering": "kind"} {
+				if a.has(k) {
+					body[to] = a[k]
+				}
+			}
+			if len(body) == 0 {
+				return nil, &refusal{"Say what should change."}
+			}
+			if a.text("kind") == "movie" && (len(body) > 1 || body["profile"] == nil) {
+				return nil, &refusal{"Only the quality profile of a movie can change."}
+			}
+			return "Saved.", c.call(c.r.Context(), "PATCH", a.path(), body, nil)
+		}},
+	{"refresh_title", "Refresh a title's details", "Fetches a title's details from TMDB again, and a show's episodes with them. Searches do this by themselves now and then.", []string{"POST /api/movies/{id}/refresh", "POST /api/shows/{id}/refresh"},
+		[]arg{aKind, anID}, false,
+		func(c *caller, a args) (any, error) {
+			return "Refreshed.", c.call(c.r.Context(), "POST", a.path()+"/refresh", nil, nil)
+		}},
+	{"related_titles", "Find similar titles", "The rest of a movie's collection, and titles like this one. Those with an id are in the library already.", []string{"GET /api/movies/{id}/related", "GET /api/shows/{id}/related"},
+		[]arg{aKind, anID}, false,
+		func(c *caller, a args) (any, error) {
+			if a.text("kind") == "show" {
+				var list []map[string]any
+				err := c.call(c.r.Context(), "GET", a.path()+"/related", nil, &list)
+				return found{"similar": firstOf(list, 20, aLookup)}, err
+			}
+			var d map[string]any
+			err := c.call(c.r.Context(), "GET", a.path()+"/related", nil, &d)
+			x := pick(d, "collection")
+			x["in_collection"], x["similar"] = firstOf(listOf(d, "parts"), most, aLookup), firstOf(listOf(d, "recommended"), 20, aLookup)
+			return x, err
+		}},
+	{"scores", "See what people thought of it", "A title's score on IMDb, of 10, and its Rotten Tomatoes percentage, if OMDb is connected.", []string{"GET /api/movies/{id}/scores", "GET /api/shows/{id}/scores"},
+		[]arg{aKind, anID}, false,
+		func(c *caller, a args) (any, error) {
+			var d map[string]any
+			if err := c.call(c.r.Context(), "GET", a.path()+"/scores", nil, &d); err != nil {
+				return nil, err
+			}
+			x := inner(d, "scores")
+			if x == nil {
+				return "There are no scores for it. They need OMDb, which an admin can connect in Settings.", nil
+			}
+			return pick(x, "imdb", "votes:imdb_votes", "critics:rotten_tomatoes_percent"), nil
+		}},
+	{"show_history", "See a show's history", "What happened to a show, or to one of its episodes, newest first. For a movie, get_title has it.", []string{"GET /api/shows/{id}/history"},
+		[]arg{{"id", "string", true, "The show's id.", nil}, aSeason, anEp}, false,
+		func(c *caller, a args) (any, error) {
+			if a.has("season") != a.has("episode") {
+				return nil, &refusal{"Name both the season and the episode, or neither."}
+			}
+			var list []map[string]any
+			err := c.call(c.r.Context(), "GET", fmt.Sprintf("/api/shows/%s/history?season=%d&episode=%d", url.PathEscape(a.text("id")), a.number("season"), a.number("episode")), nil, &list)
+			return capped("entries", firstOf(list, most, anEvent), len(list)), err
+		}},
+	{"this_week", "See the last seven days", "How many files arrived and were replaced on each of the last seven days.", []string{"GET /api/library/week"}, nil, false,
+		func(c *caller, _ args) (any, error) {
+			var list []map[string]any
+			err := c.call(c.r.Context(), "GET", "/api/library/week", nil, &list)
+			return found{"days": list}, err
 		}},
 	{"remove_title", "Remove a title", "Takes a movie or a whole show out of the library. Nothing is deleted from the debrid accounts. Only use this when the person clearly asked for it.", []string{"DELETE /api/movies/{id}", "DELETE /api/shows/{id}"},
 		[]arg{aKind, anID}, true,
@@ -519,7 +667,7 @@ var tools = []*tool{
 			return pick(d, "id", "title", "year", "status"), err
 		}},
 	{"approve_request", "Approve a request", "Approves a request, which adds the title and looks for it.", []string{"POST /api/requests/{id}/approve", "GET /api/requests"},
-		[]arg{{"id", "string", true, "The request's id.", nil}, aProfile, {"get", "string", false, "For a show, which episodes to get. What they asked for if left out.", aGet.of}}, false,
+		[]arg{{"id", "string", true, "The request's id.", nil}, aProfile, {"get", "string", false, "For a show, which episodes to get. What they asked for if left out.", aGetAny.of}, aLater}, false,
 		func(c *caller, a args) (any, error) {
 			p, err := c.usual(a.text("profile"))
 			if err != nil {
@@ -538,26 +686,56 @@ var tools = []*tool{
 			if a.has("get") {
 				body["get"] = a.text("get")
 			}
-			return "Approved. Cachearr is looking for it now.", c.call(c.r.Context(), "POST", "/api/requests/"+url.PathEscape(a.text("id"))+"/approve", body, nil)
+			if a.on("later") && list[n]["kind"] == "movie" {
+				body["later"] = true
+			}
+			return "Approved.", c.call(c.r.Context(), "POST", "/api/requests/"+url.PathEscape(a.text("id"))+"/approve", body, nil)
 		}},
 	{"decline_request", "Decline a request", "Declines a request, with a reason for whoever asked.", []string{"POST /api/requests/{id}/decline"},
 		[]arg{{"id", "string", true, "The request's id.", nil}, {"reason", "string", false, "Why.", nil}}, false,
 		func(c *caller, a args) (any, error) {
 			return "Declined.", c.call(c.r.Context(), "POST", "/api/requests/"+url.PathEscape(a.text("id"))+"/decline", map[string]any{"reason": a.text("reason")}, nil)
 		}},
-	{"notifications", "See notifications", "The latest news: what's ready, what broke, and what needs attention.", []string{"GET /api/inbox"}, nil, false,
+	{"request_details", "Look at a request's title", "What a requested title is about, to help decide. Use requests for who asked and what came of it.", []string{"GET /api/requests/{id}"},
+		[]arg{{"id", "string", true, "The request's id.", nil}}, false,
+		func(c *caller, a args) (any, error) {
+			var d map[string]any
+			err := c.call(c.r.Context(), "GET", "/api/requests/"+url.PathEscape(a.text("id")), nil, &d)
+			return pick(d, "title", "year", "tmdbId:tmdb_id", "imdbId:imdb_id", "overview", "genres", "rating", "runtime:minutes", "directors", "creators", "networks", "stage"), err
+		}},
+	{"withdraw_request", "Take back a request", "Takes back a request of this person's own.", []string{"DELETE /api/requests/{id}"},
+		[]arg{{"id", "string", true, "The request's id.", nil}}, true,
+		func(c *caller, a args) (any, error) {
+			return "Taken back.", c.call(c.r.Context(), "DELETE", "/api/requests/"+url.PathEscape(a.text("id")), nil, nil)
+		}},
+	{"whoami", "See whose key this is", "Who the API key belongs to, and what they may do.", []string{"GET /api/me"}, nil, false,
+		func(c *caller, _ args) (any, error) {
+			var d map[string]any
+			err := c.call(c.r.Context(), "GET", "/api/me", nil, &d)
+			x := pick(d, "username", "name", "role", "permissions")
+			x["key_can_change_things"] = c.write
+			return x, err
+		}},
+	{"notifications", "See notifications", "The latest news: what's ready, what broke, and what needs attention.", []string{"GET /api/inbox", "GET /api/inbox/unread"}, nil, false,
 		func(c *caller, _ args) (any, error) {
 			var d map[string]any
 			err := c.call(c.r.Context(), "GET", "/api/inbox", nil, &d)
+			if err != nil {
+				return nil, err
+			}
+			var n map[string]any
+			err = c.call(c.r.Context(), "GET", "/api/inbox/unread", nil, &n)
 			list := listOf(d, "items")
-			return capped("notifications", firstOf(list, most, func(m map[string]any) any { return pick(m, "title", "text", "kind", "at", "read") }), len(list)), err
+			x := capped("notifications", firstOf(list, most, func(m map[string]any) any { return pick(m, "id", "title", "text", "kind", "at", "read") }), len(list))
+			x["unread"] = n["count"]
+			return x, err
 		}},
 	{"activity", "See the activity log", "What people and Cachearr have done, newest first.", []string{"GET /api/activity"},
 		[]arg{{"before", "integer", false, "Only entries older than this id, for the next page.", nil}}, false,
 		func(c *caller, a args) (any, error) {
 			var list []map[string]any
 			err := c.call(c.r.Context(), "GET", fmt.Sprint("/api/activity?before=", a.number("before")), nil, &list)
-			return found{"entries": firstOf(list, most, func(m map[string]any) any { return pick(m, "id", "at", "actor:who", "action", "subject", "detail") })}, err
+			return found{"entries": firstOf(list, most, anEvent)}, err
 		}},
 	{"quality_profiles", "See quality profiles", "The quality profiles that a title can have.", []string{"GET /api/profiles"}, nil, false,
 		func(c *caller, _ args) (any, error) {

@@ -3,6 +3,7 @@ package notify
 import (
 	"context"
 	"database/sql"
+	"slices"
 	"strings"
 
 	"cachearr/internal/events"
@@ -72,6 +73,7 @@ var deeds = map[string]deed{
 	"settings.appearance_changed": {"settings", "changed the default theme", "/settings/theme"},
 	"settings.home_changed":       {"settings", "changed what Home shows", "/settings/home"},
 	"settings.inbox_changed":      {"settings", "changed what the Notifications page shows", "/settings/services/notifications"},
+	"settings.reach_changed":      {"settings", "changed where the API and MCP server can be used from", "/settings/users"},
 	"settings.proxies_changed":    {"settings", "changed the trusted proxies", "/settings/users"},
 	"skin.shared":                 {"settings", "shared the skin {s} with everyone", "/profile"},
 	"skin.changed":                {"settings", "changed the shared skin {s}", "/profile"},
@@ -80,6 +82,22 @@ var deeds = map[string]deed{
 }
 
 // did tells what a person did, if it's something people can be told about.
+// Actions lists the actions that are described with a word, as "removed" is for "movie.removed".
+func Actions(word string) []string {
+	out, word := []string{}, strings.ToLower(word)
+	if len(word) < 4 { // "the" and "of" say nothing
+		return out
+	}
+	for a, d := range deeds {
+		_, name, _ := strings.Cut(a, ".")
+		if slices.Contains(strings.Split(name, "_"), word) || slices.Contains(strings.Fields(strings.ToLower(d.say)), word) {
+			out = append(out, a)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 func did(e event) []item {
 	d, ok := deeds[e.action]
 	if !ok || e.actor == events.System {

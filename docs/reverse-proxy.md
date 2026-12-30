@@ -18,6 +18,20 @@ Cachearr slows down repeated wrong passwords, by account and by address. Behind 
 2. Under **Reverse Proxy**, enter your proxy's container name, such as `swag`, and save. If Cachearr noticed the proxy, there's a button that fills it in.
 3. **Your own address** at the bottom should now be your device's, not the proxy's.
 
+What to enter, if you use the container names from each project's own example. `docker ps` shows yours.
+
+| Proxy | Trusted proxies | Passes on the visitor's address |
+|---|---|---|
+| nginx | `nginx` | With the `X-Forwarded-For` line in the example below |
+| SWAG | `swag` | Yes, in its own `proxy.conf` |
+| Nginx Proxy Manager | its container's name | Yes, by itself |
+| Traefik | `traefik` | Yes, by itself |
+| Caddy | `caddy` | Yes, by itself |
+
+This also matters if the API or the MCP server is set to **On (LAN Only)**. Visitors who come through a proxy Cachearr doesn't know never count as being on your LAN, even if they are. Your proxy has to pass on `X-Forwarded-For`, as all the examples below do.
+
+**Before you rely on LAN only,** check that Cachearr sees outside visitors for what they are: open it from outside, such as on a phone with Wi-Fi off, and look at **Your own address**. If it starts with `172.` or another private range, Docker is hiding the visitor's address. That happens with Docker Desktop, with rootless Docker, and for visitors over IPv6 when the proxy's Docker network has no IPv6. Turn on IPv6 for that network, or choose **Off**. As a precaution, Cachearr never counts a visitor as local if a proxy passes on a private address ending in `.1`, which is usually Docker's or a router's own.
+
 Only name proxies that are yours, because Cachearr believes what they say about who's visiting. Turn on two-step sign-in for admins either way.
 
 ## If you also sign in at the proxy
@@ -30,6 +44,8 @@ With Authelia or something like it in front, other apps can't get past its sign-
 | `/radarr/` and `/sonarr/` | Bazarr |
 
 ## nginx
+
+The `X-Forwarded-For` line tells Cachearr who's visiting. In Cachearr, name nginx's container as a trusted proxy.
 
 ```nginx
 server {
@@ -47,6 +63,7 @@ server {
         proxy_http_version 1.1;
         proxy_set_header Connection "";
         proxy_set_header Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_read_timeout 1h;
@@ -63,7 +80,7 @@ server {
 
 ## SWAG
 
-Save this as `nginx/proxy-confs/cachearr.subdomain.conf` in SWAG's config folder, then restart SWAG. Its own `proxy.conf` passes on everything needed. Your certificate has to cover `cachearr`, by a wildcard or in `SUBDOMAINS`.
+Save this as `nginx/proxy-confs/cachearr.subdomain.conf` in SWAG's config folder, then restart SWAG. Its own `proxy.conf` passes on everything needed. Your certificate has to cover `cachearr`, by a wildcard or in `SUBDOMAINS`. In Cachearr, name `swag` as a trusted proxy.
 
 ```nginx
 server {
@@ -89,7 +106,7 @@ server {
 
 ## Nginx Proxy Manager
 
-Add a proxy host:
+Add a proxy host. It passes on who's visiting by itself. In Cachearr, name its container as a trusted proxy.
 
 | Tab | Setting | Value |
 |---|---|---|
@@ -110,7 +127,7 @@ client_max_body_size 0;
 
 ## Traefik
 
-Add this to Cachearr in `compose.yaml`. `websecure` and `letsencrypt` are the names of your HTTPS entry point and certificate resolver; change them if yours differ.
+Add this to Cachearr in `compose.yaml`. `websecure` and `letsencrypt` are the names of your HTTPS entry point and certificate resolver; change them if yours differ. In Cachearr, name `traefik` as a trusted proxy.
 
 ```yaml
     labels:
@@ -125,7 +142,7 @@ If Cachearr is on more than one network, also add `traefik.docker.network` with 
 
 ## Caddy
 
-Caddy gets the certificate and passes on everything needed by itself.
+Caddy gets the certificate and passes on everything needed by itself. In Cachearr, name `caddy` as a trusted proxy.
 
 ```caddy
 cachearr.example.com {

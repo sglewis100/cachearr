@@ -187,6 +187,7 @@ export const words: Record<string, (e: Activity) => string> = {
   "app_backup.settings_changed": (e) => e.subject ? `changed the backup schedule of ${e.subject}` : e.detail === "The password." ? "changed the backup password" : "changed the backup settings",
   "settings.inbox_changed": () => "changed what the Notifications page shows",
   "settings.address_changed": (e) => (e.detail ? `set Cachearr's address to ${e.detail}` : "removed Cachearr's address"),
+  "settings.reach_changed": (e) => `changed where apps can connect from: ${e.detail}`,
   "settings.proxies_changed": (e) => (e.detail ? `set the trusted proxies to ${e.detail}` : "removed the trusted proxies"),
   "skin.shared": (e) => `shared the skin ${e.subject} with everyone`,
   "skin.changed": (e) => `changed the shared skin ${e.subject}`,

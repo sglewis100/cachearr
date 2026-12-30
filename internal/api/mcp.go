@@ -39,7 +39,7 @@ const (
 
 const manual = "Cachearr finds movies and TV shows that are already cached on debrid services and keeps a media library of them. " +
 	"Titles have an id of their own once they're in the library, and a tmdb_id before that. Use search_library first, and find_title only for something that isn't there. " +
-	"Searches run in the background: start one, then look at the title again a little later. Ask the person before you remove, add or approve something they didn't clearly ask for."
+	"Searches run in the background: start one, then look at the title again a little later. When the person wants to choose a release, use interactive_search, show what it finds, then interactive_open and interactive_use. Ask the person before you remove, add or approve something they didn't clearly ask for."
 
 type rpc struct {
 	Version string          `json:"jsonrpc"`
@@ -81,6 +81,15 @@ func answer(w http.ResponseWriter, code int, id json.RawMessage, result any, err
 // mcp answers one message. Calls go to the API itself, so they're allowed or refused there.
 func (s *Server) mcp(inner http.Handler) http.HandlerFunc {
 	return func(w http.ResponseWriter, hr *http.Request) {
+		now, err := s.reach(hr.Context())
+		if err == nil {
+			err = s.mayReach(hr, now.MCP, "Cachearr's MCP server")
+		}
+		if err != nil {
+			s.fail(w, &request{Request: hr}, err)
+			return
+		}
+		hr = hr.WithContext(byMCP(hr.Context()))
 		if hr.Method != http.MethodPost {
 			w.Header().Set("Allow", "POST")
 			reply(w, http.StatusMethodNotAllowed, problem{Error: "This is Cachearr's MCP server. Add this address to an app that supports MCP, with an API key from My Profile."})
@@ -304,7 +313,7 @@ func (c *caller) call(ctx context.Context, method, path string, body, into any) 
 		}
 		in = bytes.NewReader(b)
 	}
-	r, err := http.NewRequestWithContext(ctx, method, path, in)
+	r, err := http.NewRequestWithContext(byMCP(ctx), method, path, in)
 	if err != nil {
 		return &refusal{"That id can't be right."}
 	}

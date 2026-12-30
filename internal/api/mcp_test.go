@@ -43,6 +43,32 @@ func (x *aiApp) tool(name string, args o) (string, bool) {
 	return r["content"].([]any)[0].(o)["text"].(string), r["isError"].(bool)
 }
 
+func must(x *aiApp, tool string, args o, want string) string {
+	x.a.t.Helper()
+	text, bad := x.tool(tool, args)
+	if bad || !strings.Contains(text, want) {
+		x.a.t.Errorf("%s %v: %s, want %s", tool, args, text, want)
+	}
+	return text
+}
+
+// Whatever the API can do, the MCP server can as well.
+func TestToolsCoverTheAPI(t *testing.T) {
+	have := map[string]bool{}
+	for _, x := range tools {
+		for _, c := range x.calls {
+			if have[c] = true; openAt[c] == nil {
+				t.Error(x.name, "makes a call that keys can't:", c)
+			}
+		}
+	}
+	for c := range openAt {
+		if !have[c] {
+			t.Error("no tool for", c)
+		}
+	}
+}
+
 func names(out o) (list []string) {
 	for _, t := range out["result"].(o)["tools"].([]any) {
 		list = append(list, t.(o)["name"].(string))
@@ -62,6 +88,7 @@ func TestMCP(t *testing.T) {
 	admin.want(200, "POST", "/api/integrations", o{"type": "tmdb", "values": o{"api_key": "good"}})
 	plain := &browser{a, &http.Client{}}
 	reads, writes := admin.key("Reads", false), admin.key("Writes", true)
+	admin.want(200, "PUT", "/api/settings/reach", o{"api": "lan", "mcp": "lan"})
 
 	for _, modern := range []bool{true, false} {
 		ai := &aiApp{plain, writes, modern}
@@ -111,6 +138,7 @@ func TestMCP(t *testing.T) {
 	}
 	var added struct{ ID string }
 	json.Unmarshal([]byte(x), &added)
+	movie := added.ID
 	if x, _ = ai.tool("search_library", o{"query": "big bunny"}); !strings.Contains(x, added.ID) || !strings.Contains(x, `"total":1`) {
 		t.Error(x)
 	}
@@ -141,6 +169,31 @@ func TestMCP(t *testing.T) {
 		t.Error(x)
 	}
 
+	var show struct{ ID string }
+	json.Unmarshal([]byte(must(ai, "add_title", o{"kind": "show", "tmdb_id": 777, "profile": "balanced", "get": "none"}, "without a search")), &show)
+	must(ai, "change_title", o{"kind": "show", "id": show.ID, "follow": false, "keep": 3, "numbering": "daily"}, "Saved")
+	if _, x := admin.do("GET", "/api/shows/"+show.ID, nil); !strings.Contains(x, `"keep":3`) || !strings.Contains(x, `"kind":"daily"`) {
+		t.Error("the change didn't arrive:", x)
+	}
+	if x, bad := ai.tool("change_title", o{"kind": "movie", "id": movie, "keep": 3}); !bad {
+		t.Error(x)
+	}
+	must(ai, "change_title", o{"kind": "movie", "id": movie, "profile": "best4k"}, "Saved")
+	if _, x := admin.do("GET", "/api/movies/"+movie, nil); !strings.Contains(x, `"profile":"best4k"`) {
+		t.Error("the change didn't arrive:", x)
+	}
+	must(ai, "refresh_title", o{"kind": "show", "id": show.ID}, "Refreshed")
+	must(ai, "refresh_title", o{"kind": "movie", "id": movie}, "Refreshed")
+	must(ai, "related_titles", o{"kind": "movie", "id": movie}, `"similar":[`)
+	must(ai, "related_titles", o{"kind": "show", "id": show.ID}, `"similar":[`)
+	must(ai, "scores", o{"kind": "movie", "id": movie}, "OMDb")
+	must(ai, "show_history", o{"id": show.ID}, `"entries":[{`)
+	must(ai, "show_history", o{"id": show.ID, "season": 1, "episode": 1}, `"entries":[`)
+	must(ai, "this_week", o{}, `"days":[{`)
+	must(ai, "whoami", o{}, `"role":"admin"`)
+	must(ai, "notifications", o{}, `"unread":`)
+	must(ai, "remove_title", o{"kind": "show", "id": show.ID}, "Removed")
+
 	limited, _ := a.user(admin, "sam", "limited")
 	theirs := &aiApp{plain, limited.key("AI", true), true}
 	if x, bad = theirs.tool("request_title", o{"kind": "show", "tmdb_id": 777, "get": "first"}); bad {
@@ -150,6 +203,9 @@ func TestMCP(t *testing.T) {
 	if x, _ = ai.tool("requests", o{"status": "pending"}); !strings.Contains(x, added.ID) || !strings.Contains(x, `"asked_by":"sam"`) {
 		t.Error(x)
 	}
+	must(ai, "request_details", o{"id": added.ID}, `"title":`)
+	must(theirs, "withdraw_request", o{"id": added.ID}, "Taken back")
+	json.Unmarshal([]byte(must(theirs, "request_title", o{"kind": "show", "tmdb_id": 777, "get": "first"}, "pending")), &added)
 	if x, bad = theirs.tool("approve_request", o{"id": added.ID}); !bad {
 		t.Error(x)
 	}

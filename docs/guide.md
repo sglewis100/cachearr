@@ -186,6 +186,8 @@ docker compose exec cachearr cachearr reset-two-factor <username>
 
 Scripts, dashboards and AI apps can use Cachearr with an API key, which you make in My Profile. A key can be read only, or read and write, and never does more than your own account may. Changing your password doesn't stop your keys, so delete a key you no longer trust. When an admin sets a new password for someone, that person's keys are deleted.
 
+An admin chooses where apps can connect from in **Settings**, under **Users**: everywhere, the LAN only, or off. The API and the MCP server each have their own choice. To begin with, the API is on for the LAN only and the MCP server is off.
+
 The [API guide](api.md) lists every call and explains the MCP server for AI apps such as Claude.
 
 ## Container settings
