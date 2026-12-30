@@ -187,9 +187,9 @@ If you'd rather write the Docker files yourself:
 - They also can't say what they have cached, so Cachearr tries the best few releases there and leaves the rest for later searches. TorBox can be asked, so it's quicker.
 - A mount does the adding. With Decypharr, each debrid service must also be set up there, and its name entered in Cachearr's Decypharr settings.
 
-## Privacy
+## Privacy and Terms
 
-Cachearr collects no usage data. It contacts only the services you connect, and the indexers in Prowlarr or NZBHydra2 when they send it there for a file.
+Cachearr collects no usage data. It contacts only the services you connect, and the indexers in Prowlarr or NZBHydra2 when they send it there for a file. The [privacy policy](docs/privacy.md) lists what it keeps and what each service gets, and the [terms of use](docs/terms.md) say what's up to you.
 
 This product uses the TMDB API but is not endorsed or certified by TMDB. Exact air times come from [TVmaze](https://www.tvmaze.com) (CC BY-SA). It needs no key, and Cachearr sends it only a show's public ID number. With your own keys, episode numbers also come from [TheTVDB](https://www.thetvdb.com), and scores from [OMDb](https://www.omdbapi.com). Cachearr isn't endorsed by either.
 
