@@ -214,6 +214,8 @@ Previews convert short clips so a browser can play them. Cachearr uses a graphic
 
 Intel is tested. AMD and NVIDIA aren't yet: if yours doesn't work, previews still do, and the preview window says what converted the clip.
 
+**Memory:** Cachearr has no memory limit unless you set one, for example with `mem_limit`. If you do, allow at least 1 GB if you have 4K videos, or 512 MB for 1080p and lower. Without a graphics card, as in Docker on a Mac, previews use more memory the more cores your processor has. Previews are made one at a time, so several people can use them without more memory.
+
 ## Themes and your own skins
 
 Choose a skin, and day, night or automatic, in My Profile. To make your own, choose **Make a skin** there. The window shows real parts of Cachearr in your colors, the page behind it changes along, and it says when something would be hard to read.
