@@ -96,19 +96,6 @@ You now have three files in `/srv/cachearr`: `compose.yaml`, `.env` with your an
 
 Prefer to do it by hand? See [Install by hand](#install-by-hand).
 
-### While this repository is private
-
-Two things need a sign-in for now, and only people with access to the repository can do them:
-
-1. **The script.** The `curl` line above gives a 404 error. Open [setup.sh](../setup.sh) on GitHub, choose **Download raw file**, and copy it to your server. From a Mac or Linux computer, for example: `scp setup.sh you@192.168.1.50:`
-2. **Cachearr's image.** Create a [personal access token (classic)](https://github.com/settings/tokens/new?scopes=read:packages&description=Cachearr%20image) with only `read:packages`. Then run this on the server **before** you start Cachearr. Enter your GitHub username, and paste the token when it asks for a password:
-
-```bash
-docker login ghcr.io
-```
-
-You should see `Login Succeeded`.
-
 ## 4. Start it and create your account
 
 Read what the script printed. **If it lists something to do first,** such as lines to add to a container you already have, do that. It's also saved in `next-steps.txt`.
@@ -175,8 +162,7 @@ Run commands that start with `docker compose` in Cachearr's folder: type `cd /sr
 | What you see | What to check |
 |---|---|
 | Cachearr's page doesn't open | Wait half a minute and reload. Then run `docker compose ps`: each line should say `Up`. If Cachearr's doesn't, `docker compose logs cachearr` says why |
-| `denied` or `unauthorized` when it starts | The image is private for now. See [While this repository is private](#while-this-repository-is-private) |
-| `curl` shows `404` | The same: the repository is private for now |
+| `denied` or `unauthorized` when it starts | An old GitHub sign-in on the server can cause this. Cachearr's image needs none: run `docker logout ghcr.io`, then try again |
 | Decypharr's mount folder is empty | `docker compose logs decypharr`, and that `/dev/fuse` exists on the server. `mount failed: Permission denied` usually means its mount path isn't under `/mnt`: use `/mnt/mounts/torbox` in Decypharr and `/mounts/torbox` everywhere else |
 | Cachearr can't write to a folder | The folder's owner, and `PUID` and `PGID` in `.env` |
 | It's ready in Cachearr but doesn't play | The two `volumes` lines on your media server, including `rslave`. See [the folders](#how-the-folders-work) |

@@ -86,9 +86,6 @@ bash setup.sh
 
 It asks one question at a time. **Not sure? Press Enter.** That picks the usual answer. Nothing is written until you say yes at the end, and it never changes containers you already have.
 
-> [!NOTE]
-> **While this repository is private,** the first line gives an error (404) and the image needs a sign-in. [Here's what to do instead](docs/install.md#while-this-repository-is-private).
-
 ### 3. Open Cachearr
 
 When the script asks **Start it now**, press Enter. It then shows Cachearr's address, such as `http://192.168.1.50:8484`, and a **setup code**. Open the address in a browser, enter the code and create your account. The code makes sure that only you can become the admin.

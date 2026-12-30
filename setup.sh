@@ -807,7 +807,6 @@ need() {
   fi
 
   title "Start it"
-  say "While Cachearr's image is private, sign in to GitHub first: docker login ghcr.io"
   say "   cd $dir && docker compose up -d"
   say "Then get your setup code:"
   say "   docker exec $me cachearr setup-code"
@@ -869,7 +868,7 @@ if ! has_new torbox_mount && ! { has_new plex && [ -z "$claim" ]; }; then
     else
       say
       say "${y}It didn't start.$n Your answers are saved, so there's no need to run this script again."
-      say "If it says denied or unauthorized, sign in to GitHub: docker login ghcr.io"
+      say "If it says denied or unauthorized, an old GitHub sign-in may be the cause: docker logout ghcr.io"
       say "Then try again: cd $dir && docker compose up -d"
     fi
   fi
