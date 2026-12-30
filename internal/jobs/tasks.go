@@ -122,33 +122,39 @@ func (q *Queue) record(ctx context.Context, typ string, o *outcome, failed error
 
 // Tasks returns every recurring job by its type.
 func (q *Queue) Tasks(ctx context.Context) (map[string]Task, error) {
-	out := map[string]Task{}
-	q.mu.Lock()
-	for _, r := range q.repeat {
-		out[r.job.Type] = Task{Running: q.running[r.job.Type] > 0, Next: q.due[r.job.Type], Every: r.every}
-	}
-	q.mu.Unlock()
-	rows, err := q.db.QueryContext(ctx, "SELECT type,at,state,text,page,0 FROM tasks UNION ALL SELECT type,0,'','','',1 FROM jobs WHERE status='queued' AND dedupe_key=type||?", asked)
+	rows, err := q.db.QueryContext(ctx, "SELECT type,at,state,text,page,0 FROM tasks UNION ALL SELECT type,0,'','','',1 FROM jobs WHERE status IN ('queued','running') AND dedupe_key=type||?", asked)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
+	kept := map[string]Task{}
 	for rows.Next() {
 		var typ string
 		var x Task
 		if err := rows.Scan(&typ, &x.At, &x.State, &x.Text, &x.Page, &x.Running); err != nil {
 			return nil, err
 		}
-		t, ok := out[typ]
-		if !ok { // from another version
+		if x.Running { // a person asked for it, and it may not have begun
+			t := kept[typ]
+			t.Running = true
+			kept[typ] = t
 			continue
 		}
-		if x.Running {
-			t.Running = true
-		} else {
-			t.At, t.State, t.Text, t.Page = x.At, x.State, x.Text, x.Page
-		}
-		out[typ] = t
+		x.Running = kept[typ].Running
+		kept[typ] = x
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	// What's in memory comes second, so a result never appears before the run it's from.
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	out := map[string]Task{}
+	for _, r := range q.repeat { // others are from another version
+		t := kept[r.job.Type]
+		t.Running = t.Running || q.running[r.job.Type] > 0
+		t.Next, t.Every = q.due[r.job.Type], r.every
+		out[r.job.Type] = t
+	}
+	return out, nil
 }
