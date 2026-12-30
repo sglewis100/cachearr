@@ -49,8 +49,10 @@ import (
 	"cachearr/internal/silo"
 	"cachearr/internal/storage"
 	"cachearr/internal/tmdb"
+	"cachearr/internal/trackers"
 	"cachearr/internal/tvdb"
 	"cachearr/internal/tvmaze"
+	"cachearr/internal/viewing"
 	"cachearr/web"
 )
 
@@ -204,7 +206,8 @@ func run(ctx context.Context, log *slog.Logger, addr, data string) (again bool, 
 		b, err2 := auth.HasSecrets(ctx, d)
 		c, err3 := notify.HasSecrets(ctx, d)
 		e, err4 := appbackup.HasSecrets(ctx, d)
-		return !a && !b && !c && !e, errors.Join(err1, err2, err3, err4)
+		f, err5 := viewing.HasSecrets(ctx, d)
+		return !a && !b && !c && !e && !f, errors.Join(err1, err2, err3, err4, err5)
 	})
 	if err != nil {
 		return false, err
@@ -260,6 +263,7 @@ func run(ctx context.Context, log *slog.Logger, addr, data string) (again bool, 
 		return false, err
 	}
 	copies.Restart = func() { restart.Store(true); cancel() }
+	watched := viewing.New(d, box, trackers.NewRegistry(fakes), services, users, queue, hub, log)
 	news := notify.New(d, box, own, services, users, hub, log)
 	if err := news.Adopt(ctx); err != nil {
 		return false, fmt.Errorf("notification services: %w", err)
@@ -283,7 +287,7 @@ func run(ctx context.Context, log *slog.Logger, addr, data string) (again bool, 
 		return false, err
 	}
 	server := &http.Server{ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, BaseContext: func(net.Listener) context.Context { return ctx },
-		Handler: (&api.Server{DB: d, Auth: users, Integrations: services, Library: movies, Requests: requests.New(d, movies, hub), Notify: news, Imports: incoming, Copies: copies, Registry: reg, Hub: hub, Jobs: queue, Arr: imitation, Log: log, Web: web.Files(), Version: version, SetupCode: code, SetupDone: func() { os.Remove(filepath.Join(data, setupFile)) }}).Handler()}
+		Handler: (&api.Server{DB: d, Auth: users, Integrations: services, Library: movies, Requests: requests.New(d, movies, hub), Notify: news, Viewing: watched, Imports: incoming, Copies: copies, Registry: reg, Hub: hub, Jobs: queue, Arr: imitation, Log: log, Web: web.Files(), Version: version, SetupCode: code, SetupDone: func() { os.Remove(filepath.Join(data, setupFile)) }}).Handler()}
 	brought := make(chan struct{})
 	go func() { defer close(brought); incoming.Run(ctx) }()
 	copied := make(chan struct{})

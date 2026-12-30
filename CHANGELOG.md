@@ -4,6 +4,17 @@ What changed in each version of Cachearr, newest first.
 
 > **Why can't I download versions before 0.8.5?** They were made while Cachearr was private, and they lack the safer setup and sign-in that came with 0.8.5. Their images and downloads were removed so that nobody installs one by accident. The notes below stay for reference, and the older code is still in the repository's commit history.
 
+## 0.9.2 (2026-12-30)
+
+- **Watch history:** Cachearr can keep one history of what you watch on Plex, Emby, Jellyfin and Silo. An admin links people to their accounts, and each person turns it on in My Profile, under Tracking. Only you can see yours. See [Watch history and trackers](docs/guide.md#watch-history-and-trackers).
+- **Trackers:** what you finish is marked as watched on MDBList, Scrob and Yamtrack. You can use several at once, and send older history if you like, with or without the titles that have no date.
+- **Your Viewing** on Home shows hours and titles for each day, week or month. Choose anything to see what's behind it in the new Watch History page.
+- **Watched marks** on posters and episodes, which you can turn off.
+- **Alerts about services** are sent only after a second failed check in a row, so a short hiccup no longer sends one. Home and Services still show a problem at once.
+- **Previews** need less memory.
+- Codes such as `&amp;` in titles and descriptions from TMDB and TheTVDB show as they should. Release names stay exactly as they were uploaded.
+- AI apps and scripts can read your own watch history with your API key.
+
 ## 0.9.1 (2026-12-30)
 
 - **Home and notifications for each person:** everyone arranges their own Home page and chooses their own notifications in My Profile, which now has tabs. Notification services set up before move to the first admin's profile. Settings keeps the default Home page, the mail server and your own ntfy server.

@@ -69,6 +69,26 @@ If your proxy asks people to sign in before Cachearr does, as with Authelia, app
 **`GET /api/me`**\
 Who the key belongs to, and what they may do. Gives: their username, role and permissions.
 
+**`GET /api/me/viewing`**\
+How much the key's owner watched lately, if they keep a history. Gives: time in seconds and titles finished for each day, week or month, and the most watched shows.
+
+| In the address | Type | |
+| --- | --- | --- |
+| `span` | text | Optional. days for the last 7 days, weeks for the last 4 weeks, or months for the last 12 months. |
+
+**`GET /api/me/viewings`**\
+What the key's owner watched, newest first, if they keep a history. Gives: a list of viewings, and the totals of all that match.
+
+| In the address | Type | |
+| --- | --- | --- |
+| `q` | text | Optional. Words from the title. |
+| `kind` | text | Optional. movie or episode. |
+| `show` | text | Optional. The exact title of a show. |
+| `server` | text | Optional. The name of a media server. |
+| `from` | text | Optional. The first day, as in 2026-12-29. |
+| `to` | text | Optional. The last day. |
+| `skip` | number | Optional. How many to skip, for the next page of 100. |
+
 **`GET /api/playing`**\
 What's being played on your media servers right now.
 
@@ -596,4 +616,6 @@ A read-only key is the safe way to start: the AI can answer questions and can't 
 | `fix_order` | Read and write | Puts a season's files with the right episodes, where Cachearr knows which they are. It runs in the background. |
 | `settle_backups` | Read and write | Forgets or keeps a show's backups that likely hold the wrong episode, as get_title lists them. Nothing is deleted from the debrid accounts. |
 | `mark_read` | Read and write | Marks one notification as read, or all of the latest ones. |
+| `watch_history` | Read only | What this person watched on their media servers, newest first, with when, where and how long. Only if they keep a watch history in Cachearr. |
+| `viewing_stats` | Read only | Hours watched and titles finished for each day, week or month, with the most watched shows. Only if this person keeps a watch history in Cachearr. |
 | `search_activity` | Read only | Searches everything people and Cachearr have done, newest first, by words, person and days. |

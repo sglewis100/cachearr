@@ -466,6 +466,13 @@ func (s *Service) Check(ctx context.Context, id string) (*Integration, error) {
 	if ctx.Err() != nil {
 		return nil, ctx.Err() // stopped, which says nothing about the service
 	}
+	// A service that fails once often works again minutes later. Pages show that at once, but people are
+	// only told when the next check fails as well.
+	told := cmp.Or(i.Health.Told, i.Health.State)
+	news := h.State != told && (h.State != adapter.Failed || i.Health.State == adapter.Failed)
+	if h.Told = told; news {
+		h.Told = h.State
+	}
 	b, _ := json.Marshal(h)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -477,7 +484,7 @@ func (s *Service) Check(ctx context.Context, id string) (*Integration, error) {
 	if err != nil {
 		return nil, err
 	}
-	if n, _ := r.RowsAffected(); n == 1 && h.State != i.Health.State {
+	if n, _ := r.RowsAffected(); n == 1 && news {
 		if err := events.Add(ctx, tx, events.System, "integration.health_"+string(h.State), i.Name, h.Message); err != nil {
 			return nil, err
 		}

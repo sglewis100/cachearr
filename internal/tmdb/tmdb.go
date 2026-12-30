@@ -33,7 +33,9 @@ func Register(r *adapter.Registry, override string) {
 			if !strings.Contains(key, ".") { // the short, older kind of key goes in the address
 				auth = func(r *http.Request) { q := r.URL.Query(); q.Set("api_key", key); r.URL.RawQuery = q.Encode() }
 			}
-			return &client{remote.New("TMDB", api, false, auth), remote.New("TMDB", images, false, nil)}, nil
+			c := &client{remote.New("TMDB", api, false, auth), remote.New("TMDB", images, false, nil)}
+			c.api.Texts = true
+			return c, nil
 		}})
 }
 

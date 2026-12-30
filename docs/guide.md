@@ -130,6 +130,30 @@ People only get news they may see. Someone who can only request hears about thei
 
 The Notifications page keeps news for 90 days. What you see there is your own choice too, in the same place in My Profile.
 
+## Watch history and trackers
+
+Cachearr can keep one history of what you watch, whichever media server you watch it on, and tell trackers about it. It's off until you turn it on, and only you can see yours. Not even an admin can.
+
+1. **An admin links the accounts.** In Settings, under Users, choose **Link accounts** and say whose each account on Plex, Emby, Jellyfin and Silo is. On Silo, that's a profile.
+2. **You turn it on** in **My Profile**, then **Tracking**.
+3. **Connect trackers there if you like:** MDBList, Scrob or Yamtrack. You can use several at once. Cachearr checks for new viewings every 15 minutes and marks what you finished as watched on each.
+
+**Watch History** in the menu has everything, with filters. **Your Viewing** on your Home page shows how much you watched, and choosing a number or a bar opens what's behind it. Movies and episodes you've seen get a mark in the library, which you can turn off.
+
+Good to know:
+
+- **Use one route to each tracker.** If a tracker has its own link to Plex, Emby or Jellyfin, or Silo sends to it with an add-on, turn that off. Otherwise everything arrives twice.
+- **A new tracker gets what you finish from then on.** To send older history too, choose **Send older history**. It shows how many titles that is first, and lets you add the ones without a date. Yamtrack and Scrob can show those as watched on an unknown date. MDBList can't, so there they get January 1, 1970.
+- **The same title on two servers** at about the same time counts once. Watching it again days later counts again.
+- **Marking something as watched by hand** in your media server counts as watched here and on your trackers, but adds no viewing time.
+- **What you watched before** is there too, as far as your media server still knows it. Titles it has no date for are under Date Unknown. They add no viewing time.
+- **Viewing time is worked out:** the running time of what you finished, and how far you got in the rest. Silo says how long you really watched, so that's used where it can be.
+- **For people who aren't the owner of a Plex server,** Plex only says what they finished. What they stop partway and what they mark by hand can't be seen. For the owner, and on the other media servers, there's no such limit.
+- **Removing something from your history** doesn't remove it from your trackers or your media server.
+- Cachearr only reads from your media servers for this. It never changes what's watched there, and never copies it from one to another.
+
+Scrob and Yamtrack run on your own server. Anyone who can manage services can enter their address. Others can use the address an admin already uses, so nobody can point Cachearr at other machines on your network.
+
 ## Tasks
 
 The **Tasks** page, for people who can manage Cachearr, lists everything it does on a schedule: what each task is for, when it ran, how that went, and when it runs next. **Run now** starts one early.
@@ -214,7 +238,7 @@ Previews convert short clips so a browser can play them. Cachearr uses a graphic
 
 Intel is tested. AMD and NVIDIA aren't yet: if yours doesn't work, previews still do, and the preview window says what converted the clip.
 
-**Memory:** Cachearr has no memory limit unless you set one, for example with `mem_limit`. If you do, allow at least 1 GB if you have 4K videos, or 512 MB for 1080p and lower. Without a graphics card, as in Docker on a Mac, previews use more memory the more cores your processor has. Previews are made one at a time, so several people can use them without more memory.
+**Memory:** Cachearr has no memory limit unless you set one, for example with `mem_limit`. If you do, allow at least 1 GB if you have 4K videos, or 512 MB for 1080p and lower. Without a graphics card, as in Docker on a Mac, previews use more memory the more cores your processor has. If there isn't enough, Cachearr tries again in a slower way that needs less. Previews are made one at a time, so several people can use them without more memory.
 
 ## Themes and your own skins
 

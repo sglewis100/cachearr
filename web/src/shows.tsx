@@ -11,6 +11,7 @@ import { useRefresh } from "./refresh";
 import { Log, orders } from "./log";
 import { Added, can, Copied, date, Face, gb, Name, Points, Poster, Quality, Releases, Scores, SetupNote, Shelf, tongue, type Result, type ScoresOf } from "./movies";
 import { Ask } from "./requests";
+import { SeenMark, useSeen } from "./seen";
 import { Check, Choice, Confirm, Dialog, Input, moment, Problem, useAction } from "./ui";
 import { listed, outcome, tally, upcoming, counts } from "./words";
 import { Suspects, type Suspect } from "./wrong";
@@ -41,7 +42,7 @@ export function Shows({ me, go }: { me: User; go: (p: string) => void }) {
   const [adding, setAdding] = useState(() => new URLSearchParams(location.search).get("add") ?? undefined); // what to search for, "" to start with nothing
   useEffect(() => { if (adding) history.replaceState(null, "", location.pathname); }, []);
   const [shown, setShown] = useState<string[]>();
-  const manage = can(me, "library.manage");
+  const manage = can(me, "library.manage"), seen = new Set(useSeen()?.shows);
   const entries = useMemo(() => data?.map((s): Entry => ({ id: s.id, title: s.info.title, names: [s.info.originalTitle ?? "", ...(s.info.aliases ?? []), ...(s.info.networks ?? []), ...(s.info.creators ?? []), ...(s.info.cast ?? []).map((p) => p.name)], year: s.info.year, minutes: s.info.runtime ?? 0,
     genres: s.info.genres ?? [], rating: s.info.rating ?? "", votes: s.info.score ?? 0, status: s.missing ? "missing" : s.ready ? "ready" : s.unaired ? "unreleased" : "unwanted", added: s.createdAt, addedBy: s.addedBy, broken: s.broken > 0, better: s.better > 0, files: s.files,
     has: [s.ready && "ready", s.missing && "missing", s.unaired && "unreleased", !s.missing && !s.ready && !s.unaired && "unwanted"].filter((x) => !!x) as string[] })) ?? [], [data]);
@@ -58,7 +59,7 @@ export function Shows({ me, go }: { me: User; go: (p: string) => void }) {
       <ul className="posters">
         {shown?.flatMap((id) => byId.get(id) ?? []).map((s) => (
           <li key={s.id}><a href={`/shows/${s.id}`} onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); go(`/shows/${s.id}`); }}>
-            <Poster info={s.info} size="w342" /><strong>{s.info.title}</strong><span className="muted">{s.info.year || "Year unknown"}</span><span className="counts">{counts(s).map(([text, tone]) => <span key={text} className={`status ${tone}`}>{text}</span>)}</span>
+            <Poster info={s.info} size="w342" />{seen.has(s.id) && <SeenMark />}<strong>{s.info.title}</strong><span className="muted">{s.info.year || "Year unknown"}</span><span className="counts">{counts(s).map(([text, tone]) => <span key={text} className={`status ${tone}`}>{text}</span>)}</span>
           </a></li>
         ))}
       </ul>
@@ -128,7 +129,7 @@ function AddShow({ profile: start, pick, find = "", go, onClose }: { profile: st
 
 const marks: Record<Episode["status"], [string, string]> = { ready: ["Ready", "ok"], missing: ["Looking", "warning"], unaired: ["Not aired yet", "unknown"], skipped: ["Not wanted", "unknown"], old: ["Not kept", "unknown"] };
 
-type Shared = { show: string; title: string; words: string; seasons: Season[]; keep: number; target: number; season: Season; manage: boolean; me: User; go: (p: string) => void; look: Look; reload: () => Promise<unknown> };
+type Shared = { show: string; title: string; words: string; seasons: Season[]; keep: number; target: number; season: Season; manage: boolean; me: User; go: (p: string) => void; look: Look; seen: ReadonlySet<string>; reload: () => Promise<unknown> };
 
 // The search button for a season (number 0) or an episode, with its progress and outcome beside it,
 // and what it found.
@@ -298,7 +299,7 @@ function EpisodeRow({ e, open, setOpen, ...shared }: Shared & { e: Episode; open
     <li>
       <button className="episode" aria-haspopup="dialog" onClick={() => setOpen(true)}>
         <span className="number">{e.number}</span>
-        <span className="name"><strong>{e.title || `Episode ${e.number}`}</strong><span className="muted">{e.aired ? date(e.aired) : "No air date yet"}{manage && e.copy && ` · ${gb(e.copy.size)}`}{kept && " · always kept"}</span></span>
+        <span className="name"><strong>{e.title || `Episode ${e.number}`}</strong><span className="muted">{e.aired ? date(e.aired) : "No air date yet"}{manage && e.copy && ` · ${gb(e.copy.size)}`}{kept && " · always kept"}{shared.seen.has(`${e.season}x${e.number}`) && " · watched"}</span></span>
         <span className={`status ${tone}`}>{label}</span>
       </button>
       {open && <Dialog read title={`${code(e)}: ${e.title || `Episode ${e.number}`}`} onClose={() => setOpen(false)}><div className="episode-more">
@@ -413,6 +414,7 @@ export function ShowPage({ id, me, go }: { id: string; me: User; go: (p: string)
   const [trimming, setTrimming] = useState(0);
   const [first] = useState(() => new URLSearchParams(location.search).get("episode")?.split("x").map(Number) ?? [-1, 0]); // an episode the address names
   const act = useAction();
+  const seen = new Set(useSeen()?.episodes[id]);
   useEffect(() => { if (s) document.title = `${s.info.title} · Cachearr`; }, [s?.info.title]);
   if (!s) return error ? <><Problem>{error}</Problem><button onClick={() => go("/shows")}>Back to TV Shows</button></> : null;
   const manage = can(me, "library.manage"), verb = manage ? "Add" : can(me, "requests.create") ? "Request" : "", i = s.info;
@@ -450,7 +452,7 @@ export function ShowPage({ id, me, go }: { id: string; me: User; go: (p: string)
         </div>
       </div>
       <section><div className="season-bar"><h2>Seasons</h2>{s.seasons.length > 1 && <Choice label="Seasons Sort" value={order} onChange={setOrder} options={orders} />}</div>
-        {s.seasons.length ? <ul className="seasons">{inOrder(s.seasons, order).map((x) => <SeasonBlock key={x.number} start={x.number === first[0] ? first[1] ?? 0 : -1} show={id} title={i.title} words={s.words} seasons={s.seasons} keep={s.keep} target={s.target} season={x} manage={manage} me={me} go={go} look={s.look} reload={reload} />)}</ul> : <p className="muted">{s.order} doesn't list any episodes yet. Cachearr checks twice a day.</p>}
+        {s.seasons.length ? <ul className="seasons">{inOrder(s.seasons, order).map((x) => <SeasonBlock key={x.number} start={x.number === first[0] ? first[1] ?? 0 : -1} show={id} title={i.title} words={s.words} seasons={s.seasons} keep={s.keep} target={s.target} season={x} manage={manage} me={me} go={go} look={s.look} seen={seen} reload={reload} />)}</ul> : <p className="muted">{s.order} doesn't list any episodes yet. Cachearr checks twice a day.</p>}
         {s.apart && <p className="muted">This show is numbered like {s.order}, not like the rest of your library: {s.apart}</p>}
         <p className="help">Exact air times come from <a href="https://www.tvmaze.com" target="_blank" rel="noreferrer">TVmaze</a>.</p>
       </section>

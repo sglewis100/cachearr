@@ -89,6 +89,7 @@ type Health struct {
 	Fix       string   `json:"fix,omitempty"`
 	Details   []Detail `json:"details,omitempty"`
 	ExpiresAt int64    `json:"expiresAt,omitempty"`
+	Told      State    `json:"told,omitempty"` // what people were last told, which a single failed check doesn't change
 }
 
 // Service is a configured, usable adapter. Each kind adds its own methods on top.

@@ -214,21 +214,49 @@ func TestHomeForEach(t *testing.T) {
 		}
 		return out
 	}
-	if got := order(sam); got != "false comingtrue librarytrue" {
+	if got := order(sam); got != "false comingtrue librarytrue viewingtrue" {
 		t.Error(got)
 	}
 	sam.want(403, "GET", "/api/settings/home", nil)
 	sam.want(400, "PUT", "/api/me/home", o{"blocks": []o{{"id": "library", "on": true}, {"id": "services", "on": true}}})
-	sam.want(200, "PUT", "/api/me/home", o{"blocks": []o{{"id": "library", "on": true}, {"id": "coming", "on": false}}})
-	admin.want(200, "PUT", "/api/settings/home", []o{{"id": "coming", "on": true}, {"id": "library", "on": false}, {"id": "services", "on": true}, {"id": "playing", "on": true}})
-	if got := order(sam); got != "true librarytrue comingfalse" {
+	sam.want(200, "PUT", "/api/me/home", o{"blocks": []o{{"id": "library", "on": true}, {"id": "coming", "on": false}, {"id": "viewing", "on": true}}})
+	admin.want(200, "PUT", "/api/settings/home", []o{{"id": "coming", "on": true}, {"id": "library", "on": false}, {"id": "services", "on": true}, {"id": "playing", "on": true}, {"id": "viewing", "on": true}})
+	if got := order(sam); got != "true librarytrue comingfalse viewingtrue" {
 		t.Error(got)
 	}
-	if got := order(admin); got != "false comingtrue libraryfalse servicestrue playingtrue" {
+	if got := order(admin); got != "false comingtrue libraryfalse servicestrue playingtrue viewingtrue" {
 		t.Error(got)
 	}
 	sam.want(200, "PUT", "/api/me/home", o{"blocks": nil})
-	if got := order(sam); got != "false comingtrue libraryfalse" {
+	if got := order(sam); got != "false comingtrue libraryfalse viewingtrue" {
 		t.Error(got)
 	}
+}
+
+// What someone watched is only theirs, whatever anyone's role is.
+func TestViewingIsPrivate(t *testing.T) {
+	a := newApp(t)
+	admin := a.admin()
+	sam, _ := a.user(admin, "sam", "readonly")
+	sam.want(200, "PUT", "/api/me/tracking", o{"on": true, "marks": true})
+	var id string
+	if err := a.db.QueryRow("SELECT id FROM users WHERE username='sam'").Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.db.Exec("INSERT INTO viewings(id,user_id,what,kind,title,server,at,finished) VALUES('V',?,'movies 1','movie','Charade','Plex',1,1)", id); err != nil {
+		t.Fatal(err)
+	}
+	if h := sam.want(200, "GET", "/api/me/viewings", nil); len(h["items"].([]any)) != 1 {
+		t.Error(h)
+	}
+	if h := admin.want(200, "GET", "/api/me/viewings", nil); len(h["items"].([]any)) != 0 {
+		t.Error("an admin sees it:", h)
+	}
+	admin.want(404, "DELETE", "/api/me/viewings/V", nil)
+	sam.want(403, "GET", "/api/viewers", nil)
+	sam.want(403, "PUT", "/api/viewers", o{"server": "x", "account": "a", "user": id})
+	sam.want(422, "GET", "/api/me/viewings?from=soon", nil)
+	sam.want(404, "PUT", "/api/me/trackers/simkl", o{"values": o{}})
+	sam.want(409, "PUT", "/api/me/trackers/yamtrack", o{"values": o{"url": "http://192.0.2.1", "token": "t"}})
+	sam.want(200, "DELETE", "/api/me/viewings/V", nil)
 }

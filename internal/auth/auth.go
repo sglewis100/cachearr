@@ -361,6 +361,9 @@ func (s *Service) get(ctx context.Context, q queryer, id string) (*User, error) 
 	return u, err
 }
 
+// User is one person, with what they may do.
+func (s *Service) User(ctx context.Context, id string) (*User, error) { return s.get(ctx, s.db, id) }
+
 func (s *Service) List(ctx context.Context) ([]User, error) {
 	rows, err := s.db.QueryContext(ctx, "SELECT "+userColumns+" FROM users ORDER BY username")
 	if err != nil {

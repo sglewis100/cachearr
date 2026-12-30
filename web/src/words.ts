@@ -86,6 +86,8 @@ export const words: Record<string, (e: Activity) => string> = {
   "user.key_added": (e) => `made the API key ${e.detail}`,
   "user.key_removed": (e) => `deleted the API key ${e.detail}`,
   "user.details_changed": (e) => (e.actor === e.subject ? `changed their ${e.detail}` : `changed the ${e.detail} of ${person(e.subject, e.subjectName)}`),
+  "user.viewer_linked": (e) => `linked ${e.detail} to ${person(e.subject, e.subjectName)}`,
+  "user.viewer_unlinked": (e) => `unlinked ${e.detail} from ${person(e.subject, e.subjectName)}`,
   "user.deleted": (e) => `removed the user ${person(e.subject, e.subjectName)}`,
   "integration.added": (e) => `added the service ${e.subject}`,
   "integration.changed": (e) => `changed the service ${e.subject}`,

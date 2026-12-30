@@ -20,9 +20,9 @@ type block struct {
 }
 
 // homeBlocks is the usual order.
-var homeBlocks = []block{{"playing", true}, {"coming", true}, {"services", true}, {"library", true}}
+var homeBlocks = []block{{"playing", true}, {"coming", true}, {"services", true}, {"library", true}, {"viewing", true}}
 
-// homeNeeds says what someone's role has to allow for them to see a block.
+// homeNeeds says what someone's role has to allow for them to see a block. Their own viewing needs nothing.
 var homeNeeds = map[string]auth.Permission{"playing": auth.ManageLibrary, "coming": auth.ViewLibrary, "services": auth.ManageIntegrations, "library": auth.ViewLibrary}
 
 func isBlock(id string) func(block) bool { return func(b block) bool { return b.ID == id } }
@@ -110,7 +110,7 @@ func (s *Server) homeOf(ctx context.Context, u *auth.User) (*myHome, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &myHome{slices.DeleteFunc(all, func(b block) bool { return !u.Can(homeNeeds[b.ID]) }), saved != ""}, nil
+	return &myHome{slices.DeleteFunc(all, func(b block) bool { return homeNeeds[b.ID] != "" && !u.Can(homeNeeds[b.ID]) }), saved != ""}, nil
 }
 
 func (s *Server) myHome(_ http.ResponseWriter, r *request) (any, error) {

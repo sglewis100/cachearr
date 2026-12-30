@@ -7,6 +7,7 @@ const blocks: Record<string, [string, string]> = {
   coming: ["Coming Up", "The next episodes of your shows."],
   services: ["Service Health", "Whether each service works. Shown to admins."],
   library: ["Library Statistics", "Counts and charts for movies and TV shows."],
+  viewing: ["Your Viewing", "How much you watched lately. It appears once you turn on your watch history in My Profile, under Tracking."],
 };
 
 // Blocks to turn on and off, and to move.

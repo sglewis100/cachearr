@@ -34,6 +34,7 @@ import (
 	"cachearr/internal/notify"
 	"cachearr/internal/release"
 	"cachearr/internal/requests"
+	"cachearr/internal/viewing"
 )
 
 const cookie = "cachearr_session"
@@ -47,6 +48,7 @@ type Server struct {
 	Imports      *imports.Service
 	Copies       *appbackup.Service
 	Notify       *notify.Service
+	Viewing      *viewing.Service
 	Registry     *adapter.Registry
 	Hub          *live.Hub
 	Jobs         *jobs.Queue
@@ -88,7 +90,7 @@ type route struct {
 }
 
 func (s *Server) routes() []route {
-	return []route{
+	return append(s.viewingRoutes(), []route{
 		{"GET", "/api/health", public, s.health},
 		{"GET", "/api/status", public, s.status},
 		{"POST", "/api/setup", public, s.fresh(s.setup)},
@@ -731,7 +733,7 @@ func (s *Server) routes() []route {
 		{"PUT", "/api/settings/home", auth.ManageSystem, s.saveHome},
 		{"GET", "/api/me/home", signedIn, s.myHome},
 		{"PUT", "/api/me/home", signedIn, s.saveMyHome},
-	}
+	}...)
 }
 
 func (s *Server) Handler() http.Handler {
@@ -824,10 +826,13 @@ func (s *Server) fail(w http.ResponseWriter, r *request, err error) {
 	var we *auth.WaitError
 	var st *library.Stop
 	var nf *notify.Failure
+	var vf *viewing.Failure
 	var no *notAllowed
 	switch {
 	case errors.As(err, &no):
 		reply(w, http.StatusForbidden, problem{Error: no.text})
+	case errors.As(err, &vf):
+		reply(w, http.StatusConflict, problem{Error: vf.Message})
 	case errors.As(err, &nf):
 		reply(w, http.StatusConflict, problem{Error: nf.Message})
 	case errors.As(err, &fe):

@@ -89,6 +89,38 @@ func TestLateResultIsDropped(t *testing.T) {
 	}
 }
 
+func TestOneFailedCheckIsNotNews(t *testing.T) {
+	s, _ := setup(t)
+	var now adapter.State
+	s.reg.Register(adapter.Definition{Kind: adapter.Indexer, Type: "moody", Name: "Moody", New: func(adapter.Values) (adapter.Service, error) { return moody{&now}, nil }})
+	i, err := s.Save(t.Context(), "a", "", Input{Type: "moody"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := 0
+	for n, x := range []struct {
+		state adapter.State
+		news  bool
+	}{{adapter.OK, true}, {adapter.Failed, false}, {adapter.OK, false}, {adapter.Failed, false}, {adapter.Failed, true}, {adapter.Failed, false}, {adapter.OK, true},
+		{adapter.Warning, true}, {adapter.Failed, false}, {adapter.Warning, false}, {adapter.Failed, false}, {adapter.Failed, true}, {adapter.Warning, true}} {
+		now = x.state
+		got, err := s.Check(t.Context(), i.ID)
+		if err != nil || got.Health.State != x.state {
+			t.Fatalf("%d: %+v %v", n, got, err)
+		}
+		var count int
+		s.db.QueryRow("SELECT COUNT(*) FROM events WHERE action LIKE 'integration.health%'").Scan(&count)
+		if (count > seen) != x.news {
+			t.Errorf("%d: %s gave news: %v", n, x.state, count > seen)
+		}
+		seen = count
+	}
+}
+
+type moody struct{ now *adapter.State }
+
+func (m moody) Check(context.Context) adapter.Health { return adapter.Health{State: *m.now} }
+
 func TestWrongKeyFileIsExplained(t *testing.T) {
 	s, _ := setup(t)
 	i, _ := s.Save(t.Context(), "a", "", Input{Type: "stub", Values: adapter.Values{"url": "http://one", "key": "k"}})

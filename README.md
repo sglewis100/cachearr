@@ -33,6 +33,7 @@ You choose a movie or show. Cachearr searches for a copy that TorBox, Real-Debri
 - **Finds better versions** later, without interrupting what you're watching.
 - **Takes requests** from family and friends, with your approval.
 - **Tells you what's new** by email or push, or in Discord, Slack, Telegram and many others.
+- **Remembers what you watched** on all your media servers, if you want, and tells trackers such as MDBList and Yamtrack.
 - **Moves you over** from Sonarr and Radarr, without touching your current files.
 
 It never starts a download on purpose, and it collects no usage data.
@@ -148,15 +149,16 @@ Choose **Movies**, then **Add movie**. Add one or several, then close the window
 | Titles and artwork | TMDB (needed, free key) |
 | Extra details | TheTVDB for episode numbers or the whole episode order, OMDb for IMDb and Rotten Tomatoes scores (both optional, with your own key) |
 | Subtitles | Bazarr |
+| Watch trackers | MDBList, Scrob, Yamtrack |
 | Notifications | Email, ntfy, webhooks, and Apprise for more than a hundred others such as Discord, Slack and Telegram |
 
-One of each is enough, and notifications and subtitles are optional.
+One of each is enough, and notifications, subtitles and trackers are optional.
 
 **How well tested is it?** It depends on the service:
 
 - **Used every day on a real server:** Silo, Decypharr, Prowlarr, Bazarr, and Usenet from your own provider through Decypharr.
 - **Less tested:** Plex, Emby and Jellyfin. They have picked up new titles and removals for real, and Cachearr noticed what was playing on each. Emby shows new titles after about 90 seconds, which is its own default delay.
-- **Work for real:** the other indexers, and email, ntfy, webhooks and Apprise.
+- **Work for real:** the other indexers, and email, ntfy, webhooks and Apprise. Also MDBList, Yamtrack and Scrob, and reading watch history from Silo, Emby and Jellyfin. Reading it from Plex is less tested.
 - **Slow:** TorBox WebDAV, and rdt-client with TorBox, which needs that mount too. New releases take several minutes to show up, and files read several times slower than through Decypharr. Use Decypharr if you can.
 - **Not tried for real yet:** TorBox's own Usenet.
 
@@ -166,7 +168,7 @@ One of each is enough, and notifications and subtitles are optional.
 |---|---|
 | [Install Cachearr](docs/install.md) | Every step in plain words, starting from nothing, and what to check when something doesn't work |
 | [Set up each service](docs/services.md) | Decypharr, Prowlarr, Plex, Jellyfin and all the others |
-| [Using Cachearr](docs/guide.md) | Requests, imports, names, notifications, backups, upgrades and graphics cards |
+| [Using Cachearr](docs/guide.md) | Requests, imports, names, notifications, watch history, backups, upgrades and graphics cards |
 | [API and MCP server](docs/api.md) | Using Cachearr from scripts, dashboards and AI apps such as Claude |
 | [Version history](CHANGELOG.md) | What changed in each version |
 | [Security](SECURITY.md) | How to report a security problem privately |

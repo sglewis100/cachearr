@@ -124,6 +124,8 @@ var opened = []open{
 	{"POST", "/api/requests/{id}/approve", inRequests, "Approves a request.", false, nil, []param{forProfile, {"get", "text", false, "For a show, which episodes: all, latest, new, first or none."}, {"later", "yes/no", false, "For a movie, only add it, without a search."}}, ""},
 	{"POST", "/api/requests/{id}/decline", inRequests, "Declines a request.", false, nil, []param{{"reason", "text", false, "Why, for whoever asked."}}, ""},
 
+	{"GET", "/api/me/viewing", inNews, "How much the key's owner watched lately, if they keep a history.", true, []param{{"span", "text", false, "days for the last 7 days, weeks for the last 4 weeks, or months for the last 12 months."}}, nil, "Time in seconds and titles finished for each day, week or month, and the most watched shows."},
+	{"GET", "/api/me/viewings", inNews, "What the key's owner watched, newest first, if they keep a history.", true, []param{{"q", "text", false, "Words from the title."}, {"kind", "text", false, "movie or episode."}, {"show", "text", false, "The exact title of a show."}, {"server", "text", false, "The name of a media server."}, {"from", "text", false, "The first day, as in 2026-12-29."}, {"to", "text", false, "The last day."}, {"skip", "number", false, "How many to skip, for the next page of 100."}}, nil, "A list of viewings, and the totals of all that match."},
 	{"GET", "/api/playing", inNews, "What's being played on your media servers right now.", true, nil, nil, ""},
 	{"GET", "/api/inbox", inNews, "The latest notifications.", true, nil, nil, ""},
 	{"GET", "/api/inbox/unread", inNews, "How many notifications are unread.", true, nil, nil, ""},

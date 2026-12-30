@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api, ApiError, useApi, type Role, type User } from "./api";
 import { can } from "./movies";
+import { Linking } from "./tracking";
 import { Reach, TrustedProxies } from "./visitors";
 import { person } from "./words";
 import { Check, Choice, Confirm, Dialog, Input, Problem, useAction } from "./ui";
@@ -36,6 +37,7 @@ export function Users({ me, path, go }: { me: User; path: string; go: (p: string
       {(open || chosen) && roles.data && <UserForm key={chosen?.id} user={chosen} self={chosen?.id === me.id} roles={roles.data} onClose={close} onSaved={() => { close(); void users.reload(); }} />}
       {removing && <Confirm title={`Remove ${removing.username}?`} text="They'll be signed out and won't be able to sign in again. Requests that are still waiting for approval are removed. Decided ones and their past activity stay in the history." action="Remove user"
         onConfirm={async () => { await api("DELETE", `/api/users/${removing.id}`); await users.reload(); }} onClose={() => setRemoving(undefined)} />}
+      {users.data && <Linking users={users.data} />}
       {can(me, "system.manage") && <><Reach /><TrustedProxies /></>}
     </>
   );

@@ -1,6 +1,6 @@
 # Privacy policy
 
-*Last updated: December 29, 2026*
+*Last updated: December 30, 2026*
 
 Cachearr is free software that you run on your own server. **The project never receives your data.** There's no Cachearr account and no Cachearr server, and the app sends no usage data, statistics or crash reports to anyone.
 
@@ -18,8 +18,11 @@ All of this stays on your own server, in Cachearr's data folder:
 | **Keys and passwords for your services**, such as TorBox or Plex | Encrypted (AES-256-GCM). The key is in the file `secret.key`, in the same folder |
 | **Your library:** titles, linked files, search results, requests and settings | In the database |
 | **History:** who did what, and when | In the database |
+| **Watch history**, only for people who turn it on: what they watched, when, on which media server and device, and for how long | In the database. Keys for trackers are encrypted |
 
-Cachearr asks your media server what's playing, so it doesn't replace a file someone is watching. It uses the title and how far along it is, and keeps no record of who watched what.
+Cachearr asks your media server what's playing, so it doesn't replace a file someone is watching. It uses the title and how far along it is, and doesn't keep it.
+
+A watch history is kept only for someone who turned it on in My Profile. Cachearr's pages show it to nobody else, admins included. Like everything in the database, someone with access to the server's files could read it.
 
 Failed sign-ins are counted by network address for a short time, to slow down guessing.
 
@@ -39,6 +42,7 @@ Cachearr contacts only the services below, and only if you use them. As with any
 | **TVmaze** | A show's public ID number |
 | **TheTVDB, OMDb** | Your key, and public ID numbers. Only if you add a key |
 | **Notifications** (email, ntfy, Apprise) | The message, and the address or topic it goes to |
+| **Trackers** (MDBList, Scrob, Yamtrack) | Your key for it, and the ID numbers of what you finished with the time. Only the ones you connect yourself |
 | **Backups** you store elsewhere | An encrypted copy of Cachearr's data, which only your backup password opens |
 | **Apps you give an API key**, such as scripts or AI apps | Whatever they ask for, within what that key allows |
 
@@ -58,7 +62,8 @@ What it learns is used only to run your own library. It's never sold, used for a
 
 - **Sign-ins** end after 30 days without use, and **notifications in the app** are removed after 90 days.
 - **Your library, requests and history** stay until you remove them or delete Cachearr's data.
-- **A person who is deleted** loses their account, sign-ins, API keys and notification settings right away. Requests that were already decided, and the history, keep their username and name.
+- **A watch history** stays until its owner removes entries or deletes all of it. Trackers keep what they were sent.
+- **A person who is deleted** loses their account, sign-ins, API keys, notification settings, watch history and trackers right away. Requests that were already decided, and the history, keep their username and name.
 - **A service you remove** is deleted together with its key.
 - **Backups** keep what was in them until they're deleted.
 
@@ -66,7 +71,7 @@ To erase everything, stop Cachearr and delete its data folder and its backups. Y
 
 ## If someone else runs the Cachearr you use
 
-The admin decides what's kept and who can see it. Admins can see the names, email addresses, requests and history of the people who use it. Ask them to see, correct or delete your details. The project can't, because it has no access.
+The admin decides what's kept and who can see it. Admins can see the names, email addresses, requests and history of the people who use it, but not what they watched. Ask them to see, correct or delete your details. The project can't, because it has no access.
 
 If you're the admin, privacy laws may apply to you when you let others in.
 

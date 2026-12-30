@@ -35,6 +35,8 @@ func unplayable(ctx context.Context, err error) error {
 		return err
 	case errors.Is(err, preview.ErrMissing):
 		return &Stop{"Previews need FFmpeg, which isn't installed with this copy of Cachearr."}
+	case errors.Is(err, preview.ErrMemory):
+		return &Stop{"There wasn't enough memory to make this preview. The file itself may be fine. If Cachearr's container has a memory limit, raise it."}
 	case errors.Is(err, preview.ErrSlow):
 		return &Stop{"The file took too long to read. Try again in a minute. If it keeps happening, use Fix."}
 	}

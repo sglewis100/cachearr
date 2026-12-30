@@ -59,6 +59,11 @@ func (w *World) siloViewed(on func(string, string, func(*http.Request) bool, fun
 		}
 		list(rw, out)
 	})
+	on("silo", "GET /api/v2/admin/users/{user}/profiles", bearer, func(rw http.ResponseWriter, r *http.Request) {
+		list(rw, []any{obj{"id": "1", "name": "Living Room"}})
+	})
+	on("silo", "GET /api/v2/admin/users/{user}/profiles/{profile}/catalog", bearer, func(rw http.ResponseWriter, r *http.Request) { list(rw, nil) })
+	on("silo", "GET /api/v2/admin/playback-history", bearer, func(rw http.ResponseWriter, r *http.Request) { list(rw, nil) })
 	on("silo", "GET /api/v2/profiles", bearer, func(rw http.ResponseWriter, r *http.Request) {
 		list(rw, []any{obj{"id": "1", "name": "Sam"}, obj{"id": "2", "name": "Kim"}})
 	})

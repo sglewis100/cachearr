@@ -1,6 +1,7 @@
 import { brightness } from "./words";
 import { useEffect, useMemo, useState } from "react";
 import { api, useApi, type Activity, type LibrarySettings, type Point, type Profile, type User } from "./api";
+import { SeenMark, useSeen } from "./seen";
 import { Check, Choice, Confirm, Dialog, Input, moment, Problem, useAction } from "./ui";
 import { Browse } from "./browse";
 import { anyRelease, pick, providers, type Entry } from "./filter";
@@ -57,7 +58,7 @@ export function Movies({ me, go }: { me: User; go: (p: string) => void }) {
   const [adding, setAdding] = useState(() => new URLSearchParams(location.search).get("add") ?? undefined); // what to search for, "" to start with nothing
   useEffect(() => { if (adding) history.replaceState(null, "", location.pathname); }, []);
   const [shown, setShown] = useState<string[]>();
-  const manage = can(me, "library.manage");
+  const manage = can(me, "library.manage"), seen = new Set(useSeen()?.movies);
   const entries = useMemo(() => data?.map((m): Entry => ({ id: m.id, title: m.info.title, names: [m.info.originalTitle ?? "", ...(m.info.aliases ?? []), m.info.collection?.name ?? "", ...(m.info.directors ?? []), ...(m.info.cast ?? []).map((p) => p.name)], year: m.info.year, minutes: m.info.runtime ?? 0,
     genres: m.info.genres ?? [], rating: m.info.rating ?? "", votes: m.info.score ?? 0, status: m.status === "available" ? "ready" : m.status === "waiting" ? "unreleased" : m.status === "skipped" ? "unwanted" : "missing", file: m.file ?? undefined, broken: m.file?.broken, better: m.file?.better, added: m.createdAt, addedBy: m.addedBy ?? "" })) ?? [], [data]);
   const byId = new Map(data?.map((m) => [m.id, m]));
@@ -73,7 +74,7 @@ export function Movies({ me, go }: { me: User; go: (p: string) => void }) {
       <ul className="posters">
         {shown?.flatMap((id) => byId.get(id) ?? []).map((m) => (
           <li key={m.id}><a href={`/movies/${m.id}`} onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); go(`/movies/${m.id}`); }}>
-            <Poster info={m.info} size="w342" /><strong>{m.info.title}</strong><span className="muted">{m.info.year || "Year unknown"}</span><span className="poster-state"><State s={m.status} broken={m.file?.broken} />{m.status === "working" && m.note && <span className="muted">{m.note}</span>}</span>
+            <Poster info={m.info} size="w342" />{seen.has(m.id) && <SeenMark />}<strong>{m.info.title}</strong><span className="muted">{m.info.year || "Year unknown"}</span><span className="poster-state"><State s={m.status} broken={m.file?.broken} />{m.status === "working" && m.note && <span className="muted">{m.note}</span>}</span>
           </a></li>
         ))}
       </ul>
@@ -296,6 +297,7 @@ export function MoviePage({ id, me, go }: { id: string; me: User; go: (p: string
   const set = useApi<LibrarySettings>("/api/settings/library", "integrations");
   const act = useAction();
   const meta = useRefresh(`/api/movies/${id}`, reload);
+  const watched = useSeen()?.movies.includes(id);
   // The search asked for on this page, so its outcome can be shown beside the button.
   const [asked, setAsked] = useState<{ before?: Details; hash: string; sent: boolean; fix?: boolean }>();
   const search = async (hash = "", anyway = false) => {
@@ -342,7 +344,7 @@ export function MoviePage({ id, me, go }: { id: string; me: User; go: (p: string
         <div>
           <Name info={i} />
           {i.tagline && <p className="tagline">{i.tagline}</p>}
-          <p className="muted">{i.rating && <span className="rating" aria-label={`Rated ${i.rating}`}>{i.rating}</span>}{facts}</p>
+          <p className="muted">{i.rating && <span className="rating" aria-label={`Rated ${i.rating}`}>{i.rating}</span>}{facts}{watched && " · Watched"}</p>
           <Scores i={i} path={`/api/movies/${id}`} />
           <div aria-live="polite"><State s={m.status} broken={m.copy?.health === "broken" || m.copy?.health === "wrong"} />{m.coming && !working && !starting ? <p><OnItsWay coming={m.coming} manage={manage} /></p> : m.note && !(manage && (starting || working || finished)) && <p>{m.note}</p>}{m.status === "wanted" && !starting && <NextLook at={m.nextAt} what={m.coming ? "check" : "search"} soon="within a minute" />}</div>
           <p className="overview">{m.info.overview}</p>

@@ -1,5 +1,7 @@
 import { Keys } from "./keys";
 import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { YourViewing } from "./history";
+import { Tracking } from "./tracking";
 import { api, message, useApi, type LibrarySettings, type HomeBlock, type Integration, type Status, type User } from "./api";
 import { MySkins } from "./skineditor";
 import { skins, type Appearance, type Colors, type Custom, type Mode } from "./skins";
@@ -123,6 +125,7 @@ export function Home({ me, go }: { me: User; go: (p: string) => void }) {
   const services = useApi<Integration[]>(admin ? "/api/integrations" : "", "integrations");
   const some = !!movies.data && (movies.data.length > 0 || !admin);
   const parts: Record<string, ReactNode> = {
+    viewing: <YourViewing go={go} />,
     playing: can(me, "library.manage") && <NowPlaying go={go} />,
     coming: shows.data && (
       <section>
@@ -265,7 +268,7 @@ export function AppearancePicker({ legend, value, onChange, fallback }: { legend
 }
 
 const profile = [
-  { path: "/profile", name: "Profile" }, { path: "/profile/theme", name: "Theme" }, { path: "/profile/home", name: "Home" }, { path: "/profile/notifications", name: "Notifications" }, { path: "/profile/security", name: "Security" },
+  { path: "/profile", name: "Profile" }, { path: "/profile/theme", name: "Theme" }, { path: "/profile/home", name: "Home" }, { path: "/profile/notifications", name: "Notifications" }, { path: "/profile/tracking", name: "Tracking" }, { path: "/profile/security", name: "Security" },
 ];
 
 export function Personal({ me, status, path, onMe, go }: { me: User; status: Status; path: string; onMe: (u: User) => void; go: (p: string) => void }) {
@@ -278,6 +281,7 @@ export function Personal({ me, status, path, onMe, go }: { me: User; status: Sta
       {now === "/profile/theme" && <MyTheme me={me} status={status} onMe={onMe} />}
       {now === "/profile/home" && <MyHome />}
       {now === "/profile/notifications" && <><MyNotices me={me} go={go} /><MyPage /></>}
+      {now === "/profile/tracking" && <Tracking me={me} go={go} />}
       {now === "/profile/security" && <><Password /><TwoFactor me={me} onMe={onMe} /><Keys me={me} go={go} /></>}
     </>
   );

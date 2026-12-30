@@ -8,10 +8,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -24,10 +26,11 @@ type Client struct {
 	Local bool // runs on the user's own network, which changes the advice given
 	Auth  func(*http.Request)
 	HTTP  *http.Client
+	Texts bool // its texts are meant for web pages, with codes such as &amp; in them
 }
 
 func New(name, base string, local bool, auth func(*http.Request)) *Client {
-	return &Client{name, strings.TrimRight(base, "/"), local, auth, &http.Client{Timeout: 20 * time.Second,
+	return &Client{Name: name, Base: strings.TrimRight(base, "/"), Local: local, Auth: auth, HTTP: &http.Client{Timeout: 20 * time.Second,
 		// Keys travel with the request; never follow a redirect with one.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
@@ -67,6 +70,8 @@ func (c *Client) Raw(ctx context.Context, method, path string, body any, limit i
 	ctype := ""
 	switch b := body.(type) {
 	case nil:
+	case url.Values: // as a web form sends them
+		r, ctype = strings.NewReader(b.Encode()), "application/x-www-form-urlencoded"
 	case Form:
 		var buf bytes.Buffer
 		ctype = writeForm(&buf, b)
@@ -117,6 +122,9 @@ func (c *Client) JSON(ctx context.Context, method, path string, body, out any) (
 	if out == nil || res.StatusCode == http.StatusNoContent {
 		return res.StatusCode, nil
 	}
+	if c.Texts {
+		b = plain(b)
+	}
 	if json.Unmarshal(b, out) != nil {
 		if res.StatusCode == http.StatusBadRequest && refusesName(b) {
 			return res.StatusCode, ErrHost
@@ -124,6 +132,25 @@ func (c *Client) JSON(ctx context.Context, method, path string, body, out any) (
 		return res.StatusCode, ErrNotJSON
 	}
 	return res.StatusCode, nil
+}
+
+// A code needs its semicolon: "AT&T" and "Law &order" are written that way on purpose.
+var code = regexp.MustCompile(`(?:&|\\u0026)(#[0-9]+|#[xX][0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]*);`)
+
+// plain turns the codes for characters in a JSON reply into the characters themselves.
+func plain(b []byte) []byte {
+	return code.ReplaceAllFunc(b, func(m []byte) []byte {
+		was := string(m)
+		if m[0] == '\\' {
+			was = "&" + was[len(`\u0026`):]
+		}
+		is := html.UnescapeString(was)
+		if is == was {
+			return m
+		}
+		q, _ := json.Marshal(is)
+		return q[1 : len(q)-1]
+	})
 }
 
 // refusesName recognizes how Prowlarr and Bazarr answer a host name that isn't on their list.

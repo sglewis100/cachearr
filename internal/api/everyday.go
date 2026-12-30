@@ -218,6 +218,62 @@ var everyday = []*tool{
 			}
 			return "Marked as read.", c.call(c.r.Context(), "POST", "/api/inbox/read", map[string]any{"ids": ids}, nil)
 		}},
+	{"watch_history", "See what you watched", "What this person watched on their media servers, newest first, with when, where and how long. Only if they keep a watch history in Cachearr.", []string{"GET /api/me/viewings"},
+		[]arg{{"query", "string", false, "Words from the title.", nil}, {"kind", "string", false, "Only movies or only episodes.", []string{"movie", "episode"}}, {"from", "string", false, "The first day, as in 2026-12-29.", nil}, {"to", "string", false, "The last day.", nil}, {"skip", "integer", false, "How many to skip, for the next page.", nil}}, false,
+		func(c *caller, a args) (any, error) {
+			q := url.Values{}
+			for from, to := range map[string]string{"query": "q", "kind": "kind", "from": "from", "to": "to"} {
+				if v := a.text(from); v != "" {
+					q.Set(to, v)
+				}
+			}
+			q.Set("skip", strconv.Itoa(max(0, a.number("skip"))))
+			var h struct {
+				On       bool             `json:"on"`
+				Items    []map[string]any `json:"items"`
+				Movies   int              `json:"movies"`
+				Episodes int              `json:"episodes"`
+				Seconds  int              `json:"seconds"`
+			}
+			if err := c.call(c.r.Context(), "GET", "/api/me/viewings?"+q.Encode(), nil, &h); err != nil {
+				return nil, err
+			}
+			if !h.On && len(h.Items) == 0 {
+				return "This person doesn't keep a watch history. They can turn it on in Cachearr under My Profile, Tracking.", nil
+			}
+			out := firstOf(h.Items, most, func(m map[string]any) any {
+				x := pick(m, "kind", "title", "year", "server", "device", "finished", "byHand:marked_by_hand", "again:watched_before")
+				if m["kind"] == "episode" {
+					x["season"], x["episode"] = m["season"], m["number"]
+				}
+				if at, _ := m["at"].(float64); at > 0 {
+					x["at"] = time.Unix(int64(at), 0).Format(time.RFC3339)
+				}
+				if s, _ := m["seconds"].(float64); s > 0 {
+					x["minutes"] = int(s) / 60
+				}
+				return x
+			})
+			return found{"viewings": out, "movies_finished": h.Movies, "episodes_finished": h.Episodes, "minutes": h.Seconds / 60}, nil
+		}},
+	{"viewing_stats", "See how much you watched", "Hours watched and titles finished for each day, week or month, with the most watched shows. Only if this person keeps a watch history in Cachearr.", []string{"GET /api/me/viewing"},
+		[]arg{{"span", "string", false, "The last 7 days, 4 weeks or 12 months. Days if left out.", []string{"days", "weeks", "months"}}}, false,
+		func(c *caller, a args) (any, error) {
+			var d map[string]any
+			if err := c.call(c.r.Context(), "GET", "/api/me/viewing?span="+url.QueryEscape(a.text("span")), nil, &d); err != nil {
+				return nil, err
+			}
+			bars := []any{}
+			for _, m := range listOf(d, "bars") {
+				x := pick(m, "from", "to", "movies", "episodes")
+				for k, name := range map[string]string{"movieTime": "movie_minutes", "episodeTime": "episode_minutes"} {
+					n, _ := m[k].(float64)
+					x[name] = int(n) / 60
+				}
+				bars = append(bars, x)
+			}
+			return found{"periods": bars, "most_watched_shows": d["shows"], "servers": d["servers"]}, nil
+		}},
 	{"search_activity", "Search the activity log", "Searches everything people and Cachearr have done, newest first, by words, person and days.", []string{"POST /api/activity/search"},
 		[]arg{{"query", "string", false, "Words that must all be there, such as a title or a release's name.", nil}, {"who", "string", false, "The username of who did it. Cachearr's own work is by Cachearr.", nil}, {"from", "string", false, "The first day, as in 2026-12-29.", nil}, {"to", "string", false, "The last day.", nil}, {"before", "integer", false, "Only entries older than this id, for the next page.", nil}}, false,
 		func(c *caller, a args) (any, error) {

@@ -31,6 +31,7 @@ func Register(r *adapter.Registry, override string) {
 			c := &client{key: v["api_key"], pin: v["pin"]}
 			c.in = remote.New("TheTVDB", override, false, nil)
 			c.c = remote.New("TheTVDB", override, false, func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+c.pass()) })
+			c.c.Texts = true
 			return c, nil
 		}})
 }

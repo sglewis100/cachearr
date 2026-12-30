@@ -20,6 +20,7 @@ var tasks = []struct {
 	{"files", "library.health", true},
 	{"shows", "show.refresh", true},
 	{"movies", "movie.refresh", true},
+	{"viewing", "viewing.sync", true},
 	{"renames", "library.rename", true},
 	{"cleanup", "maintenance", true},
 	{"wanted-movies", "movie.due", false},

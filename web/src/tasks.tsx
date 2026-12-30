@@ -12,6 +12,7 @@ const about: Record<string, [string, string, string?, string?]> = {
   files: ["Check files", "Reads some of your files to be sure they still play."],
   shows: ["Update shows", "Gets new episodes, dates and artwork."],
   movies: ["Update movies", "Renews movie details that are a month old."],
+  viewing: ["Update watch history", "Reads what people watched on the media servers, and tells their trackers."],
   renames: ["Finish renaming", "Renames files that waited because someone was watching."],
   cleanup: ["Clean up", "Clears old previews, sign-ins and finished task records."],
   "wanted-movies": ["Look for wanted movies", "Searches for movies whose next try has come.", "Open Wanted", "/wanted"],

@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -142,5 +143,37 @@ func TestWithoutFFmpeg(t *testing.T) {
 	}
 	if _, err := m.Make(t.Context(), "/m/a.mkv", &Info{Height: 480}, 0, 0, Long); !errors.Is(err, ErrMissing) {
 		t.Error(err)
+	}
+}
+
+func TestTriesAgainWithLessMemory(t *testing.T) {
+	x, _ := parse([]byte(probe))
+	for _, c := range []struct {
+		enough string // what must be in the command for it to fit
+		tries  int
+		err    error
+	}{{"libx264", 1, nil}, {"-threads 2", 2, nil}, {"never", 2, ErrMemory}} {
+		m, _ := bench(t, func(a string) bool { return !strings.Contains(a, "nvenc") })
+		inner, tries := m.run, 0
+		m.run = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+			if args[len(args)-1] != "-" {
+				if tries++; !strings.Contains(strings.Join(args, " "), c.enough) {
+					return nil, ErrMemory
+				}
+			}
+			return inner(ctx, name, args...)
+		}
+		if _, err := m.Make(t.Context(), "/m/a.mkv", x, 60, 0, Length); !errors.Is(err, c.err) || tries != c.tries {
+			t.Errorf("%s: %v after %d", c.enough, err, tries)
+		}
+	}
+	if _, err := run(t.Context(), "sh", "-c", "kill -9 $$"); !errors.Is(err, ErrMemory) {
+		t.Error("a program the system stopped:", err)
+	}
+	if out, err := run(t.Context(), "sh", "-c", "sleep 0.3; cat /proc/$$/oom_score_adj"); runtime.GOOS == "linux" && (err != nil || strings.TrimSpace(string(out)) != "1000") {
+		t.Errorf("it should be the first to go: %s %v", out, err)
+	}
+	if _, err := run(t.Context(), "sh", "-c", "exit 1"); err == nil || errors.Is(err, ErrMemory) {
+		t.Error("one that failed by itself:", err)
 	}
 }

@@ -41,6 +41,8 @@ import (
 	"cachearr/internal/requests"
 	"cachearr/internal/secret"
 	"cachearr/internal/tmdb"
+	"cachearr/internal/trackers"
+	"cachearr/internal/viewing"
 )
 
 type app struct {
@@ -83,7 +85,7 @@ func newApp(t *testing.T) *app {
 	conn := integrations.New(d, box, reg, q, hub)
 	lib := library.New(d, conn, q, hub, log, t.TempDir())
 	users := auth.New(d, box)
-	s := &Server{Notify: notify.New(d, box, own, conn, users, hub, log), Requests: requests.New(d, lib, hub), DB: d, Auth: users, Registry: reg, Hub: hub, Jobs: q, Arr: arr.New(d, box, lib, hub, log, func(ctx context.Context) (bool, error) {
+	s := &Server{Notify: notify.New(d, box, own, conn, users, hub, log), Viewing: viewing.New(d, box, trackers.NewRegistry(nil), conn, users, q, hub, log), Requests: requests.New(d, lib, hub), DB: d, Auth: users, Registry: reg, Hub: hub, Jobs: q, Arr: arr.New(d, box, lib, hub, log, func(ctx context.Context) (bool, error) {
 		list, err := conn.Ready(ctx, adapter.Subtitles)
 		return len(list) > 0, err
 	}), Log: log, Version: "test", SetupCode: "ABCD-EFGH",
@@ -408,9 +410,9 @@ func TestBrowserProtections(t *testing.T) {
 		t.Errorf("request from another site: %d", code)
 	}
 	b.want(400, "PUT", "/api/settings/appearance", o{"mode": "day", "skin": "standby", "x": 1})
-	arranged := []o{{"id": "library", "on": true}, {"id": "playing", "on": false}, {"id": "coming", "on": true}, {"id": "services", "on": true}}
+	arranged := []o{{"id": "library", "on": true}, {"id": "playing", "on": false}, {"id": "coming", "on": true}, {"id": "services", "on": true}, {"id": "viewing", "on": true}}
 	b.want(400, "PUT", "/api/settings/home", arranged[:3])
-	b.want(400, "PUT", "/api/settings/home", append(slices.Clone(arranged[:3]), o{"id": "library", "on": true}))
+	b.want(400, "PUT", "/api/settings/home", append(slices.Clone(arranged[:4]), o{"id": "library", "on": true}))
 	b.want(200, "PUT", "/api/settings/home", arranged)
 	if _, x := b.do("GET", "/api/settings/home", nil); !strings.HasPrefix(x, `[{"id":"library","on":true},{"id":"playing","on":false}`) {
 		t.Errorf("home: %v", x)

@@ -32,6 +32,7 @@ const (
 var (
 	ErrMissing = errors.New("FFmpeg isn't installed")
 	ErrSlow    = errors.New("the file took too long to read")
+	ErrMemory  = errors.New("there wasn't enough memory")
 	ErrGone    = errors.New("no such clip")
 )
 
@@ -105,17 +106,34 @@ func run(ctx context.Context, name string, args ...string) ([]byte, error) {
 	c.WaitDelay = 3 * time.Second // a read from a stuck mount can't be interrupted
 	var out, bad bytes.Buffer
 	c.Stdout, c.Stderr = &out, &bad
-	err := c.Run()
+	err := c.Start()
+	if err == nil {
+		// If memory runs out, Linux should stop this program and never Cachearr itself.
+		_ = os.WriteFile(fmt.Sprintf("/proc/%d/oom_score_adj", c.Process.Pid), []byte("1000"), 0)
+		err = c.Wait()
+	}
 	switch {
 	case errors.Is(err, exec.ErrNotFound):
 		return nil, ErrMissing
 	case ctx.Err() != nil:
 		return nil, ctx.Err()
+	case starved(err, bad.String()):
+		return nil, ErrMemory
 	case err != nil:
 		lines := strings.Split(strings.TrimSpace(bad.String()), "\n")
 		return nil, fmt.Errorf("%w: %s", err, strings.Join(lines[max(0, len(lines)-3):], "; "))
 	}
 	return out.Bytes(), nil
+}
+
+// starved tells whether a program was stopped for lack of memory, as happens when the container has a limit.
+func starved(err error, said string) bool {
+	var x *exec.ExitError
+	if !errors.As(err, &x) {
+		return false
+	}
+	w, ok := x.Sys().(syscall.WaitStatus)
+	return ok && w.Signaled() && w.Signal() == syscall.SIGKILL || strings.Contains(said, "Cannot allocate memory")
 }
 
 // limited tells a slow file from a person who left.
@@ -288,6 +306,7 @@ func vaapi(device string) []string {
 type attempt struct {
 	way  way
 	full bool
+	lean bool // slower, with less memory: every thread keeps whole pictures
 }
 
 func (a attempt) args(x *Info, path string, at float64, audio, length int, out string) []string {
@@ -336,6 +355,9 @@ func (a attempt) args(x *Info, path string, at float64, audio, length int, out s
 			f = append(f, "format=yuv420p")
 		}
 	}
+	if a.lean {
+		args = append(args, "-threads", "2", "-filter_threads", "1")
+	}
 	args = append(args, "-ss", strconv.FormatFloat(at, 'f', 1, 64))
 	args = append(args, input(path)...)
 	args = append(args, "-t", strconv.Itoa(length), "-map", fmt.Sprintf("0:%d", x.video), "-vf", strings.Join(f, ","))
@@ -349,6 +371,9 @@ func (a attempt) args(x *Info, path string, at float64, audio, length int, out s
 		args = append(args, "-c:v", "h264_nvenc")
 	default:
 		args = append(args, "-c:v", "libx264", "-preset", "veryfast")
+		if a.lean {
+			args = append(args, "-threads", "2")
+		}
 	}
 	return append(args, "-b:v", "2M", "-maxrate", "3M", "-bufsize", "6M", "-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1", "-movflags", "+faststart", "-f", "mp4", "-y", out)
 }
@@ -359,9 +384,9 @@ func attempts(ways []way, x *Info) []attempt {
 	for _, w := range ways {
 		// Cards convert HDR10 themselves. The other kinds need the processor's help for the right colors.
 		if w.kind != "cpu" && x.Range != "HLG" && !x.noFallback {
-			out = append(out, attempt{w, true})
+			out = append(out, attempt{way: w, full: true})
 		}
-		out = append(out, attempt{w, false})
+		out = append(out, attempt{way: w})
 	}
 	return out
 }
@@ -391,7 +416,9 @@ func (m *Maker) Make(ctx context.Context, path string, x *Info, at float64, audi
 	defer os.Remove(part)
 	ways, _ := m.find(ctx)
 	var last error
-	for _, a := range attempts(ways, x) {
+	try := attempts(ways, x)
+	for n := 0; n < len(try); n++ {
+		a := try[n]
 		last = limited(ctx, time.Duration(75+length)*time.Second, func(ctx context.Context) error {
 			_, err := m.run(ctx, "ffmpeg", a.args(x, path, at, audio, length, part)...)
 			return err
@@ -402,6 +429,10 @@ func (m *Maker) Make(ctx context.Context, path string, x *Info, at float64, audi
 				continue
 			}
 			return &Clip{id, at, a.way.name}, os.Rename(part, out)
+		}
+		if errors.Is(last, ErrMemory) && !a.lean {
+			try = append(try[:n+1], attempt{way: way{kind: "cpu"}, lean: true})
+			continue
 		}
 		if ctx.Err() != nil || errors.Is(last, ErrSlow) || errors.Is(last, ErrMissing) {
 			return nil, last

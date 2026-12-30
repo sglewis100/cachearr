@@ -8,6 +8,7 @@ import { Entry, Home, Personal } from "./pages";
 import { MoviePage, Movies } from "./movies";
 import { ShowPage, Shows } from "./shows";
 import { FileHealth } from "./health";
+import { WatchHistory } from "./history";
 import { Requests, usePending } from "./requests";
 import { Notifications, useUnread } from "./inbox";
 import { Settings, SettingsTop } from "./settings";
@@ -32,6 +33,7 @@ const pages = [
   { path: "/calendar", name: "Calendar", need: "library.view" },
   { path: "/wanted", name: "Wanted", need: "library.view" },
   { path: "/requests", name: "Requests", need: "requests.create" },
+  { path: "/history", name: "Watch History", need: "" },
   { path: "/notifications", name: "Notifications", need: "" },
   { path: "/files", name: "File Health", need: "library.manage" },
   { path: "/blacklist", name: "Blacklist", need: "blacklist.manage" },
@@ -124,6 +126,7 @@ function Shell({ me, status, setMe, setStatus, go, guard, allowed, page, path, v
         {page?.path === "/wanted" && <Wanted me={me} go={go} />}
         {page?.path === "/blacklist" && <Blacklist go={go} />}
         {page?.path === "/profile/api" && <ApiGuide go={go} />}
+        {page?.path === "/history" && <WatchHistory key={visit} go={go} />}
         {page?.path === "/notifications" && <Notifications go={go} />}
         {(page?.path === "/settings" || page?.within === "/settings") && <SettingsTop path={path} go={go} />}
         {page?.path === "/requests" && <Requests me={me} go={go} />}
