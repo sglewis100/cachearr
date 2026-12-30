@@ -101,6 +101,8 @@ It goes through your debrid service, Decypharr, Prowlarr, TMDB and media server 
 
 > [!WARNING]
 > **Before you add a library to Plex, Jellyfin, Emby or Silo**, turn off preview thumbnails, chapter images, and intro and credits detection. They read every file from start to end, which can be terabytes and get your debrid account limited. The wizard shows where each setting is.
+>
+> **Set your TV library to TMDB's episode order too.** Cachearr names episodes with TMDB's numbers, and with another order some get the wrong title or picture.
 
 ### 5. Add a movie
 

@@ -802,7 +802,7 @@ need() {
       say "$todo"
       svc=$(inspect "$c" '{{index .Config.Labels "com.docker.compose.service"}}') wd=$(inspect "$c" '{{index .Config.Labels "com.docker.compose.project.working_dir"}}')
       if [ -n "$svc" ] && [ "$svc" != "<no value>" ]; then say "   Then, in $wd: docker compose up -d $svc"; fi
-      case $type in plex | jellyfin | emby | silo) say "   Add /library/movies and /library/shows as libraries, not /mounts. Turn off its risky settings first: Cachearr's setup wizard shows which." ;; esac
+      case $type in plex | jellyfin | emby | silo) say "   Add /library/movies and /library/shows as libraries, not /mounts. Turn off its risky settings first, and set the TV library to TMDB's episode order: Cachearr's setup wizard shows where." ;; esac
     done <<<"$have"
   fi
 

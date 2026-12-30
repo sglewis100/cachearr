@@ -46,6 +46,7 @@ ${seen}
     restart: unless-stopped`;
 
 const libraries = "Add `/library/movies` as a movie library and `/library/shows` as a TV library. Don't add `/mounts`: it would show everything in your account.";
+const order = "Cachearr names episodes with TMDB's numbers. With another order, some episodes get the wrong title or picture.";
 const whole = "Your files aren't on your disk, so your debrid service has to send every file that gets read. Reading a whole library that way is terabytes, and it can get your account limited.";
 
 export const guides: Record<string, Guide> = {
@@ -203,7 +204,7 @@ ${fuse}
     name: "Plex", links: [["Get a claim code", "https://www.plex.tv/claim"], ["How to find your token", "https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/"]],
     docker: viewer("plex", "lscr.io/linuxserver/plex:latest", 32400, `, VERSION: docker, PLEX_CLAIM: "\${PLEX_CLAIM:-}"`), volumes: seen,
     before: ["Get a claim code and add it to `.env` as `PLEX_CLAIM=`. It works for 4 minutes, and only the first start needs it."],
-    steps: ["Open Plex at port 32400, at `/web`, and sign in.", "Turn off the settings below **before** you add a library.", libraries, "Find your token, and enter it here."],
+    steps: ["Open Plex at port 32400, at `/web`, and sign in.", "Turn off the settings below **before** you add a library.", libraries, `For the TV library, open **Advanced** and check that **Episode Ordering** is **The Movie Database (Aired)**, which is usual for new libraries. ${order}`, "Find your token, and enter it here."],
     careful: { text: whole, settings: [
       ["Settings, then Library", "Set these to **Never**: Generate video preview thumbnails, Generate intro video markers, Generate credits video markers, Generate ad video markers, Generate voice activity data, Generate chapter thumbnails"],
       ["Settings, then Scheduled Tasks", "Turn off **Perform extensive media analysis during maintenance**"],
@@ -213,15 +214,16 @@ ${fuse}
   emby: {
     name: "Emby", links: [["Documentation", "https://emby.media/support/articles/Home.html"]],
     docker: viewer("emby", "lscr.io/linuxserver/emby:latest", 8096), volumes: seen,
-    steps: ["Open Emby at port 8096 and follow its setup.", libraries + " Choose the settings below while you add each one.", "In its settings, open API Keys under Advanced and create one for Cachearr."],
-    careful: { text: whole, settings: [["In each library's options", "Set these to **Never**: Generate video preview thumbnails, Generate intro video markers, Generate credits video markers (from Emby 4.11)"]] },
+    steps: ["Open Emby at port 8096 and follow its setup.", libraries + " Choose the settings below while you add each one.", `For the TV library, turn on **TheMovieDb** and move it to the top in every list of metadata downloaders and image fetchers: for series, seasons and episodes. Emby prefers TheTVDB unless you change this. ${order}`, "In its settings, open API Keys under Advanced and create one for Cachearr."],
+    careful: { text: whole, settings: [["In each library's options", "Set these to **Never**: Generate video preview thumbnails, Generate intro video markers, Generate credits video markers (from Emby 4.11)"], ["In each library's image fetchers", "Turn off **Image Capture**, which makes pictures by reading your videos"]] },
   },
   jellyfin: {
     name: "Jellyfin", links: [["Documentation", "https://jellyfin.org/docs/"]],
     docker: viewer("jellyfin", "lscr.io/linuxserver/jellyfin:latest", 8096), volumes: seen,
-    steps: ["Open Jellyfin at port 8096 and follow its setup.", libraries + " Choose the settings below while you add each one.", "In its dashboard, open API Keys and create one for Cachearr."],
+    steps: ["Open Jellyfin at port 8096 and follow its setup.", libraries + " Choose the settings below while you add each one.", `For the TV library, turn on **TheMovieDb** in every list of metadata downloaders and image fetchers: for series, seasons and episodes. If you use the TheTVDB plugin, keep TheMovieDb above it. ${order}`, "In its dashboard, open API Keys and create one for Cachearr."],
     careful: { text: whole, settings: [
       ["In each library's options", "Turn off **Enable trickplay image extraction** and **Enable chapter image extraction**"],
+      ["In each library's image fetchers", "Turn off **Screen Grabber** and **Embedded Image Extractor**, which make pictures by reading your videos"],
       ["Plugins", "Leave out plugins that look for intros or credits, such as Intro Skipper"],
     ] },
   },
@@ -246,7 +248,7 @@ ${seen}
       - "8090:8080"
     restart: unless-stopped`, volumes: seen,
     before: ["Run `openssl rand -base64 48` and add the result to `.env` as `SILO_SECRET_KEY=`. Keep a copy somewhere safe: without it, what Silo has encrypted can't be recovered."],
-    steps: ["Open Silo at port 8090 and follow its setup.", libraries + " Choose the settings below while you add each one.", "Sign in as an admin, open API Keys in your settings and create one for Cachearr."],
+    steps: ["Open Silo at port 8090 and follow its setup.", libraries + " Choose the settings below while you add each one.", `For the TV library, open **Metadata**. Under **Episode order** choose **TMDB**, and under **Provider Priority** move **tmdb** above **tvdb** for series, seasons and episodes. ${order}`, "Sign in as an admin, open API Keys in your settings and create one for Cachearr."],
     careful: { text: whole, settings: [["In each library's advanced settings", "Turn off **Detect intro and credits markers**, which is on for new libraries, **Generate missing previews with FFmpeg** and **Generate chapter thumbnails**"]] },
   },
   bazarr: {
