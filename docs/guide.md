@@ -35,7 +35,7 @@ What each part of Cachearr does, and the choices you have. To set it up, start w
 
 Cachearr searches by itself, but you can also choose. **Search results**, on a movie, season or episode, lists what the last search found. **Interactive search** looks for whatever you type and shows everything your indexers return, including releases Cachearr would skip, with the reason. Choose one to see its files. For a show, you then say which episode each file is, which helps when a release is numbered differently or named badly. Cachearr fills in the ones it's sure of, and nothing is linked until you confirm.
 
-"Try this" adds the release to a debrid service that can't say in advance what it has. "Check this", for Usenet, gets the NZB file, which counts toward your daily limit.
+"Try this" adds the release to a debrid service that can't say in advance what it has. "Check this", for Usenet, gets the NZB file, which counts toward your daily limit. If a post was tried and didn't work, it says when, why and how long Cachearr leaves it alone. "Try again" tries it anyway.
 
 **Fix the order**, on a season, appears when some episodes seem to have another episode's file. Shows such as The Muppet Show or Star Trek: Voyager are numbered differently on discs, on streaming services and on TMDB. Cachearr compares the titles in file names and in other releases with TMDB's, and puts each file with the episode it really is. If a season only says that files were matched by number, play one or two to check.
 

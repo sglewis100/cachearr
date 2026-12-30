@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -51,6 +52,15 @@ type FindResult struct {
 	Current bool   `json:"current"` // it's in use for this title
 	Extent  string `json:"extent"`  // series, season or episodes, or empty if its name doesn't say
 	Seasons []int  `json:"seasons"` // those it has whole
+	Checked bool   `json:"checked"` // its files were seen, or it's in use
+	Tried   *Tried `json:"tried"`   // a post that didn't work, while that's remembered
+}
+
+// Tried is how a post from Usenet failed.
+type Tried struct {
+	At    int64  `json:"triedAt"` // 0 if that isn't known
+	Why   string `json:"why"`
+	Until int64  `json:"until"` // Cachearr itself leaves it alone until then, or for good if it's 0
 }
 
 // Opened is a release whose files are known, with Cachearr's guess of what they are.
@@ -246,6 +256,10 @@ func (s *Service) findAll(ctx context.Context, f *handSearch) error {
 	for n, c := range list {
 		rows[n] = s.findRow(t, n, c)
 		rows[n].Current = c.r.Hash != "" && used[c.r.Hash]
+		rows[n].Checked = rows[n].Current
+		if rows[n].Tried, err = s.tried(ctx, f.id, &rows[n]); err != nil {
+			return err
+		}
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -269,6 +283,23 @@ func (s *Service) findRow(t *tools, n int, c *candidate) FindResult {
 		r.State = "uncached"
 	}
 	return r
+}
+
+// tried tells how a post failed on the person's own Usenet provider, or nil if it didn't lately.
+func (s *Service) tried(ctx context.Context, id string, r *FindResult) (*Tried, error) {
+	if r.State != "own" || r.Hash == "" || r.Current {
+		return nil, nil
+	}
+	x := &Tried{}
+	err := s.db.QueryRowContext(ctx, "SELECT reason,until FROM avoid WHERE service='usenet' AND hash=? AND (until=0 OR until>?)", r.Hash, s.Now().Unix()).Scan(&x.Why, &x.Until)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	start := r.Title + ": "
+	return x, s.db.QueryRowContext(ctx, "SELECT coalesce(max(at),0) FROM events WHERE ref=? AND action='movie.release_failed' AND substr(detail,1,length(?2))=?2", id, start).Scan(&x.At)
 }
 
 // judgeFor says what Cachearr itself thinks of a release. With learn, it takes in what a list of them
@@ -351,8 +382,19 @@ func (s *Service) OpenFind(ctx context.Context, kind, id, find string, key int) 
 		c := f.list[key]
 		files, added, err := s.openUp(ctx, f, c)
 		if row := s.findRow(f.t, key, c); err == nil || c.r.Hash != "" { // what was found out about it
+			f.mu.Lock()
+			old := f.view.Results[key]
+			f.mu.Unlock()
+			row.Current, row.Checked = old.Current, err == nil || old.Checked
+			if !row.Checked {
+				if row.Tried, _ = s.tried(ctx, f.id, &row); row.Tried == nil {
+					row.Tried = old.Tried
+				}
+			}
 			f.set(func(v *Find) {
-				row.Reason, row.Current = v.Results[key].Reason, v.Results[key].Current
+				if row.Reason = old.Reason; row.Checked && old.Tried != nil && old.Reason == old.Tried.Why {
+					row.Reason = "" // it works after all
+				}
 				var no *adapter.Refused
 				if errors.As(err, &no) && !no.Limit {
 					row.Reason = no.Message

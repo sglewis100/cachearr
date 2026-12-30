@@ -184,16 +184,25 @@ func TestInteractiveUsenet(t *testing.T) {
 			t.Errorf("%+v %d", f, h.w.NZBs)
 		}
 	}
-	if r := f.row(t, "GONE"); !strings.Contains(r.Reason, "no longer has all") {
-		t.Errorf("%+v", r)
+	if gone.Tried != nil || gone.Checked || here.Tried != nil || here.Checked {
+		t.Errorf("nothing was tried before: %+v %+v", gone, here)
 	}
-	if again := h.lookup("shows", x.ID, "Open Show S01E01").row(t, "GONE"); !strings.Contains(again.Reason, "no longer has all") || again.State != "own" {
-		t.Errorf("it's remembered: %+v", again)
+	known := func(r FindResult) bool {
+		return r.State == "own" && !r.Checked && r.Tried != nil && strings.Contains(r.Tried.Why, "no longer has all") && r.Tried.At > 0 && r.Tried.Until > r.Tried.At
+	}
+	if r := f.row(t, "GONE"); !strings.Contains(r.Reason, "no longer has all") || !known(r) {
+		t.Errorf("%+v %+v", r, r.Tried)
+	}
+	if again := h.lookup("shows", x.ID, "Open Show S01E01").row(t, "GONE"); !strings.Contains(again.Reason, "no longer has all") || !known(again) {
+		t.Errorf("it's remembered: %+v %+v", again, again.Tried)
 	}
 	o, err := h.OpenFind(t.Context(), "shows", x.ID, f.ID, here.Key)
 	f = h.waited("shows", x.ID, o, err)
 	if f.Opened == nil || !f.Opened.Added || !slices.Equal(f.Opened.Files[0].Episodes, []int{1}) {
 		t.Fatalf("%+v", f)
+	}
+	if r := f.row(t, "HERE"); !r.Checked || r.Tried != nil {
+		t.Errorf("it was just checked: %+v", r)
 	}
 	o, err = h.UseFind(t.Context(), "sam", "shows", x.ID, f.ID, UseFind{Key: here.Key, Files: f.Opened.Files})
 	if f = h.waited("shows", x.ID, o, err); f.Done == nil || f.Done.Linked != 1 || len(h.w.Posts) != 2 && len(h.w.Posts) != 3 {

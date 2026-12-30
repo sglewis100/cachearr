@@ -81,6 +81,11 @@ func aFind(f map[string]any, a args) any {
 		if y["available"] = ready[fmt.Sprint(r["state"])]; r["current"] == true {
 			y["in_use_now"] = true
 		}
+		if t := inner(r, "tried"); t != nil {
+			y["available"], y["tried"] = "tried before, and it didn't work", pick(t, "triedAt:when", "why", "until:left_alone_until")
+		} else if r["checked"] == true && r["state"] == "own" {
+			y["available"] = "checked"
+		}
 		if n, _ := r["posted"].(float64); n > 0 {
 			y["posted"] = stamp(n)
 		}

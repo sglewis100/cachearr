@@ -2,10 +2,10 @@ import { useEffect, useState } from "react";
 import { api, ApiError, message, type Point } from "./api";
 import { age, anyFind, clash, type Matched, sharing, shortNames, sift, tooOld, twiceText } from "./match";
 import { WrongBackups } from "./wrong";
-import { Check, Choice, Dialog, Input, Problem, useAction } from "./ui";
+import { Check, Choice, Dialog, Input, moment, Problem, useAction } from "./ui";
 import { gb, Points } from "./movies";
 
-type Row = { key: number; title: string; indexer: string; size: number; score: number; points: Point[]; service: string; untried?: string; reason: string; covers: string; state: "cached" | "untried" | "own" | "unchecked" | "uncached"; usenet: boolean; seeders: number; posted: number; current: boolean; extent: string; seasons: number[] };
+type Row = { key: number; title: string; indexer: string; size: number; score: number; points: Point[]; service: string; untried?: string; reason: string; covers: string; state: "cached" | "untried" | "own" | "unchecked" | "uncached"; usenet: boolean; seeders: number; posted: number; current: boolean; extent: string; seasons: number[]; checked: boolean; tried: { triedAt: number; why: string; until: number } | null };
 type Opened = { key: number; title: string; where: string; added: boolean; files: Matched[]; byNumber?: Matched[] };
 type Find = { id: string; words: string; working: "" | "search" | "open" | "use"; progress: string; error: string; results: Row[]; opened: Opened | null; done: { linked: number; failed: { name: string; reason: string }[]; wrong: number[] } | null };
 type Season = { number: number; episodes: { number: number; title: string }[] };
@@ -82,7 +82,9 @@ function Finder({ kind, id, title, words: start, season = 0, seasons = [], reloa
 }
 
 const marks: Record<Row["state"], string> = { cached: "ok", untried: "warning", own: "accent", unchecked: "unknown", uncached: "error" };
-const where = (r: Row) => r.state === "cached" ? `Cached on ${r.service}` : r.state === "untried" ? `Not tried yet on ${r.untried}` : r.state === "own" ? "Usenet, not checked yet" : r.state === "unchecked" ? (r.usenet ? "Usenet, not looked up yet" : "Not checked yet") : "Not cached";
+const where = (r: Row) => r.state === "cached" ? `Cached on ${r.service}` : r.state === "untried" ? `Not tried yet on ${r.untried}` : r.state === "own" ? (r.tried ? "Usenet, tried before" : r.checked ? "Usenet, checked" : "Usenet, not checked yet") : r.state === "unchecked" ? (r.usenet ? "Usenet, not looked up yet" : "Not checked yet") : "Not cached";
+const tone = (r: Row) => r.state !== "own" ? marks[r.state] : r.tried ? "warning" : r.checked ? "ok" : marks.own;
+const verb = (r: Row) => r.state !== "own" ? verbs[r.state] : r.tried ? "Try again" : r.checked ? "See files" : verbs.own;
 const verbs: Record<Row["state"], string> = { cached: "See files", untried: "Try this", own: "Check this", unchecked: "Check this", uncached: "" };
 
 function List({ kind, season, rows, busy, pending, failed, problem, onLook }: { kind: Kind; season: number; rows: Row[]; busy: boolean; pending?: number; failed?: number; problem: string; onLook: (r: Row) => void }) {
@@ -107,15 +109,16 @@ function List({ kind, season, rows, busy, pending, failed, problem, onLook }: { 
         <li key={r.key}>
           <div>
             <p className="release">{r.title}</p>
-            <p><span className={`status ${marks[r.state]}`}>{where(r)}</span></p>
+            <p><span className={`status ${tone(r)}`}>{where(r)}</span></p>
             <p className="muted">{[r.covers, gb(r.size), r.indexer, r.posted > 0 && `posted ${age(r.posted, now)} ago`, !r.usenet && r.seeders > 0 && `${r.seeders} ${r.seeders === 1 ? "seeder" : "seeders"}`].filter(Boolean).join(" · ")}</p>
             {r.usenet && tooOld(r.posted, now) && <p className="muted">This post is very old, so parts of it may be gone.</p>}
-            {r.reason && !(failed === r.key && problem === r.reason) && <p className="muted">Cachearr by itself would skip this one: {r.reason}</p>}
+            {r.tried && !(failed === r.key && problem === r.tried.why) && <p className="muted">{r.tried.triedAt > 0 ? `Tried ${moment(r.tried.triedAt)}` : "It didn't work"}: {r.tried.why} {r.tried.until > 0 ? `Cachearr by itself leaves it alone until ${moment(r.tried.until)}.` : "Cachearr by itself won't try it again."}</p>}
+            {r.reason && r.reason !== r.tried?.why && !(failed === r.key && problem === r.reason) && <p className="muted">Cachearr by itself would skip this one: {r.reason}</p>}
             {!r.reason && r.points.length > 0 && <details><summary>Why this score: {String(r.score).replace("-", "\u2212")}</summary><Points points={r.points} score={r.score} /></details>}
             {failed === r.key && problem && <Problem>{problem}</Problem>}
           </div>
           {pending === r.key ? <span className="muted"><span className="spinner" aria-hidden="true" />Looking…</span>
-            : <div className="find-side">{r.current && <span className="status ok">In use</span>}{verbs[r.state] && <button disabled={busy} aria-label={`${verbs[r.state]}: ${r.title}`} onClick={() => onLook(r)}>{verbs[r.state]}</button>}</div>}
+            : <div className="find-side">{r.current && <span className="status ok">In use</span>}{verb(r) && <button disabled={busy} aria-label={`${verb(r)}: ${r.title}`} onClick={() => onLook(r)}>{verb(r)}</button>}</div>}
         </li>
       ))}</ul>}
       {shown.length > most && <button onClick={() => setMost(most + 100)}>Show more</button>}
