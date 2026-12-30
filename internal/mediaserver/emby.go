@@ -2,11 +2,13 @@ package mediaserver
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -77,9 +79,44 @@ func (e *emby) Inspect(ctx context.Context) ([]string, []adapter.MediaLibrary, e
 				l.Risky = append(l.Risky, w.name)
 			}
 		}
+		for _, name := range []string{"Image Capture", "Screen Grabber", "Embedded Image Extractor"} {
+			if slices.ContainsFunc(v.kinds(), func(k embyKind) bool { return slices.Contains(k.Pictures, name) }) {
+				l.Risky = append(l.Risky, name)
+			}
+		}
+		l.Order = v.order()
 		out = append(out, l)
 	}
 	return nil, out, nil
+}
+
+// embyKind is which sites a library asks about its series, seasons or episodes.
+type embyKind struct {
+	Type     string   `json:"Type"`
+	On       []string `json:"MetadataFetchers"`
+	Sorted   []string `json:"MetadataFetcherOrder"` // may name some that are off
+	Pictures []string `json:"ImageFetchers"`
+}
+
+func (v virtual) kinds() (out []embyKind) {
+	b, _ := json.Marshal(v.Options["TypeOptions"])
+	json.Unmarshal(b, &out)
+	return out
+}
+
+// order is the first site that's asked about episodes and has an order of its own.
+func (v virtual) order() string {
+	for _, k := range v.kinds() {
+		if k.Type != "Episode" {
+			continue
+		}
+		for _, x := range append(slices.Clone(k.Sorted), k.On...) {
+			if by := map[string]string{"themoviedb": adapter.ByTMDB, "thetvdb": adapter.ByTVDB}[strings.ToLower(x)]; by != "" && slices.Contains(k.On, x) {
+				return by
+			}
+		}
+	}
+	return ""
 }
 
 func (e *emby) libraries(ctx context.Context) ([]virtual, int, error) {

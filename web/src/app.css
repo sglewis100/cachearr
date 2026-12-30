@@ -40,7 +40,8 @@ form.narrow { max-width: 26rem; justify-items: start; }
 
 .shell { display: grid; grid-template-columns: max-content minmax(0, 1fr); min-height: 100vh; }
 /* As wide as its longest item, within limits. */
-nav { min-width: 14rem; max-width: min(26rem, 40vw); position: sticky; top: 0; height: 100vh; padding: 1.25rem 0.75rem; display: flex; flex-direction: column; gap: 1.5rem; background: var(--surface); border-right: 1px solid var(--line); }
+/* Above main, which would otherwise show through the search list. */
+nav { z-index: 1; min-width: 14rem; max-width: min(26rem, 40vw); position: sticky; top: 0; height: 100vh; padding: 1.25rem 0.75rem; display: flex; flex-direction: column; gap: 1.5rem; background: var(--surface); border-right: 1px solid var(--line); }
 .brand { display: flex; align-items: center; gap: 0.625rem; padding: 0 0.5rem; color: var(--text); font-weight: 700; font-size: 1.125rem; text-decoration: none; }
 .brand .logo { width: 1.75rem; height: 1.75rem; }
 nav li a { display: block; padding: 0.5rem 0.75rem; border-radius: 6px; color: var(--text); text-decoration: none; }

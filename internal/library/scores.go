@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"regexp"
 	"time"
 
@@ -105,12 +106,18 @@ func (s *Service) Episode(ctx context.Context, id string, season, number int) (*
 		return nil, err
 	}
 	d := &EpisodeDetails{Season: season, Number: number}
-	err = s.db.QueryRowContext(ctx, "SELECT title,overview,aired,runtime FROM episodes WHERE show_id=? AND season=? AND number=?", id, season, number).Scan(&d.Title, &d.Overview, &d.Aired, &d.Runtime)
+	var there string
+	err = s.db.QueryRowContext(ctx, "SELECT title,overview,aired,runtime,tmdb FROM episodes WHERE show_id=? AND season=? AND number=?", id, season, number).Scan(&d.Title, &d.Overview, &d.Aired, &d.Runtime, &there)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, &Stop{"That show has no such episode."}
 	}
 	if err != nil {
 		return nil, err
+	}
+	if x.Order != adapter.ByTMDB {
+		if n, _ := fmt.Sscanf(there, "%d.%d", &season, &number); n != 2 { // TMDB doesn't have it
+			return d, nil
+		}
 	}
 	meta, err := s.metadata(ctx)
 	if err != nil {

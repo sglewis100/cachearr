@@ -41,6 +41,15 @@ func TestInspectOneServer(t *testing.T) {
 	if got = ask(told{}, Settings{Folder: "/library/movies"}); got.Movies || !got.Shows {
 		t.Errorf("unused folder: %+v", got)
 	}
+	mixed := told{libs: []adapter.MediaLibrary{{Name: "TV", Folders: []string{"/library/shows"}, Order: adapter.ByTVDB}, {Name: "Films", Folders: []string{"/library/movies"}, Order: adapter.ByTVDB}, {Name: "New", Folders: []string{"/library/shows"}}}}
+	out := ServerSetup{Order: adapter.ByTMDB}
+	if inspect(t.Context(), mixed, c, &out); !reflect.DeepEqual(out.Orders, []OtherOrder{{"TV", adapter.ByTVDB}}) {
+		t.Errorf("another order: %+v", out.Orders)
+	}
+	out = ServerSetup{Order: adapter.ByTVDB}
+	if inspect(t.Context(), mixed, c, &out); len(out.Orders) > 0 {
+		t.Errorf("the same order: %+v", out.Orders)
+	}
 	if got = ask(told{err: errors.New("no")}, c); got.Error != "no" {
 		t.Errorf("%+v", got)
 	}

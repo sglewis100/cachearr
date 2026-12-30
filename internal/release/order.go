@@ -244,7 +244,7 @@ func (s *Series) Learn(names []string) (kept []string, changed bool) {
 // LearnAs takes over what another copy of the same show learned from the same names, if nothing it
 // depends on has changed.
 func (s *Series) LearnAs(o *Series, names []string) bool {
-	if o == nil || o.Kind != s.Kind || o.Title != s.Title || o.Listed != s.Listed || o.Original != s.Original || o.Romaji != s.Romaji || o.Year != s.Year || !slices.Equal(o.Aliases, s.Aliases) || !slices.Equal(o.Countries, s.Countries) || !slices.Equal(o.read, names) || !reflect.DeepEqual(o.given, s.given) || o.Picked != s.Picked || !reflect.DeepEqual(o.Matched, s.Matched) || len(o.Namesakes) != len(s.Namesakes) ||
+	if o == nil || o.Kind != s.Kind || o.By != s.By || o.Title != s.Title || o.Listed != s.Listed || o.Original != s.Original || o.Romaji != s.Romaji || o.Year != s.Year || !slices.Equal(o.Aliases, s.Aliases) || !slices.Equal(o.Countries, s.Countries) || !slices.Equal(o.read, names) || !reflect.DeepEqual(o.given, s.given) || o.Picked != s.Picked || !reflect.DeepEqual(o.Matched, s.Matched) || len(o.Namesakes) != len(s.Namesakes) ||
 		!slices.EqualFunc(o.Slots, s.Slots, func(a, b Slot) bool { return a.Ref == b.Ref && a.Title == b.Title }) {
 		return false
 	}

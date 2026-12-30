@@ -70,12 +70,15 @@ type World struct {
 	Down        map[string]bool  // tmdb, prowlarr, torbox, decypharr, silo
 	LibraryRoot string
 	ShowRoot    string
-	Start       time.Time        // season 2 of Open Show airs around this moment
-	Asked       []string         // TV searches, in order
-	AskedMovies []string         // movie searches, in order
-	Aliases     []string         // other names of Open Show, and of every movie
-	Twins       []map[string]any // more shows, as TMDB describes them
-	TVDB        map[int][]string // titles by season as TheTVDB has them
+	SiloOrder   string            // tmdb or tvdb
+	Viewed      map[string]Viewed // by profile and number, like 1|2x3
+	People      []string          // other accounts on Silo
+	Start       time.Time         // season 2 of Open Show airs around this moment
+	Asked       []string          // TV searches, in order
+	AskedMovies []string          // movie searches, in order
+	Aliases     []string          // other names of Open Show, and of every movie
+	Twins       []map[string]any  // more shows, as TMDB describes them
+	TVDB        map[int][]string  // titles by season as TheTVDB has them
 	AskedTVDB   int
 	Long        map[int]int // minutes of season 1's episodes that don't run 30
 }
@@ -591,8 +594,9 @@ func (w *World) Handler() http.Handler {
 	})
 
 	on("silo", "GET /api/v2/libraries", bearer, func(rw http.ResponseWriter, r *http.Request) {
-		send(rw, 200, obj{"items": []any{obj{"id": "7", "name": "Movies", "enabled": true, "paths": []string{w.LibraryRoot}}, obj{"id": "8", "name": "Shows", "enabled": true, "paths": []string{w.ShowRoot}, "intro_detection_enabled": true}}})
+		send(rw, 200, obj{"items": []any{obj{"id": "7", "name": "Movies", "enabled": true, "paths": []string{w.LibraryRoot}}, obj{"id": "8", "name": "Shows", "enabled": true, "paths": []string{w.ShowRoot}, "intro_detection_enabled": true, "episode_order_provider": w.SiloOrder}}})
 	})
+	w.siloViewed(on, bearer)
 	on("silo", "GET /api/v2/admin/sessions", bearer, func(rw http.ResponseWriter, r *http.Request) {
 		list := w.Watching
 		if list == nil {

@@ -390,8 +390,9 @@ func (s *Service) series(ctx context.Context, x *Show, all []*Season) *release.S
 		}
 	}
 	out := release.NewSeries(&x.Info, x.Kind, slots)
+	out.By = x.Order
 	out.Matched = s.choices(ctx, x.ID)
-	names, given := s.namedReleases(ctx, x.ID), s.otherOrders(ctx, x.ID)
+	names, given := s.namedReleases(ctx, x.ID), s.otherOrders(ctx, x)
 	out.Given(given)
 	s.mu.Lock()
 	before := s.learned[x.ID]

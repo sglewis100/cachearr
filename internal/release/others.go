@@ -1,6 +1,7 @@
 package release
 
 import (
+	"cmp"
 	"maps"
 	"path"
 	"slices"
@@ -42,6 +43,8 @@ func shopOf(name string) string {
 	}
 	return ""
 }
+
+func (s *Series) by() string { return cmp.Or(s.By, adapter.ByTMDB) }
 
 // Given notes other orders without preparing them, for LearnAs to compare.
 func (s *Series) Given(list []adapter.Order) { s.given = list }
@@ -706,7 +709,7 @@ func (s *Series) Readings(name string) (out []Reading) {
 		out = append(out, Reading{[]string{from}, false, refs})
 	}
 	if s.slot(at) != nil {
-		add("TMDB", []Ref{at})
+		add(s.by(), []Ref{at})
 	}
 	for _, o := range s.others {
 		if h, ok := o.at[at]; ok {

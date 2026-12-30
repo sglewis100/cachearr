@@ -36,7 +36,12 @@ type library struct {
 	Previews bool `json:"trickplay_enabled"`
 	Generate bool `json:"trickplay_generate"` // off, it only uses previews that are already there
 	Markers  bool `json:"intro_detection_enabled"`
+
+	Type  string `json:"type"`
+	Order string `json:"episode_order_provider"`
 }
+
+var orders = map[string]string{"tmdb": adapter.ByTMDB, "tvdb": adapter.ByTVDB}
 
 func (s *client) Inspect(ctx context.Context) ([]string, []adapter.MediaLibrary, error) {
 	libs, status, err := s.libraries(ctx)
@@ -45,7 +50,7 @@ func (s *client) Inspect(ctx context.Context) ([]string, []adapter.MediaLibrary,
 	}
 	var out []adapter.MediaLibrary
 	for _, x := range libs {
-		l := adapter.MediaLibrary{Name: x.Name, Folders: x.Paths}
+		l := adapter.MediaLibrary{Name: x.Name, Folders: x.Paths, Order: orders[x.Order]}
 		if x.Previews && x.Generate {
 			l.Risky = append(l.Risky, "Generate missing previews with FFmpeg")
 		}

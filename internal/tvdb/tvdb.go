@@ -116,40 +116,52 @@ func (c *client) Check(ctx context.Context) adapter.Health {
 // orders are the ones that releases follow, by what TheTVDB calls them.
 var orders = []struct{ kind, name string }{{"official", "Aired order"}, {"dvd", "DVD order"}, {"alternate", "Alternate order"}}
 
-func (c *client) Orders(ctx context.Context, tvdb int, imdb string) ([]adapter.Order, error) {
-	if tvdb == 0 && imdb != "" {
-		var r struct {
-			Data []struct {
-				Series *struct {
-					ID int `json:"id"`
-				} `json:"series"`
-			} `json:"data"`
-		}
-		status, err := c.get(ctx, "/search/remoteid/"+url.PathEscape(imdb), &r)
-		if status == http.StatusNotFound {
-			return nil, nil
-		}
-		if err := c.c.Need(status, err); err != nil {
-			return nil, err
-		}
-		for _, x := range r.Data {
-			if x.Series != nil {
-				tvdb = x.Series.ID
-				break
-			}
+// series finds a show's number here, or 0 if it isn't there.
+func (c *client) series(ctx context.Context, tvdb int, imdb string) (int, error) {
+	if tvdb > 0 || imdb == "" {
+		return tvdb, nil
+	}
+	var r struct {
+		Data []struct {
+			Series *struct {
+				ID int `json:"id"`
+			} `json:"series"`
+		} `json:"data"`
+	}
+	status, err := c.get(ctx, "/search/remoteid/"+url.PathEscape(imdb), &r)
+	if status == http.StatusNotFound {
+		return 0, nil
+	}
+	if err := c.c.Need(status, err); err != nil {
+		return 0, err
+	}
+	for _, x := range r.Data {
+		if x.Series != nil {
+			return x.Series.ID, nil
 		}
 	}
-	if tvdb == 0 {
-		return nil, nil
+	return 0, nil
+}
+
+func (c *client) Orders(ctx context.Context, tvdb int, imdb string) ([]adapter.Order, error) {
+	id, err := c.series(ctx, tvdb, imdb)
+	if err != nil || id == 0 {
+		return nil, err
 	}
 	var out []adapter.Order
 	for n, o := range orders {
-		list, err := c.episodes(ctx, tvdb, o.kind)
+		list, err := c.episodes(ctx, id, o.kind)
 		if err != nil {
 			return nil, err
 		}
-		if len(list) > 0 {
-			out = append(out, adapter.Order{Source: "TheTVDB", Name: o.name, Aired: n == 0, Episodes: list})
+		x := adapter.Order{Source: adapter.ByTVDB, Name: o.name, Aired: n == 0}
+		for _, e := range list {
+			if e.Season > 0 {
+				x.Episodes = append(x.Episodes, adapter.Numbered{Season: e.Season, Number: e.Number, Title: e.Title, Aired: e.Aired, Runtime: e.Runtime})
+			}
+		}
+		if len(x.Episodes) > 0 {
+			out = append(out, x)
 		} else if n == 0 {
 			return nil, nil
 		}
@@ -157,16 +169,26 @@ func (c *client) Orders(ctx context.Context, tvdb int, imdb string) ([]adapter.O
 	return out, nil
 }
 
-func (c *client) episodes(ctx context.Context, id int, kind string) (out []adapter.Numbered, _ error) {
+func (c *client) Episodes(ctx context.Context, tvdb int, imdb string) ([]adapter.Episode, error) {
+	id, err := c.series(ctx, tvdb, imdb)
+	if err != nil || id == 0 {
+		return nil, err
+	}
+	return c.episodes(ctx, id, orders[0].kind)
+}
+
+func (c *client) episodes(ctx context.Context, id int, kind string) (out []adapter.Episode, _ error) {
+	seen := map[[2]int]bool{}
 	for page := range 40 { // of 500 each
 		var r struct {
 			Data struct {
 				Episodes []struct {
-					Season  int    `json:"seasonNumber"`
-					Number  int    `json:"number"`
-					Title   string `json:"name"`
-					Aired   string `json:"aired"`
-					Runtime int    `json:"runtime"`
+					Season   int    `json:"seasonNumber"`
+					Number   int    `json:"number"`
+					Title    string `json:"name"`
+					Overview string `json:"overview"`
+					Aired    string `json:"aired"`
+					Runtime  int    `json:"runtime"`
 				} `json:"episodes"`
 			} `json:"data"`
 			Links struct {
@@ -181,8 +203,12 @@ func (c *client) episodes(ctx context.Context, id int, kind string) (out []adapt
 			return nil, err
 		}
 		for _, e := range r.Data.Episodes {
-			if e.Season > 0 && e.Number > 0 {
-				out = append(out, adapter.Numbered{Season: e.Season, Number: e.Number, Title: e.Title, Aired: e.Aired, Runtime: e.Runtime})
+			if at := [2]int{e.Season, e.Number}; e.Season >= 0 && e.Number > 0 && !seen[at] {
+				seen[at] = true
+				if len(e.Aired) != 10 {
+					e.Aired = ""
+				}
+				out = append(out, adapter.Episode(e))
 			}
 		}
 		if r.Links.Next == "" || len(r.Data.Episodes) == 0 {

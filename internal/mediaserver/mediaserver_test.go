@@ -165,7 +165,7 @@ func inspected(t *testing.T, x adapter.Service) string {
 	}
 	out := strings.Join(wide, ",")
 	for _, l := range libs {
-		out += "|" + l.Name + "@" + strings.Join(l.Folders, ",") + ":" + strings.Join(l.Risky, ",")
+		out += "|" + l.Name + "@" + strings.Join(l.Folders, ",") + ":" + strings.Join(l.Risky, ",") + l.Order
 	}
 	return out
 }
@@ -184,6 +184,27 @@ func TestInspect(t *testing.T) {
 		"GET /:/prefs": prefs("GenerateBIFBehavior", "never", "GenerateIntroMarkerBehavior", "scheduled", "GenerateCreditsMarkerBehavior", "asap", "GenerateChapterThumbBehavior", "asap", "ButlerTaskDeepMediaAnalysis", true, "autoEmptyTrash", false)})
 	if got := inspected(t, open(t, "plex", adapter.Values{"url": s.url, "token": "k"})); got != "Generate chapter thumbnails,Perform extensive media analysis during maintenance|Movies@/library/movies:Generate intro video markers" {
 		t.Error(got)
+	}
+	tv := o{"MediaContainer": o{"Directory": []o{{"key": "2", "title": "TV", "type": "show", "Location": []o{{"path": "/tv"}}}}}}
+	for value, want := range map[string]string{"tmdbAiring": "TMDB", "aired": "TheTVDB", "dvd": ""} {
+		s = start(t, "X-Plex-Token", "k", map[string]any{"GET /library/sections": tv, "GET /library/sections/2/prefs": prefs("showOrdering", value), "GET /:/prefs": prefs()})
+		if got := inspected(t, open(t, "plex", adapter.Values{"url": s.url, "token": "k"})); got != "|TV@/tv:"+want {
+			t.Error(value, got)
+		}
+	}
+	kinds := func(on, sorted, pictures []string) []o {
+		return []o{{"Name": "TV", "Locations": []string{"/tv"}, "LibraryOptions": o{"TypeOptions": []o{{"Type": "Series", "MetadataFetchers": []string{"TheMovieDb"}}, {"Type": "Episode", "MetadataFetchers": on, "MetadataFetcherOrder": sorted, "ImageFetchers": pictures}}}}}
+	}
+	for want, list := range map[string][]o{
+		"TheTVDB":           kinds([]string{"TheMovieDb", "TheTVDB"}, []string{"The Open Movie Database", "TheTVDB", "TheMovieDb"}, nil),
+		"TMDB":              kinds([]string{"TheMovieDb"}, []string{"TheTVDB", "TheMovieDb"}, nil), // the first one is off
+		"Image CaptureTMDB": kinds([]string{"TheMovieDb"}, nil, []string{"TheMovieDb", "Image Capture"}),
+		"":                  {{"Name": "TV", "Locations": []string{"/tv"}, "LibraryOptions": o{"TypeOptions": []o{}}}},
+	} {
+		s = start(t, "X-Emby-Token", "k", map[string]any{"GET /Library/VirtualFolders": list})
+		if got := inspected(t, open(t, "emby", adapter.Values{"url": s.url, "api_key": "k"})); got != "|TV@/tv:"+want {
+			t.Error(want, got)
+		}
 	}
 	folders := []o{{"Name": "Films", "Locations": []string{"/library/movies"}, "ItemId": "1", "LibraryOptions": o{"EnableChapterImageExtraction": true, "EnableTrickplayImageExtraction": true, "EnableMarkerDetection": false, "EnableCreditsDetection": true}}}
 	s = start(t, "X-Emby-Token", "k", map[string]any{"GET /Library/VirtualFolders": folders})

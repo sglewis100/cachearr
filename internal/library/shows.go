@@ -1,6 +1,7 @@
 package library
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"database/sql"
@@ -53,6 +54,8 @@ type Show struct {
 	Keep    int          `json:"keep"` // how many of the latest episodes to keep, 0 for all
 	Created int64        `json:"createdAt"`
 	Info    adapter.Show `json:"info"`
+	Order   string       `json:"order"`           // whose episode numbers it follows
+	Apart   string       `json:"apart,omitempty"` // why that isn't the library's
 
 	folder string
 }
@@ -79,6 +82,7 @@ type Episode struct {
 
 	misses int
 	link   string
+	tmdb   string // where TMDB has it, if the show doesn't follow TMDB
 }
 
 func (e *Episode) ref() release.Ref { return release.Ref{Season: e.Season, Number: e.Number} }
@@ -103,18 +107,19 @@ type ShowDetails struct {
 	Suspects  []Suspect `json:"suspects"` // backups that likely hold the wrong episode, to ask about
 }
 
-const showColumns = "id,profile,kind,follow,keep,created_at,data,folder"
+const showColumns = "id,profile,kind,follow,keep,created_at,data,folder,numbering,apart"
 
 func scanShow(row interface{ Scan(...any) error }) (*Show, error) {
 	x := &Show{}
 	var data string
-	err := row.Scan(&x.ID, &x.Profile, &x.Kind, &x.Follow, &x.Keep, &x.Created, &data, &x.folder)
+	err := row.Scan(&x.ID, &x.Profile, &x.Kind, &x.Follow, &x.Keep, &x.Created, &data, &x.folder, &x.Order, &x.Apart)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
+	x.Order = cmp.Or(x.Order, adapter.ByTMDB)
 	return x, json.Unmarshal([]byte(data), &x.Info)
 }
 
@@ -290,7 +295,7 @@ func (s *Service) episodes(ctx context.Context, id string) ([]*Season, error) {
 		return nil, err
 	}
 	rows, err = s.db.QueryContext(ctx, `SELECT e.season,e.number,e.title,e.overview,e.aired,e.air_at,e.runtime,e.wanted,e.note,e.misses,e.aside,e.pinned,e.searched_at,e.next_at,e.link,
-		COALESCE(c.service,''),COALESCE(c.title,''),COALESCE(c.hash,''),COALESCE(c.size,0),COALESCE(c.score,0),COALESCE(c.points,'[]'),COALESCE(c.manual,0),COALESCE(c.linked_at,0),COALESCE(c.target,''),COALESCE(c.health,''),COALESCE(c.trouble,''),COALESCE(c.ok_at,0),COALESCE(c.parts,''),COALESCE(c.sure,0),COALESCE(c.seconds,0),COALESCE(c.doubt,'')
+		COALESCE(c.service,''),COALESCE(c.title,''),COALESCE(c.hash,''),COALESCE(c.size,0),COALESCE(c.score,0),COALESCE(c.points,'[]'),COALESCE(c.manual,0),COALESCE(c.linked_at,0),COALESCE(c.target,''),COALESCE(c.health,''),COALESCE(c.trouble,''),COALESCE(c.ok_at,0),COALESCE(c.parts,''),COALESCE(c.sure,0),COALESCE(c.seconds,0),COALESCE(c.doubt,''),COALESCE(c.service_id,'')
 		FROM episodes e LEFT JOIN episode_copies c ON c.show_id=e.show_id AND c.season=e.season AND c.number=e.number AND c.current=1
 		WHERE e.show_id=? ORDER BY e.season,e.number`, id)
 	if err != nil {
@@ -302,7 +307,7 @@ func (s *Service) episodes(ctx context.Context, id string) ([]*Season, error) {
 		e, c := &Episode{}, &Copy{}
 		var points, parts string
 		if err := rows.Scan(&e.Season, &e.Number, &e.Title, &e.Overview, &e.Aired, &e.AirAt, &e.Runtime, &e.Wanted, &e.Note, &e.misses, &e.Aside, &e.Pinned, &e.Searched, &e.Next, &e.link,
-			&c.Service, &c.Title, &c.Hash, &c.Size, &c.Score, &points, &c.Manual, &c.LinkedAt, &c.target, &c.Health, &c.Trouble, &c.ReadAt, &parts, &c.sure, &c.Seconds, &c.Doubt); err != nil {
+			&c.Service, &c.Title, &c.Hash, &c.Size, &c.Score, &points, &c.Manual, &c.LinkedAt, &c.target, &c.Health, &c.Trouble, &c.ReadAt, &parts, &c.sure, &c.Seconds, &c.Doubt, &c.serviceID); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(points), &c.Points); err != nil {
@@ -508,15 +513,28 @@ func (s *Service) RelatedShows(ctx context.Context, id string) ([]FoundShow, err
 	return s.haveShows(ctx, l.shows)
 }
 
+// fetched is what other sites say about a show. Its info is nil if TMDB doesn't have it.
+type fetched struct {
+	info   *adapter.Show
+	list   []*Episode                   // in the order that was asked for
+	ties   map[release.Ref]release.Hold // from TheTVDB's episodes to TMDB's, if that's the order
+	others []*adapter.Order             // to tell what downloads are
+	order  string
+	apart  string // why it's another order than the one asked for
+}
+
 // fetchShow gets a show with its episodes, and notes other shows of the same name.
-func (s *Service) fetchShow(ctx context.Context, meta adapter.MetadataSource, tmdb int) (*adapter.Show, []*Episode, *adapter.Order, error) {
+func (s *Service) fetchShow(ctx context.Context, meta adapter.MetadataSource, tmdb int, order string) (*fetched, error) {
 	info, list, err := meta.Show(ctx, tmdb)
-	if err != nil || info == nil || info.Title == "" {
-		return nil, nil, nil, err
+	if err != nil {
+		return nil, err
+	}
+	if info == nil || info.Title == "" {
+		return &fetched{}, nil
 	}
 	same, err := meta.SearchShows(ctx, info.Title)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, err
 	}
 	info.Leading = true
 	for _, x := range same {
@@ -524,7 +542,7 @@ func (s *Service) fetchShow(ctx context.Context, meta adapter.MetadataSource, tm
 			n := &adapter.Namesake{Year: x.Year, Votes: x.Votes, First: x.First}
 			if len(info.Namesakes) < 10 { // a very common name isn't worth more questions
 				if n, err = meta.Namesake(ctx, x.TMDB); err != nil {
-					return nil, nil, nil, err
+					return nil, err
 				} else if n == nil {
 					continue
 				}
@@ -547,13 +565,46 @@ func (s *Service) fetchShow(ctx context.Context, meta adapter.MetadataSource, tm
 			maze.Episodes = append(maze.Episodes, adapter.Numbered{Season: a.Season, Number: a.Number, Title: a.Title, Aired: a.Aired, Runtime: a.Runtime})
 		}
 	}
-	out := []*Episode{}
-	for _, e := range list {
-		x := &Episode{Season: e.Season, Number: e.Number, Title: e.Title, Overview: e.Overview, Aired: e.Aired, Runtime: e.Runtime}
+	f := &fetched{info: info, order: adapter.ByTMDB, others: []*adapter.Order{maze}}
+	add := func(e adapter.Episode, at string) {
+		x := &Episode{Season: e.Season, Number: e.Number, Title: e.Title, Overview: e.Overview, Aired: e.Aired, Runtime: e.Runtime, tmdb: at}
 		x.AirAt = airs(e, times[[2]int{e.Season, e.Number}], info.Runtime)
-		out = append(out, x)
+		f.list = append(f.list, x)
 	}
-	return info, out, maze, nil
+	if order == adapter.ByTVDB {
+		theirs, err := s.listed(ctx, info)
+		if err != nil {
+			return nil, err
+		}
+		if len(theirs) > 0 {
+			f.order, f.ties = adapter.ByTVDB, tieTo(info, list, theirs)
+			f.others = append(f.others, asOrder(list))
+			by := map[release.Ref]adapter.Episode{}
+			for _, e := range list {
+				by[release.Ref{Season: e.Season, Number: e.Number}] = e
+			}
+			for _, e := range theirs {
+				at := ""
+				if h, ok := f.ties[release.Ref{Season: e.Season, Number: e.Number}]; ok {
+					x := by[h.Refs[0]]
+					at = fmt.Sprintf("%d.%d", x.Season, x.Number)
+					e.Overview, e.Aired, e.Runtime = cmp.Or(e.Overview, x.Overview), cmp.Or(e.Aired, x.Aired), cmp.Or(e.Runtime, x.Runtime)
+					if e.Title == "" {
+						if e.Title = x.Title; h.Of > 0 {
+							e.Title += fmt.Sprintf(" (%d)", h.Part)
+						}
+					}
+				}
+				add(e, at)
+			}
+			return f, nil
+		}
+		f.apart = "TheTVDB doesn't have this show."
+	}
+	for _, e := range list {
+		add(e, "")
+	}
+	return f, nil
 }
 
 // airs works out when an episode has finished airing. With only a date, it waits until that day
@@ -612,10 +663,15 @@ func (s *Service) AddShow(ctx context.Context, actor string, n NewShow) (*Show, 
 	if err != nil {
 		return nil, err
 	}
-	info, list, maze, err := s.fetchShow(ctx, meta, n.TMDB)
+	order, err := s.Order(ctx)
+	if err != nil {
+		return nil, err
+	}
+	f, err := s.fetchShow(ctx, meta, n.TMDB, order)
 	if err != nil {
 		return nil, explain(err)
 	}
+	info, list := f.info, f.list
 	if info == nil {
 		return nil, &Stop{"TMDB doesn't have that show any more."}
 	}
@@ -650,8 +706,8 @@ func (s *Service) AddShow(ctx context.Context, actor string, n NewShow) (*Show, 
 		return nil, err
 	}
 	defer tx.Rollback()
-	r, err := tx.ExecContext(ctx, "INSERT INTO shows(id,tmdb_id,title,year,data,profile,kind,follow,keep,refreshed_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",
-		id, info.TMDB, info.Title, info.Year, string(data), n.Profile, release.KindOf(info), n.Get != "first" && n.Get != "none" && (n.Get != "" || n.Follow), n.Keep, now, now)
+	r, err := tx.ExecContext(ctx, "INSERT INTO shows(id,tmdb_id,title,year,data,profile,kind,follow,keep,refreshed_at,created_at,numbering,apart) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",
+		id, info.TMDB, info.Title, info.Year, string(data), n.Profile, release.KindOf(info), n.Get != "first" && n.Get != "none" && (n.Get != "" || n.Follow), n.Keep, now, now, stored(f.order), f.apart)
 	if err != nil {
 		return nil, err
 	}
@@ -672,7 +728,7 @@ func (s *Service) AddShow(ctx context.Context, actor string, n NewShow) (*Show, 
 	if err := s.setAside(ctx, s.db, id); err != nil {
 		return nil, err
 	}
-	s.saveOrders(ctx, id, []*adapter.Order{maze})
+	s.saveOrders(ctx, id, f.others)
 	s.hub.Publish(ShowTopic)
 	if n.Get != "none" {
 		if err := s.enqueueShow(ctx, showRequest{ID: id, Season: anySeason}, priority); err != nil {
@@ -687,10 +743,10 @@ func saveEpisode(ctx context.Context, tx *sql.Tx, id string, e *Episode) error {
 	if _, err := tx.ExecContext(ctx, "INSERT INTO seasons(show_id,number) VALUES(?,?) ON CONFLICT DO NOTHING", id, e.Season); err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO episodes(show_id,season,number,title,overview,aired,air_at,runtime,wanted) VALUES(?,?,?,?,?,?,?,?,?)
-		ON CONFLICT DO UPDATE SET title=excluded.title, overview=excluded.overview, aired=excluded.aired, runtime=excluded.runtime,
+	_, err := tx.ExecContext(ctx, `INSERT INTO episodes(show_id,season,number,title,overview,aired,air_at,runtime,wanted,tmdb) VALUES(?,?,?,?,?,?,?,?,?,?)
+		ON CONFLICT DO UPDATE SET title=excluded.title, overview=excluded.overview, aired=excluded.aired, runtime=excluded.runtime, tmdb=excluded.tmdb,
 		next_at=CASE WHEN air_at<>excluded.air_at AND link='' THEN 0 ELSE next_at END, air_at=excluded.air_at`,
-		id, e.Season, e.Number, e.Title, e.Overview, e.Aired, e.AirAt, e.Runtime, e.Wanted)
+		id, e.Season, e.Number, e.Title, e.Overview, e.Aired, e.AirAt, e.Runtime, e.Wanted, e.tmdb)
 	return err
 }
 
@@ -981,10 +1037,11 @@ func (s *Service) renewShow(ctx context.Context, meta adapter.MetadataSource, id
 	if err != nil {
 		return nil, err
 	}
-	info, list, maze, err := s.fetchShow(ctx, meta, x.Info.TMDB)
+	f, err := s.renewed(ctx, meta, x)
 	if err != nil {
 		return nil, err
 	}
+	info, list := f.info, f.list
 	now := s.Now().Unix()
 	if info == nil { // gone from TMDB: keep what's there
 		_, err := s.db.ExecContext(ctx, "UPDATE shows SET refreshed_at=? WHERE id=?", now, id)
@@ -998,14 +1055,16 @@ func (s *Service) renewShow(ctx context.Context, meta adapter.MetadataSource, id
 		return nil, err
 	}
 	n := &News{Changed: !sameShow(*info, x.Info), folder: x.folder}
-	n.Added, n.Updated = compare(before, list)
+	if len(list) > 0 {
+		n.Added, n.Updated = compare(before, list)
+	}
 	data, _ := json.Marshal(info)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
-	r, err := tx.ExecContext(ctx, "UPDATE shows SET data=?, title=?, year=?, refreshed_at=? WHERE id=?", string(data), info.Title, info.Year, now, id)
+	r, err := tx.ExecContext(ctx, "UPDATE shows SET data=?, title=?, year=?, refreshed_at=?, apart=? WHERE id=?", string(data), info.Title, info.Year, now, f.apart, id)
 	if err != nil {
 		return nil, err
 	}
@@ -1033,7 +1092,7 @@ func (s *Service) renewShow(ctx context.Context, meta adapter.MetadataSource, id
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	s.saveOrders(ctx, id, []*adapter.Order{maze})
+	s.saveOrders(ctx, id, f.others)
 	s.askOrders(ctx, meta, id, info)
 	s.hub.Publish(ShowTopic)
 	if x.folder != "" {

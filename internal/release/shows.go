@@ -42,6 +42,7 @@ type Series struct {
 	*adapter.Show
 	Kind  string // standard, daily or anime
 	Slots []Slot
+	By    string // whose list that is, for people to read; TMDB's if empty
 	// Picked means a person chose the release, so its numbers are taken at their word.
 	Picked bool
 	// Matched is what a person said about the files of releases, by their titles.
@@ -454,7 +455,7 @@ func (s *Series) Judge(r adapter.Release, p Profile, languages []string) (Verdic
 	case len(n.Seasons) > 0 && s.extras(r.Title):
 		v.Rejected = "These are extras, not episodes."
 	case len(refs) == 0:
-		v.Rejected = "These episode numbers don't match any on TMDB."
+		v.Rejected = "These episode numbers don't match any on " + s.by() + "."
 	case unnamed:
 		v.Rejected = "Sites number specials differently, and this name doesn't say which one it is."
 	case aired == 0:

@@ -63,7 +63,8 @@ const Careful = ({ careful: c }: { careful: NonNullable<Guide["careful"]> }) => 
   </div>
 );
 
-type ServerSetup = { id: string; name: string; movies: boolean; shows: boolean; wide: string[]; libraries: { name: string; settings: string[] }[]; error?: string };
+type ServerSetup = { id: string; name: string; movies: boolean; shows: boolean; wide: string[]; libraries: { name: string; settings: string[] }[]; type: string; order: Order; orders: { name: string; order: Order }[]; error?: string };
+type Order = "TMDB" | "TheTVDB";
 const trash = "Empty trash automatically after every scan";
 
 // What each media server says about its own libraries and risky settings. Cachearr only reads them.
@@ -79,15 +80,17 @@ export function ServerCheck() {
       {!data && <p role="status"><span className="spinner" aria-hidden="true" />Reading the settings.</p>}
       <ul className="rows">{data?.map((s) => {
         const heavy = s.wide.filter((x) => x !== trash), folders = [!s.movies && "movies", !s.shows && "TV shows"].filter((x) => x !== false);
-        const fine = !s.error && !s.wide.length && !s.libraries.length && !folders.length;
+        const fine = !s.error && !s.wide.length && !s.libraries.length && !s.orders.length && !folders.length;
         return (
           <li key={s.id}><div>
             <strong>{s.name}</strong>
             {s.error && <p className="problem">Couldn't read its settings. {s.error}</p>}
-            {fine && <p className="status ok">Nothing risky is on, and its libraries cover your folders.</p>}
+            {fine && <p className="status ok">Nothing risky is on, and its libraries cover your folders and use Cachearr's episode order.</p>}
             {!s.error && folders.length > 0 && <p className="note warning"><strong>No library covers your {listed(folders)} folder{folders.length > 1 ? "s" : ""} yet.</strong> Add {folders.length > 1 ? "them" : "it"} in {s.name}, at the same path as in Cachearr.</p>}
             {(heavy.length > 0 || s.libraries.length > 0) && <div className="note warning"><strong>These read whole files from your debrid service. Turn them off:</strong>
               <ul className="bullets">{heavy.map((x) => <li key={x}>{x}</li>)}{s.libraries.map((l) => <li key={l.name}>{l.name} library: {listed(l.settings)}</li>)}</ul></div>}
+            {s.orders.length > 0 && <div className="note warning"><strong>{listed(s.orders.map((l) => l.name))} number{s.orders.length > 1 ? "" : "s"} episodes like {s.orders[0].order}, but Cachearr uses {s.order}.</strong>
+              <p>Some episodes can get the wrong title or picture. <Rich text={orderSetting(s.type, s.order)} /></p></div>}
             {s.wide.includes(trash) && <p className="note warning"><strong>{trash} is on.</strong> Turn it off, or Plex can drop titles while a mount is briefly down.</p>}
           </div></li>
         );

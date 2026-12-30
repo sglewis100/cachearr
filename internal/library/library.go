@@ -79,6 +79,7 @@ type Service struct {
 	early   map[string]*ahead          // by show, the next season's search
 	looks   map[string]Look            // by title, the latest search for backups that a person started
 
+	switchTo  *SwitchPlan      // what switching the episode order would do, guarded by mu
 	related   map[int]lists    // by TMDB number, guarded by mu
 	beat      pulse            // the latest round of file checks, guarded by mu
 	round     sync.Mutex       // held during one
@@ -151,6 +152,15 @@ func New(db *sql.DB, conn *integrations.Service, q *jobs.Queue, hub *live.Hub, l
 	q.Every(round, jobs.Job{Type: jobBackups, Key: jobBackups})
 	q.Handle(jobRename, func(ctx context.Context, _ json.RawMessage) error { return s.renameWaiting(ctx) })
 	q.Every(5*time.Minute, jobs.Job{Type: jobRename, Key: jobRename}) // also goes on after a restart
+	q.Handle(jobOrderCheck, func(ctx context.Context, p json.RawMessage) error {
+		var order string
+		if err := json.Unmarshal(p, &order); err != nil {
+			return err
+		}
+		return s.planSwitch(ctx, order)
+	})
+	q.Handle(jobMarks, func(ctx context.Context, _ json.RawMessage) error { return s.giveMarks(ctx) })
+	q.Every(switchWait, jobs.Job{Type: jobMarks, Key: jobMarks})
 	q.Handle(jobGaps, func(ctx context.Context, _ json.RawMessage) error { return s.noteGaps(ctx) })
 	q.Every(round, jobs.Job{Type: jobGaps, Key: jobGaps})
 	q.Every(time.Minute, jobs.Job{Type: jobDue, Key: jobDue})
@@ -438,9 +448,10 @@ type Copy struct {
 	File     string          `json:"file,omitempty"`    // its name, for one to check
 	Readings []Reading       `json:"readings,omitempty"`
 
-	target string
-	parts  []piece
-	sure   int
+	target    string
+	parts     []piece
+	sure      int
+	serviceID string
 }
 
 // Reading is an episode that a file could be, going by its name.

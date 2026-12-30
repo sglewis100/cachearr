@@ -155,6 +155,13 @@ type Orderer interface {
 	Orders(ctx context.Context, tvdb int, imdb string) ([]Order, error)
 }
 
+// Lister gives a show's episodes in its keeper's main order, specials included. It returns nothing for a
+// show it doesn't have.
+type Lister interface {
+	Service
+	Episodes(ctx context.Context, tvdb int, imdb string) ([]Episode, error)
+}
+
 type MetadataSource interface {
 	Service
 	SearchMovies(ctx context.Context, query string) ([]Movie, error)
@@ -355,16 +362,58 @@ type LibraryRefresher interface {
 
 // MediaLibrary is one library of a media server. Risky names its settings that are on and make the
 // server read whole files, which a debrid service then has to send. The names are the server's own.
+// Order is whose episode numbers it follows, or empty if it isn't about shows or doesn't say.
 type MediaLibrary struct {
 	Name    string
 	Folders []string
 	Risky   []string
+	Order   string
 }
+
+// Whose order of episodes a library follows.
+const (
+	ByTMDB = "TMDB"
+	ByTVDB = "TheTVDB"
+)
 
 // Inspector is a media server that can show how it's set up. The first list is settings of the whole server.
 type Inspector interface {
 	Service
 	Inspect(ctx context.Context) ([]string, []MediaLibrary, error)
+}
+
+// Viewed is how far one person got with an episode on a media server.
+type Viewed struct {
+	User     string `json:"user"`
+	Name     string `json:"name"` // theirs
+	Item     string `json:"item"` // the server's own name for it
+	Path     string `json:"path"`
+	Watched  bool   `json:"watched"`
+	Count    int    `json:"count"`
+	Position int64  `json:"position"` // in milliseconds
+	Length   int64  `json:"length"`
+	At       string `json:"at"` // when, as the server writes it
+	Favorite bool   `json:"favorite"`
+}
+
+// Alike reports whether two are as far. When it was watched doesn't matter, since not every server can be told.
+func (v Viewed) Alike(o Viewed) bool {
+	gap := v.Position - o.Position
+	return v.Watched == o.Watched && v.Favorite == o.Favorite && gap < 5000 && gap > -5000
+}
+
+// Keeper is a media server that can be told how far people are. Servers remember that by an episode's number,
+// so it has to be moved when files get other numbers.
+type Keeper interface {
+	Service
+	// Others says in plain words whose progress it can't move, or nothing if it can move everyone's.
+	Others(ctx context.Context) (string, error)
+	// Viewed lists the episodes with a file in a show's folder, for everyone it can.
+	Viewed(ctx context.Context, folder string, show *Show) ([]Viewed, error)
+	// SetViewed makes one of those the same as another.
+	SetViewed(ctx context.Context, now, want Viewed) error
+	// Renew looks up a show's titles and descriptions again.
+	Renew(ctx context.Context, folder string, show *Show) error
 }
 
 // Playing is something being watched right now, paused or not.

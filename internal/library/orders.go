@@ -5,13 +5,14 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 
 	"cachearr/internal/adapter"
 )
 
 // Other sites' lists of a show's episodes are kept, so that a search doesn't wait for them. They only help
-// to tell which episode a file is: titles and numbers in the library are always TMDB's.
+// to tell which episode a file is: titles and numbers in the library are those of the order it follows.
 
 type keptOrders struct {
 	AskedAt int64           `json:"at"`
@@ -36,11 +37,28 @@ func (s *Service) loadOrders(ctx context.Context, id string) map[string]keptOrde
 	return out
 }
 
+// mainList is where TMDB's own list is kept, for shows that don't follow it.
+const mainList = "TMDB list"
+
 // otherOrders lists them, the surest first.
-func (s *Service) otherOrders(ctx context.Context, id string) (out []adapter.Order) {
-	all := s.loadOrders(ctx, id)
-	for _, k := range []string{"TheTVDB", "TVmaze", "TMDB"} {
-		out = append(out, all[k].Orders...)
+func (s *Service) otherOrders(ctx context.Context, x *Show) (out []adapter.Order) {
+	all := s.loadOrders(ctx, x.ID)
+	if x.Order == adapter.ByTMDB {
+		delete(all, mainList)
+	}
+	for _, k := range []string{mainList, adapter.ByTVDB, "TVmaze", adapter.ByTMDB} {
+		for _, o := range all[k].Orders {
+			if x.Order != adapter.ByTMDB {
+				if k == x.Order && o.Aired { // the library's own
+					continue
+				}
+				o.Episodes = slices.Clone(o.Episodes)
+				for i := range o.Episodes {
+					o.Episodes[i].TMDB = nil // those would be TMDB's numbers, not the library's
+				}
+			}
+			out = append(out, o)
+		}
 	}
 	return out
 }
@@ -50,7 +68,11 @@ func (s *Service) saveOrders(ctx context.Context, id string, list []*adapter.Ord
 	fresh := map[string]keptOrders{}
 	for _, o := range list {
 		if o != nil && len(o.Episodes) > 0 {
-			fresh[o.Source] = keptOrders{s.Now().Unix(), []adapter.Order{*o}}
+			k := o.Source
+			if k == adapter.ByTMDB {
+				k = mainList
+			}
+			fresh[k] = keptOrders{s.Now().Unix(), []adapter.Order{*o}}
 		}
 	}
 	s.keepOrders(ctx, id, fresh)

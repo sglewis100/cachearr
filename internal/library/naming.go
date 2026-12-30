@@ -11,7 +11,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"cachearr/internal/adapter"
@@ -667,10 +669,10 @@ func (s *Service) renameWaiting(ctx context.Context) error {
 	s.renaming.Lock() // a second round would record the new names as the old ones
 	defer s.renaming.Unlock()
 	type row struct {
-		id                  int64
-		kind, title, wanted string
+		id                         int64
+		batch, kind, title, wanted string
 	}
-	rows, err := s.db.QueryContext(ctx, "SELECT id,kind,title_id,wanted FROM renames WHERE state='waiting' ORDER BY id")
+	rows, err := s.db.QueryContext(ctx, "SELECT id,batch,kind,title_id,wanted FROM renames WHERE state='waiting' ORDER BY id")
 	if err != nil {
 		return err
 	}
@@ -678,7 +680,7 @@ func (s *Service) renameWaiting(ctx context.Context) error {
 	var list []row
 	for rows.Next() {
 		var r row
-		if err := rows.Scan(&r.id, &r.kind, &r.title, &r.wanted); err != nil {
+		if err := rows.Scan(&r.id, &r.batch, &r.kind, &r.title, &r.wanted); err != nil {
 			return err
 		}
 		list = append(list, r)
@@ -689,12 +691,22 @@ func (s *Service) renameWaiting(ctx context.Context) error {
 	rows.Close()
 	moved := map[string]string{} // by kind, a folder that's gone, so media servers notice
 	for _, r := range list {
-		before, n, err := s.renameTitle(ctx, r.kind, r.title, r.wanted, moved)
+		var before *nameSet
+		var n int
+		var err error
+		if r.kind == bySwitch {
+			n, err = s.switchShow(ctx, r.batch, r.title, r.wanted)
+		} else {
+			before, n, err = s.renameTitle(ctx, r.kind, r.title, r.wanted, moved)
+		}
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		state, note := "done", ""
+		var wait *later
 		switch {
+		case errors.As(err, &wait):
+			state, note = "waiting", wait.why
 		case errors.Is(err, ErrNotFound): // removed since
 			state = "undone"
 		case errors.Is(err, errPlaying):
@@ -716,6 +728,9 @@ func (s *Service) renameWaiting(ctx context.Context) error {
 			return err
 		}
 		s.hub.Publish(NamingTopic)
+		if r.kind == bySwitch {
+			s.hub.Publish(OrderTopic)
+		}
 	}
 	for kind, folder := range moved {
 		s.log.Info("asking media servers to look at everything, because folders were renamed", "kind", kind)
@@ -823,7 +838,7 @@ func (t *titled) move(to nameSet) (n int, failed error) {
 		t.folder = to.Folder
 	}
 	left := map[string]bool{}
-	for _, f := range t.files {
+	for _, f := range t.sorted(to) {
 		path := to.Links[f.key]
 		if path == "" || path == f.link {
 			continue
@@ -861,6 +876,45 @@ func (t *titled) move(to nameSet) (n int, failed error) {
 		}
 	}
 	return n, failed
+}
+
+// sorted puts files in an order in which each new name is free by the time it's given: when numbers move up
+// by one, the last goes first. Of two that trade names, one gets another name for a moment.
+func (t *titled) sorted(to nameSet) (out []*namedFile) {
+	left := slices.Clone(t.files)
+	slices.SortStableFunc(left, func(a, b *namedFile) int { return cmp.Compare(laterPart(b.link), laterPart(a.link)) })
+	for len(left) > 0 {
+		var wait []*namedFile
+		for _, f := range left {
+			path := to.Links[f.key]
+			if path != f.link && slices.ContainsFunc(left, func(o *namedFile) bool { return o != f && o.link == path }) {
+				wait = append(wait, f)
+			} else {
+				out = append(out, f)
+			}
+		}
+		if len(wait) == len(left) {
+			f := wait[0]
+			aside := filepath.Join(filepath.Dir(f.link), stem(f.link)+" - moving"+filepath.Ext(f.link))
+			if there(aside) || os.Rename(f.link, aside) != nil {
+				return append(out, wait...)
+			}
+			follow(f.link, aside)
+			f.link = aside
+		}
+		left = wait
+	}
+	return out
+}
+
+var partEnd = regexp.MustCompile(` - pt(\d+)\.\w+$`)
+
+func laterPart(link string) int {
+	if m := partEnd.FindStringSubmatch(link); m != nil {
+		n, _ := strconv.Atoi(m[1])
+		return n
+	}
+	return 0
 }
 
 func reason(err error) string {

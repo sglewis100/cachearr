@@ -156,6 +156,7 @@ func (p *plex) Inspect(ctx context.Context) ([]string, []adapter.MediaLibrary, e
 		if err != nil {
 			return nil, nil, err
 		}
+		l.Order = map[string]string{"tmdbAiring": adapter.ByTMDB, "aired": adapter.ByTVDB}[own["showOrdering"]]
 		for _, w := range plexWork {
 			if v := server[w.server]; v != "" && v != "never" && on(own[w.library]) {
 				l.Risky = append(l.Risky, w.name)
