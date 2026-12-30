@@ -6,4 +6,6 @@
 *.db
 *.db-*
 secret.key
+.env
+*.bak
 .git

@@ -41,10 +41,10 @@ type happening struct {
 	title string
 }
 
-// waits lists what still has to be sent to a person, and to shared services if they manage those.
+// waits lists what still has to be sent to a person.
 func (s *Service) waits(ctx context.Context, u *auth.User) (map[happening][]Wait, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT n.at,n.title,n.way,COALESCE(i.name,''),n.send_at FROM notices n LEFT JOIN integrations i ON i.id=n.integration_id
-		WHERE n.user_id=? OR n.user_id IS NULL AND ? ORDER BY n.send_at,n.id`, u.ID, slices.Contains(u.Permissions, auth.ManageIntegrations))
+	rows, err := s.db.QueryContext(ctx, `SELECT n.at,n.title,n.way,COALESCE(w.type,''),COALESCE(w.name,''),n.send_at FROM notices n LEFT JOIN ways w ON w.user_id=n.user_id AND w.id=n.way
+		WHERE n.user_id=? ORDER BY n.send_at,n.id`, u.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -52,14 +52,14 @@ func (s *Service) waits(ctx context.Context, u *auth.User) (map[happening][]Wait
 	out := map[happening][]Wait{}
 	for rows.Next() {
 		var h happening
-		var way string
+		var way, typ string
 		var w Wait
-		if err := rows.Scan(&h.at, &h.title, &way, &w.Name, &w.At); err != nil {
+		if err := rows.Scan(&h.at, &h.title, &way, &typ, &w.Name, &w.At); err != nil {
 			return nil, err
 		}
 		if way == email {
 			w.Name = "your email"
-		} else if d, ok := s.reg.Get(way); ok {
+		} else if d, ok := s.own.Get(typ); ok && w.Name == "" {
 			w.Name = "your " + d.Name
 		}
 		out[h] = append(out[h], w)
@@ -101,6 +101,9 @@ func (s *Service) Inbox(ctx context.Context, u *auth.User) (*Inbox, error) {
 			return nil, err
 		}
 		n.Waits = waits[happening{n.At, n.Title}]
+		if n.Kind == "ready" && !u.Can(auth.ManageLibrary) {
+			n.Text = whichOnes(n.Text)
+		}
 		out.Items = append(out.Items, n)
 	}
 	return out, rows.Err()

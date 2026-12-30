@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, message, useApi, type HomeBlock, type LibrarySettings, type Status } from "./api";
 import { AppearancePicker } from "./pages";
+import { Blocks } from "./home";
 import { RequestSettings } from "./requests";
 import { Quality } from "./movies";
 import { Naming } from "./naming";
@@ -37,7 +38,7 @@ export function Settings({ path, status, onStatus, go }: { path: string; status:
       {now === "/settings/requests" && <RequestSettings />}
       {now === "/settings/import" && <Import go={go} />}
       {now === "/settings/backups" && <AppBackups go={go} />}
-      {now === "/settings/home" && <HomeLayout />}
+      {now === "/settings/home" && <HomeLayout go={go} />}
       {now === "/settings/theme" && <Theme {...{ status, onStatus, go }} />}
     </>
   );
@@ -78,15 +79,7 @@ function Library() {
   );
 }
 
-const blocks: Record<string, [string, string]> = {
-  playing: ["Now Playing", "What's playing on your media servers. Shown to people who can manage the library."],
-  coming: ["Coming Up", "The next episodes of your shows."],
-  services: ["Service Health", "Whether each service works. Shown to admins."],
-  library: ["Library Statistics", "Counts and charts for movies and TV shows."],
-};
-
-// What Home shows, and in which order.
-function HomeLayout() {
+function HomeLayout({ go }: { go: (p: string) => void }) {
   const { data, error, reload } = useApi<HomeBlock[]>("/api/settings/home");
   const [mine, setMine] = useState<HomeBlock[]>();
   const [saved, setSaved] = useState(false);
@@ -97,21 +90,12 @@ function HomeLayout() {
     setSaved(false);
     if (await act.run(() => api("PUT", "/api/settings/home", next))) setSaved(true); else { setMine(undefined); void reload(); }
   };
-  const move = (from: number, by: number) => { const next = [...list!]; next.splice(from + by, 0, ...next.splice(from, 1)); void save(next); };
   return (
     <section>
-      <h2>Home</h2>
-      <p className="muted">Choose what Home shows, and in which order. This is the same for everyone. Anything that needs attention always stays at the top.</p>
+      <h2>Default Home</h2>
+      <p className="muted">What Home shows, and in which order, for people who haven't chosen their own. Your own Home is in <a href="/profile/home" onClick={follow("/profile/home", go)}>My Profile</a>. Anything that needs attention always stays at the top.</p>
       {error && <Problem>{error}</Problem>}
-      {list && <ol className="rows arrange">{list.map((b, n) => {
-        const [name, about] = blocks[b.id] ?? [b.id, ""];
-        return (
-          <li key={b.id}>
-            <label className="check"><input type="checkbox" checked={b.on} disabled={act.busy} onChange={() => save(list.map((x) => (x === b ? { ...b, on: !b.on } : x)))} /><span><strong>{name}</strong><br /><span className="muted">{about}</span></span></label>
-            <div className="buttons"><button disabled={act.busy || n === 0} aria-label={`Move ${name} up`} onClick={() => move(n, -1)}>Up</button><button disabled={act.busy || n === list.length - 1} aria-label={`Move ${name} down`} onClick={() => move(n, 1)}>Down</button></div>
-          </li>
-        );
-      })}</ol>}
+      {list && <Blocks list={list} busy={act.busy} onChange={(l) => void save(l)} />}
       <p role="status">{act.busy ? <><span className="spinner" aria-hidden="true" />Saving.</> : saved && "Saved."}</p>
       {act.error && <Problem>{act.error}</Problem>}
     </section>
@@ -128,7 +112,7 @@ function Theme({ status, onStatus, go }: { status: Status; onStatus: (s: Status)
   return (
     <section>
       <h2>Default Theme</h2>
-      <p className="muted">Used on the sign-in page, and for people who haven't chosen their own. Your own theme is in My Profile. Auto follows each person's device. To use a skin of your own here, make it in <a href="/profile" onClick={follow("/profile", go)}>My Profile</a> and share it with everyone.</p>
+      <p className="muted">Used on the sign-in page, and for people who haven't chosen their own. Your own theme is in My Profile. Auto follows each person's device. To use a skin of your own here, make it in <a href="/profile/theme" onClick={follow("/profile/theme", go)}>My Profile</a> and share it with everyone.</p>
       <AppearancePicker legend="Default theme" value={status.appearance} onChange={pick} />
       <p role="status">{state?.saving ? <><span className="spinner" aria-hidden="true" />Saving.</> : state && !state.error && "Saved."}</p>
       {state?.error && <Problem>{state.error}</Problem>}

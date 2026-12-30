@@ -520,11 +520,7 @@ func clip(s string, n int) string {
 	if n <= 0 || len(s) <= n {
 		return s
 	}
-	for len(s) > n {
-		r := []rune(s)
-		s = string(r[:len(r)-1])
-	}
-	return strings.TrimRight(s, " .")
+	return strings.TrimRight(files.Cut(s, n), " .")
 }
 
 func tidy(s string) string {

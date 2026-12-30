@@ -24,7 +24,12 @@ var message = adapter.Message{Title: "Sintel <is> ready", Text: "Go & watch", Li
 func open(t *testing.T, typ string, v adapter.Values) adapter.NotifierService {
 	t.Helper()
 	reg := adapter.NewRegistry()
-	Register(reg)
+	Own(reg)
+	return with(t, reg, typ, v).(adapter.NotifierService)
+}
+
+func with(t *testing.T, reg *adapter.Registry, typ string, v adapter.Values) adapter.Service {
+	t.Helper()
 	d, ok := reg.Get(typ)
 	if !ok {
 		t.Fatal("no", typ)
@@ -37,7 +42,13 @@ func open(t *testing.T, typ string, v adapter.Values) adapter.NotifierService {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return s.(adapter.NotifierService)
+	return s
+}
+
+func mailbox(t *testing.T, v adapter.Values) *email {
+	reg := adapter.NewRegistry()
+	Register(reg)
+	return with(t, reg, "email", v).(*email)
 }
 
 func TestChannels(t *testing.T) {
@@ -194,7 +205,7 @@ func TestEmail(t *testing.T) {
 	roots.AddCert(web.Certificate())
 	for _, c := range []struct{ security, ways, want string }{{"starttls", "PLAIN LOGIN", "auth |sam|pw"}, {"tls", "LOGIN", "login sam|pw"}} {
 		port, got := post(t, conf, c.security == "tls", c.ways)
-		s := open(t, "email", adapter.Values{"host": "127.0.0.1", "port": port, "security": c.security, "username": "sam", "password": "pw", "from": "Cachearr <c@example.com>", "to": "a@example.com, b@example.com"}).(*email)
+		s := mailbox(t, adapter.Values{"host": "127.0.0.1", "port": port, "security": c.security, "username": "sam", "password": "pw", "from": "Cachearr <c@example.com>"})
 		if h := s.Check(t.Context()); h.State != adapter.Failed {
 			t.Error("trusted an unknown certificate")
 		}
@@ -204,7 +215,7 @@ func TestEmail(t *testing.T) {
 		}
 		m := message
 		m.Title = "Amélie\r\nBcc: x@example.com"
-		if err := s.Send(t.Context(), m); err != nil {
+		if err := s.SendTo(t.Context(), "a@example.com, b@example.com", m); err != nil {
 			t.Fatal(err)
 		}
 		letter := <-got
@@ -227,8 +238,8 @@ func TestEmail(t *testing.T) {
 		}
 	}
 	port, _ := post(t, nil, false, "PLAIN")
-	s := open(t, "email", adapter.Values{"host": "127.0.0.1", "port": port, "from": "c@example.com"}).(*email)
-	if h := s.Check(t.Context()); h.State != adapter.Failed || s.Shared() { // never falls back to no encryption
+	s := mailbox(t, adapter.Values{"host": "127.0.0.1", "port": port, "from": "c@example.com"})
+	if h := s.Check(t.Context()); h.State != adapter.Failed { // never falls back to no encryption
 		t.Error(h)
 	}
 	if b, _ := json.Marshal(h(s, t)); strings.Contains(string(b), port) {
@@ -293,5 +304,33 @@ func TestWebhookTrouble(t *testing.T) {
 	srv.Close()
 	if err := s.Send(t.Context(), message); err == nil || err.Error() != "Couldn't reach the webhook." {
 		t.Error(err)
+	}
+}
+
+func TestServerAndAddresses(t *testing.T) {
+	page := `{"healthy":true}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/health" {
+			t.Error(r.URL.Path)
+		}
+		io.WriteString(w, page)
+	}))
+	defer srv.Close()
+	reg := adapter.NewRegistry()
+	Register(reg)
+	s := with(t, reg, "ntfy", adapter.Values{"url": srv.URL})
+	if h := s.Check(t.Context()); h.State != adapter.OK {
+		t.Error(h)
+	}
+	page = "<html>"
+	if h := s.Check(t.Context()); h.State != adapter.Failed {
+		t.Error(h)
+	}
+	own := adapter.NewRegistry()
+	Own(own)
+	for to, want := range map[string]adapter.State{"a@example.com, Bo <b@example.com>": adapter.OK, "a@example.com, bo": adapter.Failed} {
+		if h := with(t, own, "addresses", adapter.Values{"to": to}).Check(t.Context()); h.State != want {
+			t.Error(to, h)
+		}
 	}
 }

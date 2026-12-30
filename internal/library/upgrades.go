@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -267,6 +268,7 @@ type better struct {
 	season   int
 	next     int64
 	misses   int
+	won      bool // something better was linked
 	files    int
 	old      bool // past the cut-off, so it stays as it is
 }
@@ -350,6 +352,7 @@ func (s *Service) laterUpgrade(ctx context.Context, x *better, wait time.Duratio
 // upgradeRound looks for something better for the titles that have waited longest.
 func (s *Service) upgradeRound(ctx context.Context) error {
 	if !s.improving.TryLock() {
+		jobs.Quiet(ctx)
 		return nil
 	}
 	defer s.improving.Unlock()
@@ -360,15 +363,18 @@ func (s *Service) upgradeRound(ctx context.Context) error {
 	}
 	set, err := s.healthSettings(ctx)
 	if err != nil || set.Upgrades != "on" {
+		jobs.Say(ctx, "Turned off")
 		return err
 	}
 	var b brake
 	if err := s.saved(ctx, "brake", &b); err != nil || b.On {
+		jobs.Say(ctx, whilePaused)
 		return err
 	}
 	list, err := s.improvables(ctx)
 	list = upgradable(list)
 	if err != nil || len(list) == 0 || list[0].next > s.Now().Unix() {
+		jobs.Say(ctx, nothingDue)
 		return err
 	}
 	if _, err := s.nowPlaying(ctx); err != nil { // the page says so. Nobody plays backups, so those go on
@@ -376,7 +382,7 @@ func (s *Service) upgradeRound(ctx context.Context) error {
 	}
 	defer s.hub.Publish(HealthTopic)
 	defer s.improve("")
-	turns := 0
+	turns, won := 0, 0
 	for _, x := range list {
 		if turns == upgradesTurn || x.next > s.Now().Unix() || ctx.Err() != nil {
 			break
@@ -393,6 +399,17 @@ func (s *Service) upgradeRound(ctx context.Context) error {
 		if err := s.upgrade(ctx, x); err != nil && !errors.Is(err, ErrNotFound) {
 			return err
 		}
+		if x.won {
+			won++
+		}
+	}
+	switch {
+	case turns == 0:
+		jobs.Say(ctx, nothingDue)
+	case won == 0:
+		jobs.Say(ctx, plural(turns, "title")+" searched, nothing better")
+	default:
+		jobs.Say(ctx, plural(turns, "title")+" searched, something better for "+strconv.Itoa(won))
 	}
 	return nil
 }
@@ -442,6 +459,7 @@ func (s *Service) upgrade(ctx context.Context, x *better) error {
 		return err
 	}
 	if after > before {
+		x.won = true
 		return s.laterUpgrade(ctx, x, 24*time.Hour, 0)
 	}
 	// Soon after a release something better often follows. Later on that gets rare.

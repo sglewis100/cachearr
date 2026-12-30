@@ -50,12 +50,8 @@ func (c *chat) put(to string, m adapter.Message) error {
 	return nil
 }
 
-type post struct {
-	chat
-	to string
-}
+type post struct{ chat }
 
-func (p *post) Shared() bool                                                  { return p.to != "" }
 func (p *post) SendTo(ctx context.Context, a string, m adapter.Message) error { return p.put(a, m) }
 
 // own is someone's own service. What it was opened with shows in who it sends to.
@@ -96,18 +92,26 @@ func setup(t *testing.T) *rig {
 	}
 	r := &rig{t: t, chat: &box{}, mail: &box{}, own: &box{}, now: time.Now().Truncate(time.Second)}
 	reg := adapter.NewRegistry()
-	reg.Register(adapter.Definition{Kind: adapter.Notifier, Type: "chat", Name: "Chat", New: func(adapter.Values) (adapter.Service, error) { return &chat{r.chat}, nil }})
-	reg.Register(adapter.Definition{Kind: adapter.Notifier, Type: "email", Name: "Email", Fields: []adapter.Field{{Key: "to", Type: adapter.Text}}, New: func(v adapter.Values) (adapter.Service, error) { return &post{chat{r.mail}, v["to"]}, nil }})
+	reg.Register(adapter.Definition{Kind: adapter.Notifier, Type: "email", Name: "Email", New: func(adapter.Values) (adapter.Service, error) { return &post{chat{r.mail}}, nil }})
+	reg.Register(adapter.Definition{Kind: adapter.Notifier, Type: "ntfy", Name: "Ntfy", Fields: []adapter.Field{{Key: "url", Label: "Address", Type: adapter.URL, Required: true}}, New: func(adapter.Values) (adapter.Service, error) { return &chat{r.chat}, nil }})
+	mine := adapter.NewRegistry()
 	for typ, fields := range map[string][]adapter.Field{
-		"ntfy":    {{Key: "url", Label: "Address", Type: adapter.URL, Required: true, Default: publicNtfy}, {Key: "topic", Label: "Topic", Type: adapter.Secret, Required: true}},
-		"webhook": {{Key: "webhook", Label: "Address", Type: adapter.Secret, Required: true}},
+		"ntfy":      {{Key: "url", Label: "Address", Type: adapter.URL, Required: true, Default: publicNtfy}, {Key: "topic", Label: "Topic", Type: adapter.Secret, Required: true}},
+		"webhook":   {{Key: "webhook", Label: "Address", Type: adapter.Secret, Address: true, Required: true}, {Key: "authorization", Type: adapter.Secret}},
+		"apprise":   {{Key: "url", Label: "Address", Type: adapter.URL, Required: true}, {Key: "key", Type: adapter.Secret, Required: true}},
+		"addresses": {{Key: "to", Label: "Send to", Type: adapter.Text, Required: true}},
 	} {
-		reg.Register(adapter.Definition{Kind: adapter.Notifier, Type: typ, Name: strings.ToUpper(typ[:1]) + typ[1:], Fields: fields, New: func(v adapter.Values) (adapter.Service, error) { return &own{r.own, typ, v}, nil }})
+		mine.Register(adapter.Definition{Kind: adapter.Notifier, Type: typ, Name: strings.ToUpper(typ[:1]) + typ[1:], Fields: fields, New: func(v adapter.Values) (adapter.Service, error) {
+			if typ == "webhook" {
+				return &chat{r.chat}, nil
+			}
+			return &own{r.own, typ, v}, nil
+		}})
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	hub := live.New()
 	r.conn = integrations.New(d, k, reg, jobs.New(d, log), hub)
-	r.Service = New(d, k, reg, r.conn, auth.New(d, k), hub, log)
+	r.Service = New(d, k, mine, r.conn, auth.New(d, k), hub, log)
 	r.Service.Now = func() time.Time { return r.now }
 	return r
 }
@@ -125,6 +129,22 @@ func (r *rig) add(typ string) string {
 	return i.ID
 }
 
+// boss is an admin with a webhook that gets everybody's news.
+func (r *rig) boss() (*auth.User, string) {
+	u, err := r.users.Setup(r.t.Context(), "boss", "long enough pass")
+	r.must(err)
+	u.Permissions = []auth.Permission{auth.ViewLibrary, auth.ManageLibrary, auth.ManageIntegrations, auth.ApproveRequests}
+	o := usual(shared)
+	return u, r.way(u, "", WayInput{Type: "webhook", Values: adapter.Values{"webhook": "http://x"}, Options: &o})
+}
+
+func (r *rig) way(u *auth.User, id string, in WayInput) string {
+	r.t.Helper()
+	id, err := r.SaveWay(r.t.Context(), u, id, in)
+	r.must(err)
+	return id
+}
+
 func (r *rig) event(ref, actor, action, subject, detail string) {
 	r.must(events.AddFor(r.t.Context(), r.db, ref, actor, action, subject, detail))
 }
@@ -138,7 +158,7 @@ func (r *rig) after(d time.Duration) {
 
 func TestGrouping(t *testing.T) {
 	r := setup(t)
-	id := r.add("chat")
+	boss, id := r.boss()
 	r.must(r.SaveAddress(t.Context(), "admin", "https://c.example/"))
 	r.after(time.Hour)
 	if got := r.chat.take(); len(got) != 0 {
@@ -176,9 +196,9 @@ func TestGrouping(t *testing.T) {
 	r.chat.fail = true
 	r.event("", events.System, "health.paused", "", "9 of 10 files failed within an hour.")
 	r.after(3 * time.Minute)
-	p, err := r.Channels(t.Context())
+	p, err := r.Mine(t.Context(), boss)
 	r.must(err)
-	if c := p.Channels[0]; c.Trouble != "It's down." || c.Waiting != 1 {
+	if c := p.Ways[0]; c.Trouble != "It's down." || c.Waiting != 1 {
 		t.Fatalf("%+v", c)
 	}
 	r.chat.fail = false
@@ -190,7 +210,7 @@ func TestGrouping(t *testing.T) {
 	if got := r.chat.take(); len(got) != 0 {
 		t.Error("sent twice")
 	}
-	r.must(r.Test(t.Context(), id))
+	r.must(r.TestMine(t.Context(), boss, id))
 	if got := r.chat.take(); len(got) != 1 || got[0].Link != "https://c.example/" {
 		t.Errorf("%+v", got)
 	}
@@ -231,11 +251,11 @@ func TestTimes(t *testing.T) {
 
 func TestQuietAndDigest(t *testing.T) {
 	r := setup(t)
-	id := r.add("chat")
+	boss, id := r.boss()
 	r.now = time.Date(r.now.Year(), r.now.Month(), r.now.Day(), 12, 0, 0, 0, r.now.Location())
 	o := usual(shared)
 	o.Digest, o.At = true, "18:00"
-	r.must(r.SaveChannel(t.Context(), "admin", id, o))
+	r.way(boss, id, WayInput{Options: &o})
 	r.event("M1", events.System, "movie.linked", "Sintel", "")
 	r.event("M2", events.System, "movie.linked", "Big Buck Bunny", "")
 	r.must(r.Round(t.Context()))
@@ -251,19 +271,19 @@ func TestQuietAndDigest(t *testing.T) {
 	r.event("M1", events.System, "movie.linked", "Sintel", "")
 	r.must(r.Round(t.Context()))
 	o.Events = []string{"requested"}
-	r.must(r.SaveChannel(t.Context(), "admin", id, o))
+	r.way(boss, id, WayInput{Options: &o})
 	r.after(48 * time.Hour)
 	if got := r.chat.take(); len(got) != 0 {
 		t.Fatalf("%+v", got)
 	}
-	if r.SaveChannel(t.Context(), "admin", "nope", o) == nil {
+	if _, err := r.SaveWay(t.Context(), boss, "nope", WayInput{Options: &o}); err == nil {
 		t.Error("saved for a service that doesn't exist")
 	}
 }
 
 func TestPeople(t *testing.T) {
 	r := setup(t)
-	r.add("email") // with no shared address, so it only writes to people
+	r.add("email") // it writes to people at their own address
 	ctx := t.Context()
 	admin, err := r.users.Setup(ctx, "boss", "long enough pass")
 	r.must(err)
@@ -318,10 +338,10 @@ func TestPeople(t *testing.T) {
 			o := usual(nil)
 			x.Permissions = []auth.Permission{auth.ViewLibrary, auth.CreateRequests}
 			o.Events = []string{"service_down", "requested", "mine_ready"}
-			r.must(r.SaveMine(ctx, &x, o))
+			r.way(&x, email, WayInput{Options: &o})
 			m, err := r.Mine(ctx, &x)
 			r.must(err)
-			if !slices.Equal(m.Options.Events, []string{"mine_ready"}) || !m.Available {
+			if !slices.Equal(m.Email.Options.Events, []string{"mine_ready"}) || !m.Available {
 				t.Errorf("%+v", m)
 			}
 			r.must(r.TestMine(ctx, &x, email))
@@ -351,15 +371,17 @@ func TestOwnServices(t *testing.T) {
 	r.must(err)
 	u := kim
 	u.Permissions = []auth.Permission{auth.ViewLibrary, auth.CreateRequests}
+	id := ""
 	refused := func(typ string, v adapter.Values, why string) {
 		t.Helper()
-		if err := r.SaveWay(ctx, u, typ, WayInput{Values: v}); err == nil || !strings.Contains(err.Error(), why) {
+		if _, err := r.SaveWay(ctx, u, id, WayInput{Type: typ, Values: v}); err == nil || !strings.Contains(err.Error(), why) {
 			t.Errorf("%s: %v", typ, err)
 		}
 	}
 	// Nothing that reaches an address of someone's own choosing.
 	refused("webhook", adapter.Values{"webhook": "http://192.168.1.1"}, "can't be used")
 	refused("apprise", adapter.Values{"token": "x"}, "can't be used")
+	refused("addresses", adapter.Values{"to": "all@example.com"}, "can't be used")
 	refused("ntfy", adapter.Values{"topic": "x", "url": "http://192.168.1.1"}, "need attention")
 	refused("ntfy", adapter.Values{"topic": "x", "server": "elsewhere"}, "")
 	refused("ntfy", adapter.Values{"topic": "bad"}, "doesn't allow this topic")
@@ -377,7 +399,7 @@ func TestOwnServices(t *testing.T) {
 		slices.Sort(out)
 		return
 	}
-	r.must(r.SaveWay(ctx, u, "ntfy", WayInput{Values: adapter.Values{"topic": "mine"}}))
+	id = r.way(u, "", WayInput{Type: "ntfy", Values: adapter.Values{"topic": "mine"}})
 	ask("A")
 	if got := to(); !slices.Equal(got, []string{"ntfy|" + publicNtfy + "||mine"}) {
 		t.Fatalf("%q", got)
@@ -387,17 +409,16 @@ func TestOwnServices(t *testing.T) {
 	}
 
 	// A person can use the server an admin connected, without ever seeing its address.
-	own := r.connect("ntfy", adapter.Values{"url": "http://ntfy", "topic": "all"})
-	r.must(r.SaveChannel(ctx, "boss", own, Options{From: "22:00", To: "07:00", At: "09:00"})) // so only personal messages are counted below
-	refused("ntfy", adapter.Values{"server": own}, "need attention")                          // the saved topic doesn't move to another server
-	r.must(r.SaveWay(ctx, u, "ntfy", WayInput{Values: adapter.Values{"server": own, "topic": "kim"}}))
+	own := r.connect("ntfy", adapter.Values{"url": "http://ntfy"})
+	refused("ntfy", adapter.Values{"server": own}, "need attention") // the saved topic doesn't move to another server
+	r.way(u, id, WayInput{Values: adapter.Values{"server": own, "topic": "kim"}})
 	on, off := true, false
-	r.must(r.SaveWay(ctx, u, "ntfy", WayInput{Enabled: &off}))
+	r.way(u, id, WayInput{Enabled: &off})
 	ask("BB")
 	if got := to(); len(got) != 0 {
 		t.Errorf("sent while off: %q", got)
 	}
-	r.must(r.SaveWay(ctx, u, "ntfy", WayInput{Enabled: &on}))
+	r.way(u, id, WayInput{Enabled: &on})
 	ask("CCC")
 	if got := to(); !slices.Equal(got, []string{"ntfy|http://ntfy||kim"}) {
 		t.Fatalf("%q", got)
@@ -407,7 +428,7 @@ func TestOwnServices(t *testing.T) {
 	if b, _ := json.Marshal(m); strings.Contains(string(b), "http://ntfy") || strings.Contains(string(b), `"kim"`) {
 		t.Errorf("a key got out: %s", b)
 	}
-	if len(m.Ways) != 1 || !m.Ways[0].Enabled || !slices.Equal(m.Ways[0].SecretsSet, []string{"topic"}) || m.Ways[0].SentAt == 0 {
+	if len(m.Ways) != 1 || m.Ways[0].Name != "Ntfy" || !m.Ways[0].Enabled || !slices.Equal(m.Ways[0].SecretsSet, []string{"topic"}) || m.Ways[0].SentAt == 0 {
 		t.Errorf("%+v", m.Ways)
 	}
 
@@ -420,14 +441,32 @@ func TestOwnServices(t *testing.T) {
 		t.Errorf("%q %+v", got, m.Ways[0])
 	}
 	refused("ntfy", adapter.Values{"server": own}, "need attention") // the topic it had was for the other server
-	r.must(r.SaveWay(ctx, u, "ntfy", WayInput{Values: adapter.Values{"server": own, "topic": "again"}}))
+	r.way(u, id, WayInput{Values: adapter.Values{"server": own, "topic": "again"}})
 	r.after(2 * time.Hour)
 	r.after(time.Minute)
 	if got := to(); !slices.Equal(got, []string{"ntfy|" + publicNtfy + "||again"}) { // it waited
 		t.Errorf("%q", got)
 	}
-	if err := r.TestMine(ctx, u, "ntfy"); err != nil || len(to()) != 1 {
+	if err := r.TestMine(ctx, u, id); err != nil || len(to()) != 1 {
 		t.Error(err)
+	}
+
+	// A second topic, with news of its own.
+	name, none := " Family  phone ", Options{Events: []string{}, From: "22:00", To: "07:00", At: "09:00"}
+	r.way(u, "", WayInput{Type: "ntfy", Name: &name, Values: adapter.Values{"topic": "family"}})
+	r.way(u, id, WayInput{Options: &none})
+	ask("EEEEE")
+	if got := to(); !slices.Equal(got, []string{"ntfy|" + publicNtfy + "||family"}) {
+		t.Errorf("%q", got)
+	}
+	m, err = r.Mine(ctx, u)
+	r.must(err)
+	if len(m.Ways) != 2 || m.Ways[1].Name != "Family phone" || len(m.Ways[0].Options.Events) != 0 {
+		t.Errorf("%+v", m.Ways)
+	}
+	r.must(r.RemoveWay(ctx, u, id))
+	if _, err := r.SaveWay(ctx, &auth.User{ID: "someone else"}, m.Ways[1].ID, WayInput{}); err == nil {
+		t.Error("changed another person's service")
 	}
 }
 
@@ -443,7 +482,10 @@ func TestInboxWaits(t *testing.T) {
 	r.must(err)
 	fay.Permissions = []auth.Permission{auth.ViewLibrary}
 	boss.Permissions = []auth.Permission{auth.ViewLibrary, auth.ManageIntegrations}
-	r.connect("ntfy", adapter.Values{"url": "http://ntfy", "topic": "house"})
+	all := usual(shared)
+	r.way(boss, "", WayInput{Type: "webhook", Values: adapter.Values{"webhook": "http://x"}, Options: &all})
+	phone := "Family phone"
+	hers := r.way(fay, "", WayInput{Type: "ntfy", Name: &phone, Values: adapter.Values{"topic": "fay"}})
 	r.event("M1", events.System, "movie.linked", "Sintel", "x")
 	r.must(r.Round(ctx))
 	look := func(u *auth.User) []Wait {
@@ -460,11 +502,11 @@ func TestInboxWaits(t *testing.T) {
 		t.Errorf("%+v, want %d", w, due)
 	}
 	if w := look(fay); len(w) != 0 {
-		t.Errorf("fay sees shared services: %+v", w)
+		t.Errorf("fay sees what the boss gets: %+v", w)
 	}
-	_, err = r.db.Exec("UPDATE notices SET user_id=?,way='ntfy',integration_id=NULL", fay.ID)
+	_, err = r.db.Exec("UPDATE notices SET user_id=?,way=?", fay.ID, hers)
 	r.must(err)
-	if w := look(fay); len(w) != 1 || w[0].Name != "your Ntfy" {
+	if w := look(fay); len(w) != 1 || w[0].Name != "Family phone" {
 		t.Errorf("%+v", w)
 	}
 	if w := look(boss); len(w) != 0 {
@@ -484,7 +526,8 @@ func TestInbox(t *testing.T) {
 	sam.Permissions = []auth.Permission{auth.ViewLibrary, auth.CreateRequests}
 	boss.Permissions = append([]auth.Permission{auth.ManageLibrary, auth.ManageIntegrations, auth.ApproveRequests}, sam.Permissions...)
 	// Everything is listed, even with nothing connected and nothing chosen.
-	r.must(r.SaveMine(ctx, sam, usual(nil)))
+	o := usual(nil)
+	r.way(sam, email, WayInput{Options: &o})
 	_, err = r.db.Exec("INSERT INTO requests(id,user_id,kind,tmdb_id,title,year,poster,get,status,title_id,created_at) VALUES('R',?,'movie',1,'Sintel',2010,'','','approved','M1',1)", sam.ID)
 	r.must(err)
 	r.event("M1", events.System, "movie.linked", "Sintel", "x")
@@ -610,4 +653,84 @@ func TestNamesWhoDidIt(t *testing.T) {
 	if m.Text != "• Elf is ready, added by Sam\n• Up is ready" {
 		t.Errorf("%q", m.Text)
 	}
+}
+
+// What sent the same news for everybody becomes an admin's own, and works as before.
+func TestAdopt(t *testing.T) {
+	r := setup(t)
+	ctx := t.Context()
+	boss, err := r.users.Setup(ctx, "boss", "long enough pass")
+	r.must(err)
+	boss.Permissions = []auth.Permission{auth.ViewLibrary, auth.ManageLibrary, auth.ManageIntegrations, auth.ManageSystem}
+	old := func(id, typ, settings, secrets string) {
+		_, err := r.db.Exec("INSERT INTO integrations(id,kind,type,name,settings,secrets,created_at) VALUES(?,'notifier',?,?,?,?,1)", id, typ, "Old "+id, settings, r.box.Seal([]byte(secrets), id))
+		r.must(err)
+	}
+	old("W", "webhook", "{}", `{"webhook":"http://x","authorization":"k"}`)
+	old("P", "ntfy", `{"url":"https://ntfy.sh"}`, `{"topic":"public"}`)
+	old("N", "ntfy", `{"url":"http://ntfy"}`, `{"topic":"house","token":"t"}`)
+	old("E", "email", `{"to":"a@example.com, b@example.com","host":"mail"}`, `{"password":"p"}`)
+	_, err = r.db.Exec("INSERT INTO channels(integration_id,options) VALUES('N','{\"events\":[\"paused\"],\"from\":\"22:00\",\"to\":\"07:00\",\"at\":\"09:00\"}')")
+	r.must(err)
+	_, err = r.db.Exec("INSERT INTO notices(integration_id,kind,title,text,link,at,send_at) VALUES('W','ready','Waited','','/',1,1)")
+	r.must(err)
+	r.must(r.Adopt(ctx))
+	r.must(r.Adopt(ctx)) // the second time there's nothing to do
+	m, err := r.Mine(ctx, boss)
+	r.must(err)
+	if len(m.Ways) != 4 || m.Ways[3].Name != "Old W" || m.Ways[3].Waiting != 1 || len(m.Ways[3].Options.Events) < 3 || !slices.Equal(m.Ways[1].Options.Events, []string{"paused"}) || m.Ways[1].Settings["server"] != "N" {
+		t.Fatalf("%+v", m.Ways)
+	}
+	left, err := r.conn.List(ctx)
+	r.must(err)
+	if len(left) != 2 || left[0].Settings["to"] != "" || left[1].Settings["to"] != "" {
+		t.Errorf("%+v", left)
+	}
+	_, err = r.db.Exec("DELETE FROM notices")
+	r.must(err)
+	r.event("", events.System, "health.paused", "", "9 of 10 files failed within an hour.")
+	r.after(3 * time.Minute)
+	if got := r.chat.take(); len(got) != 1 {
+		t.Errorf("webhook: %+v", got)
+	}
+	if got := r.mail.take(); len(got) != 1 || got[0].to != "a@example.com, b@example.com" {
+		t.Errorf("mail: %+v", got)
+	}
+	var to []string
+	for _, x := range r.own.take() {
+		to = append(to, x.to)
+	}
+	slices.Sort(to)
+	if !slices.Equal(to, []string{"ntfy|http://ntfy|t|house", "ntfy|https://ntfy.sh||public"}) {
+		t.Errorf("%q", to)
+	}
+}
+
+// Someone whose role shrinks doesn't get what was still waiting for them.
+func TestRoleAtSending(t *testing.T) {
+	r := setup(t)
+	ctx := t.Context()
+	boss, err := r.users.Setup(ctx, "boss", "long enough pass")
+	r.must(err)
+	kim, err := r.users.Create(ctx, "boss", "kim", "long enough pass", "admin", auth.Details{})
+	r.must(err)
+	kim.Permissions = []auth.Permission{auth.ViewLibrary, auth.ManageLibrary, auth.ManageIntegrations}
+	o := usual(shared)
+	o.Events = []string{"ready", "service_down"}
+	r.way(kim, "", WayInput{Type: "ntfy", Values: adapter.Values{"topic": "kim"}, Options: &o})
+	r.way(kim, "", WayInput{Type: "webhook", Values: adapter.Values{"webhook": "http://x"}, Options: &o})
+	r.event("S1", events.System, "show.linked", "Open Show", "S01E01: secret.release")
+	r.event("", events.System, "integration.health_error", "Decypharr", "Couldn't reach Decypharr.")
+	r.must(r.Round(ctx))
+	_, err = r.db.Exec("UPDATE users SET role_id='limited' WHERE id=?", kim.ID)
+	r.must(err)
+	r.after(3 * time.Minute)
+	got := r.own.take()
+	if len(got) != 1 || !strings.Contains(got[0].Title, "Open Show") || strings.Contains(got[0].Text, "secret") || strings.Contains(got[0].Text, "Decypharr") {
+		t.Errorf("%+v", got)
+	}
+	if got := r.chat.take(); len(got) != 0 {
+		t.Errorf("the webhook still works: %+v", got)
+	}
+	_ = boss
 }

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { actor, outcome, tally, upcoming, pace, clock, language, lengthNote, listed, counts, brightness, requestState, words, activityKind, activityKinds, actionsOf, searchWords, around, news } from "./words";
+import { actor, outcome, tally, upcoming, pace, clock, language, lengthNote, listed, counts, brightness, requestState, words, activityKind, activityKinds, actionsOf, searchWords, around, news, length, soon, when } from "./words";
 
 const some = (n: number, season: number, status: string, airAt = 1) => Array.from({ length: n }, () => ({ season, status, airAt }));
 
@@ -106,4 +106,12 @@ test("what a metadata refresh brought", () => {
   expect(news({ changed: false, added: 0, updated: 0 })).toBe("Nothing had changed.");
   expect(news({ changed: true, added: 0, updated: 0 })).toBe("The details were updated.");
   expect(news({ changed: true, added: 1, updated: 2 })).toBe("1 new episode, 2 episodes updated.");
+});
+
+test("says when a task ran and when it runs next", () => {
+  const now = new Date(2026, 11, 30, 9, 5), at = (h: number, m: number, d = 30) => new Date(2026, 11, d, h, m).getTime() / 1000;
+  const text = (s: string) => s.replace(/\u202f/g, " ");
+  expect([length(300), length(60), length(3600), length(21600)]).toEqual(["5 minutes", "1 minute", "1 hour", "6 hours"]);
+  expect([when(at(8, 59), now), when(at(3, 0, 29), now)].map(text)).toEqual(["8:59 AM", "Dec 29, 3:00 AM"]);
+  expect([soon(at(9, 5), now), soon(at(9, 6), now), soon(at(9, 15), now), soon(at(14, 44), now), soon(at(3, 0, 31), now)].map(text)).toEqual(["any moment", "in 1 minute", "in 10 minutes", "at 2:44 PM", "tomorrow, 3:00 AM"]);
 });

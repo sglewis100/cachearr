@@ -279,12 +279,12 @@ func TestShowRenews(t *testing.T) {
 	h.db.Exec("INSERT INTO episodes(show_id,season,number,title,overview,aired,air_at,runtime,wanted) VALUES(?,1,9,'Gone','','',0,0,1)", d.ID)
 	h.db.Exec("UPDATE episodes SET title='Old', wanted=0 WHERE season=1 AND number=1")
 	h.db.Exec("DELETE FROM episodes WHERE season=2 AND number=3")
-	h.refreshShows(t.Context())
+	h.refreshShows(t.Context(), false)
 	if d = h.see(d.ID); len(d.season(1).Episodes) != 5 {
 		t.Error("renewed too early")
 	}
 	h.Now = func() time.Time { return time.Now().Add(13 * time.Hour) }
-	if err := h.refreshShows(t.Context()); err != nil {
+	if err := h.refreshShows(t.Context(), false); err != nil {
 		t.Fatal(err)
 	}
 	d = h.see(d.ID)

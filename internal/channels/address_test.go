@@ -9,7 +9,7 @@ import (
 // A saved Authorization header must not follow a webhook to a new address.
 func TestWebhookAddressDecidesWhereSecretsGo(t *testing.T) {
 	r := adapter.NewRegistry()
-	Register(r)
+	Own(r)
 	for _, d := range r.List() {
 		if d.Type != "webhook" {
 			continue

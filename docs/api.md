@@ -349,6 +349,13 @@ Looks at the files of a release. Some have to be added to the debrid account for
 | --- | --- | --- |
 | `key` | number | The release's key in the search. |
 
+**`POST /api/movies/{id}/find/{find}/times`**\
+Reads how long the files of the opened release run. That adds the release to the debrid account if it isn't there yet. In a big pack, the first time reads some of the files and the next time the rest. *Needs a read and write key.* Gives: the search. Follow it as above until times in opened is no longer reading. Each file then has its seconds.
+
+| In the body | Type | |
+| --- | --- | --- |
+| `key` | number | The opened release's key. |
+
 **`POST /api/movies/{id}/find/{find}/use`**\
 Links files of the opened release. *Needs a read and write key.* Gives: the search. Follow it as above until done says how it went.
 
@@ -377,6 +384,15 @@ Looks at the files of a release. Some have to be added to the debrid account for
 | In the body | Type | |
 | --- | --- | --- |
 | `key` | number | The release's key in the search. |
+| `season` | number | Optional. In a big pack, the season whose running times are read first. |
+
+**`POST /api/shows/{id}/find/{find}/times`**\
+Reads how long the files of the opened release run. That adds the release to the debrid account if it isn't there yet. In a big pack, the first time reads some of the files and the next time the rest. *Needs a read and write key.* Gives: the search. Follow it as above until times in opened is no longer reading. Each file then has its seconds.
+
+| In the body | Type | |
+| --- | --- | --- |
+| `key` | number | The opened release's key. |
+| `season` | number | Optional. The season to read first. |
 
 **`POST /api/shows/{id}/find/{find}/use`**\
 Links files of the opened release. *Needs a read and write key.* Gives: the search. Follow it as above until done says how it went.
@@ -542,7 +558,7 @@ A read-only key is the safe way to start: the AI can answer questions and can't 
 | `fix_file` | Read and write | Checks the file of a movie or an episode and replaces it if it's broken. Say it's wrong to replace one that plays but is the wrong video or a bad copy. |
 | `interactive_search` | Read and write | Asks every indexer and lists everything they have, so the person can choose. Nothing is linked. Next, use interactive_open with a release's number. |
 | `interactive_results` | Read only | The results of an interactive search again, or the next ones, or how it's getting on. |
-| `interactive_open` | Read and write | Shows the files of a release from an interactive search, and what Cachearr thinks each one is. A release may have to be added to the debrid account for that. |
+| `interactive_open` | Read and write | Shows the files of a release from an interactive search, and what Cachearr thinks each one is. A release may have to be added to the debrid account for that. How long the files run shows whether they hold what they say. |
 | `interactive_use` | Read and write | Links files of the release that interactive_open showed, in place of what's there. Tell the person which files go where, and let them agree first. |
 | `interactive_end` | Read and write | Ends an interactive search that's no longer needed. Otherwise it's forgotten after two hours. |
 | `change_title` | Read and write | Changes the quality profile of a movie or a show, and for a show whether it's followed, how many episodes it keeps and how they're numbered. Send only what should change. |

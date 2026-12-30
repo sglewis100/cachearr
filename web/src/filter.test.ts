@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { anyManaged, anyNews, asked, findManaged, findNews, type Managed, anyRelease, apply, extras, none, type Entry, has, inOrder, pick, providers, anyRequest, findRequests, waitingTitles } from "./filter";
+import { anyManaged, anyNews, asked, findManaged, findNews, type Managed, anyRelease, apply, extras, none, type Entry, has, inOrder, pick, providers, anyRequest, findRequests, justMe, waitingTitles } from "./filter";
 
 const entry = (title: string, x: Partial<Entry> = {}): Entry => ({ id: title, title, names: [], year: 2000, minutes: 100, genres: [], rating: "", votes: 0, status: "missing", added: 0, addedBy: "sam", ...x });
 const file = { service: "TorBox", resolution: 2160, hdr: true, size: 54e9, score: 95, manual: false };
@@ -78,6 +78,7 @@ test("finds requests, and lists each waiting title once", () => {
   expect([found({ state: "ready" }), found({ state: "declined" }), found({ text: "2010 up" })]).toEqual(["Upsam", "Sintelkim", "Upsam"]);
   expect(waitingTitles(list, "").map((x) => x.username + x.kind)).toEqual(["sammovie", "kimshow"]);
   expect(waitingTitles(list, "kim")).toHaveLength(2);
+  expect(findRequests([{ ...list[0]!, mine: true }, list[1]!], { ...anyRequest, who: justMe })).toHaveLength(1);
 });
 
 test("a show can have episodes in several states, and files of several kinds", () => {

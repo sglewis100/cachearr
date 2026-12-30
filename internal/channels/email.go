@@ -21,7 +21,7 @@ import (
 )
 
 func registerEmail(r *adapter.Registry) {
-	r.Register(adapter.Definition{Kind: adapter.Notifier, Type: "email", Name: "Email", Description: "Sends email through your mail provider. People can also get news about their own requests at their own address.",
+	r.Register(adapter.Definition{Kind: adapter.Notifier, Type: "email", Name: "Email", Description: "Sends email through your mail provider. Each person chooses what they get at their own address.",
 		Fields: []adapter.Field{
 			{Key: "host", Label: "Mail server", Type: adapter.Text, Required: true, Address: true, Help: "The outgoing (SMTP) server, such as smtp.example.com."},
 			{Key: "port", Label: "Port", Type: adapter.Number, Required: true, Address: true, Default: "587", Help: "Usually 587 for STARTTLS or 465 for TLS."},
@@ -29,7 +29,6 @@ func registerEmail(r *adapter.Registry) {
 			{Key: "username", Label: "Username", Type: adapter.Text, Help: "Leave empty if the server doesn't ask for one."},
 			{Key: "password", Label: "Password", Type: adapter.Secret, Help: "Gmail and some others need an app password here."},
 			{Key: "from", Label: "From", Type: adapter.Text, Required: true, Help: "The address messages come from."},
-			{Key: "to", Label: "Send everything to", Type: adapter.Text, Help: "Optional. Addresses separated by commas. They get the events chosen under What it sends."},
 		},
 		New: func(v adapter.Values) (adapter.Service, error) { return &email{v: v}, nil }})
 }
@@ -39,19 +38,12 @@ type email struct {
 	roots *tls.Config // for tests
 }
 
-func (e *email) Shared() bool { return strings.TrimSpace(e.v["to"]) != "" }
-
-func (e *email) addresses() (from *mail.Address, to []*mail.Address, h adapter.Health, bad bool) {
+func (e *email) from() (*mail.Address, adapter.Health, bool) {
 	from, err := mail.ParseAddress(e.v["from"])
 	if err != nil {
-		return nil, nil, remote.Failed("The From address isn't an email address.", "Enter a full address, such as cachearr@example.com."), true
+		return nil, remote.Failed("The From address isn't an email address.", "Enter a full address, such as cachearr@example.com."), true
 	}
-	if e.Shared() {
-		if to, err = mail.ParseAddressList(e.v["to"]); err != nil {
-			return nil, nil, remote.Failed("One of the addresses to send to isn't an email address.", "Separate addresses with commas."), true
-		}
-	}
-	return from, to, adapter.Health{}, false
+	return from, adapter.Health{}, false
 }
 
 type step struct {
@@ -144,7 +136,7 @@ func (a *signIn) Next(ask []byte, more bool) ([]byte, error) {
 }
 
 func (e *email) Check(ctx context.Context) adapter.Health {
-	_, to, h, bad := e.addresses()
+	_, h, bad := e.from()
 	if bad {
 		return h
 	}
@@ -154,27 +146,20 @@ func (e *email) Check(ctx context.Context) adapter.Health {
 	}
 	defer c.Close()
 	c.Quit()
-	return connected(adapter.Detail{Label: "Shared addresses", Value: fmt.Sprint(len(to))})
+	return connected()
 }
 
-func (e *email) Send(ctx context.Context, m adapter.Message) error {
-	from, to, h, bad := e.addresses()
+// SendTo writes to one address, or to several separated by commas.
+func (e *email) SendTo(ctx context.Context, list string, m adapter.Message) error {
+	from, h, bad := e.from()
 	if bad {
 		return &remote.Outage{Message: h.Message}
 	}
-	if len(to) == 0 {
-		return &remote.Outage{Message: "This service has no address of its own to send to. Add one under Send everything to."}
+	to, err := mail.ParseAddressList(list)
+	if err != nil {
+		return &remote.Outage{Message: "The address to send to isn't an email address."}
 	}
 	return e.send(ctx, from, to, m)
-}
-
-func (e *email) SendTo(ctx context.Context, address string, m adapter.Message) error {
-	from, _, h, bad := e.addresses()
-	to, err := mail.ParseAddress(address)
-	if bad || err != nil {
-		return &remote.Outage{Message: h.Message}
-	}
-	return e.send(ctx, from, []*mail.Address{to}, m)
 }
 
 func (e *email) send(ctx context.Context, from *mail.Address, to []*mail.Address, m adapter.Message) error {

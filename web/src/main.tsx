@@ -21,6 +21,7 @@ import { ApiGuide } from "./keys";
 import { Wanted } from "./wanted";
 import { Leaving, unsaved } from "./unsaved";
 import { Users } from "./users";
+import { Tasks } from "./tasks";
 
 startAppearance();
 
@@ -37,6 +38,7 @@ const pages = [
   { path: "/settings/services", name: "Services", need: "integrations.manage", within: "/settings" },
   { path: "/settings/users", name: "Users", need: "users.manage", within: "/settings" },
   { path: "/settings", name: "Settings", need: "system.manage" },
+  { path: "/tasks", name: "Tasks", need: "system.manage" },
   { path: "/activity", name: "Activity", need: "system.manage" },
   { path: "/profile/api", name: "API Guide", need: "", within: "/profile" },
   { path: "/profile", name: "My Profile", need: "" },
@@ -89,7 +91,7 @@ function App() {
   const go = (p: string) => guard(() => move(p));
   const allowed = pages.filter((p) => !p.need || me.permissions?.includes(p.need));
   const one = /^\/(movies|shows|settings\/users)\/[A-Z0-9]+$/.test(path); // the page of one title or person
-  const page = allowed.find((p) => p.path === path || ((one || p.path === "/settings" || p.path === "/settings/services") && path.startsWith(p.path + "/")));
+  const page = allowed.find((p) => p.path === path) ?? allowed.find((p) => (one || ["/settings", "/settings/services", "/profile"].includes(p.path)) && path.startsWith(p.path + "/"));
   if (path === "/wizard" && me.permissions?.includes("system.manage")) return <Wizard go={go} />;
   return <><Shell {...{ me, status, setMe, setStatus, go, guard, allowed, page, path, visit }} />{leaving && <Leaving onStay={() => setLeaving(undefined)} onLeave={() => { setLeaving(undefined); leaving(); }} />}</>;
 }
@@ -128,8 +130,9 @@ function Shell({ me, status, setMe, setStatus, go, guard, allowed, page, path, v
         {page?.path === "/settings" && <Settings path={path} status={status} onStatus={setStatus} go={go} />}
         {page?.path === "/settings/services" && <Services me={me} path={path} go={go} />}
         {page?.path === "/settings/users" && <Users me={me} path={path} go={go} />}
+        {page?.path === "/tasks" && <Tasks go={go} />}
         {page?.path === "/activity" && <Activity me={me} go={go} />}
-        {page?.path === "/profile" && <Personal me={me} status={status} onMe={setMe} go={go} />}
+        {page?.path === "/profile" && <Personal me={me} path={path} status={status} onMe={setMe} go={go} />}
       </main>
     </div>
   );

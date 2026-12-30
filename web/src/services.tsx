@@ -6,7 +6,7 @@ import { ConnectBazarr } from "./subtitles";
 import { guides } from "./guides";
 import { EpisodeOrderSetting, useOrder } from "./order";
 import { Instructions, ServerCheck } from "./instructions";
-import { Address, PageDefault, ChannelDialog, TestButton, type Channels } from "./notices";
+import { Address, PageDefault } from "./notices";
 import { AdapterField, Check, Confirm, Dialog, HealthNote, Input, moment, Problem, StatusMark, Tabs, useAction } from "./ui";
 
 // Several services of a kind can work side by side, unless there's only one to choose from.
@@ -21,9 +21,17 @@ const kinds: { kind: string; path: string; tab?: string; title: string; about: s
   { kind: "media_server", path: "/settings/services/media-servers", title: "Media Servers", about: "Told about each new title as soon as it's linked, and asked what's playing before a file is replaced.", add: "Add media server" },
   { kind: "subtitles", path: "/settings/services/subtitles", title: "Subtitles", about: "Finds subtitles for what's in your library.", add: "Add Bazarr", one: true },
   { kind: "storage", path: "/settings/services/storage", title: "Backup Storage", about: "Where copies of Cachearr's own data are kept. Each place has its own schedule under App Backups in Settings.", add: "Add backup storage" },
-  { kind: "notifier", path: "/settings/services/notifications", title: "Notifications", about: "Tell you or your group what happens. Each one can send different events.", add: "Add notification service" },
+  { kind: "notifier", path: "/settings/services/notifications", tab: "Notifications", title: "Servers for Notifications", about: "What people can get their news through. Each person chooses what they get, and how, in My Profile. ntfy.sh works without a server of your own.", add: "Add server" },
   { kind: "manager", path: "/settings/services/import", tab: "Import", title: "Sonarr and Radarr", about: "Where titles can be imported from. Choose them under Import in Settings. You can remove these when you've finished importing.", add: "Add Sonarr or Radarr" },
 ];
+
+// The page where a service of some kind is, also for those that share a page.
+export const pageOf = (kind: string) => kinds.find((k) => k.kind === kind || k.more?.some((m) => m.kind === kind))?.path ?? "/settings/services";
+
+const others: Record<string, string> = { "/files": "File Health", "/settings/naming": "Naming", "/settings/backups": "App Backups" };
+
+// What a page in the settings is called, for a link to it.
+export const pageName = (path: string) => { const k = kinds.find((x) => x.path === path); return k ? k.tab ?? k.title : others[path] ?? "Settings"; };
 
 const old = ["/settings/services/details", "/settings/services/scores"]; // where parts of Metadata used to be
 
@@ -34,8 +42,6 @@ export function Services({ me, path, go }: { me: User; path: string; go: (p: str
   const adapters = useApi<Adapter[]>("/api/adapters");
   const [open, setOpen] = useState<{ adapter: Adapter; saved?: Integration; start?: Start } | { pick: string }>();
   const [removing, setRemoving] = useState<Integration>();
-  const [choosing, setChoosing] = useState<Integration>();
-  const notices = useApi<Channels>("/api/notifications", "integrations notices");
   const act = useAction(), order = useOrder();
   const of = (kind: string) => list.data?.filter((i) => i.kind === kind) ?? [];
   const move = (kind: string, n: number, by: number) => act.run(async () => {
@@ -56,13 +62,11 @@ export function Services({ me, path, go }: { me: User; path: string; go: (p: str
         <StatusMark state={i.health.state} off={!i.enabled} />
       </div>
       {i.enabled && <HealthNote health={i.health} />}
-      {i.kind === "notifier" && notices.data && <Notices channel={notices.data.channels.find((c) => c.id === i.id)} on={i.enabled} />}
       <div className="service-foot">
         <span className="muted">{i.checkedAt ? `Checked ${moment(i.checkedAt)}` : ""}</span>
         <div className="buttons">
           {i.kind === "debrid" && all.length > 1 && <><button aria-label={`Move ${i.name} up`} disabled={n === 0 || act.busy} onClick={() => move(i.kind, n, -1)}>↑</button><button aria-label={`Move ${i.name} down`} disabled={n === all.length - 1 || act.busy} onClick={() => move(i.kind, n, 1)}>↓</button></>}
           {i.enabled && <button disabled={act.busy} onClick={() => act.run(async () => { await api("POST", `/api/integrations/${i.id}/check`); await list.reload(); })}>Check now</button>}
-          {i.kind === "notifier" && notices.data?.channels.find((c) => c.id === i.id)?.shared && <button aria-haspopup="dialog" onClick={() => setChoosing(i)}>What it sends</button>}
           <button disabled={!find(i.type)} onClick={() => setOpen({ adapter: find(i.type)!, saved: i })}>Edit</button>
           <button onClick={() => setRemoving(i)}>Remove</button>
         </div>
@@ -93,6 +97,7 @@ export function Services({ me, path, go }: { me: User; path: string; go: (p: str
           {k.kind === "manager" && of(k.kind).length > 0 && <button className="primary" onClick={() => go("/settings/import")}>Choose what to import</button>}
           {k.kind === "subtitles" && of(k.kind).length > 0 && <ConnectBazarr />}
           {k.kind === "media_server" && of(k.kind).length > 0 && <ServerCheck />}
+          {k.kind === "notifier" && <button onClick={() => go("/profile/notifications")}>Choose what you get</button>}
           {k.kind === "mount" && find("decypharr") && <MountUse saved={of("mount")} onOwn={(start) => setOpen({ adapter: find("decypharr")!, start })} />}
         </section>
       ))}
@@ -106,22 +111,8 @@ export function Services({ me, path, go }: { me: User; path: string; go: (p: str
         </Dialog>
       )}
       {open && "adapter" in open && <ServiceForm key={open.adapter.type} {...open} onClose={() => setOpen(undefined)} onSaved={() => { setOpen(undefined); void list.reload(); }} />}
-      {choosing && notices.data && <ChannelDialog id={choosing.id} name={choosing.name} page={notices.data} onClose={() => setChoosing(undefined)} onSaved={() => { setChoosing(undefined); void notices.reload(); }} />}
       {removing && <Confirm title={`Remove ${removing.name}?`} text={`Cachearr will stop using this service and delete its saved key. Nothing in the service itself changes.${removing.kind === "numbering" && order === "TheTVDB" ? " Your library follows TheTVDB's episode order, so your shows won't get new episodes in the right order without it. You can switch to TMDB first." : ""}`} action="Remove service"
         onConfirm={async () => { await api("DELETE", `/api/integrations/${removing.id}`); await list.reload(); }} onClose={() => setRemoving(undefined)} />}
-    </>
-  );
-}
-
-// How sending is going, and a way to try it.
-function Notices({ channel: c, on }: { channel?: Channels["channels"][number]; on: boolean }) {
-  if (!c) return null;
-  if (!c.shared) return <p className="muted">Only writes to people at their own address. To try it, send yourself a test from My Profile. To send to a shared address too, add one under Edit.</p>;
-  return (
-    <>
-      {c.trouble ? <div className="note error"><strong>The last message couldn't be sent.</strong><p>{c.trouble}{c.waiting > 0 && ` Cachearr tries again ${moment(c.nextAt)}.`}</p></div>
-        : (c.sentAt > 0 || c.waiting > 0) && <p className="muted">{c.sentAt > 0 && `Last message ${moment(c.sentAt)}. `}{c.waiting > 0 && `${c.waiting} waiting, to be sent ${moment(c.nextAt)}.`}</p>}
-      {on && <TestButton plain path={`/api/notifications/${c.id}/test`} />}
     </>
   );
 }

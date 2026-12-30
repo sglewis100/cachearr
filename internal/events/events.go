@@ -83,7 +83,22 @@ const columns = `id,at,actor,action,subject,detail,part,
 	COALESCE((SELECT id FROM users WHERE action LIKE 'user.%' AND username=subject AND created_at<=at),'') AS subject_id,
 	COALESCE((SELECT 'movies/'||id FROM movies WHERE id=ref),(SELECT 'shows/'||id FROM shows WHERE id=ref),
 		(SELECT 'movies/'||m.id FROM requests r JOIN movies m ON m.id=r.title_id WHERE r.id=ref),
-		(SELECT 'shows/'||s.id FROM requests r JOIN shows s ON s.id=r.title_id WHERE r.id=ref),'') AS title`
+		(SELECT 'shows/'||s.id FROM requests r JOIN shows s ON s.id=r.title_id WHERE r.id=ref),
+		CASE WHEN action LIKE 'integration.%' THEN ` + servicePage + ` END,'') AS title`
+
+// servicePage is the page of the service that an event's subject names, if it's still there.
+const servicePage = `(SELECT 'settings/services'||CASE kind WHEN 'metadata' THEN '/metadata' WHEN 'numbering' THEN '/metadata' WHEN 'ratings' THEN '/metadata'
+		WHEN 'indexer' THEN '/indexers' WHEN 'mount' THEN '/mounts' WHEN 'media_server' THEN '/media-servers' WHEN 'subtitles' THEN '/subtitles'
+		WHEN 'storage' THEN '/storage' WHEN 'notifier' THEN '/notifications' WHEN 'manager' THEN '/import' ELSE '' END FROM integrations WHERE name=subject)`
+
+// ServicePage returns the page in the settings where a service is, by its name.
+func ServicePage(ctx context.Context, x interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, name string) (string, error) {
+	var page string
+	err := x.QueryRowContext(ctx, "SELECT COALESCE("+servicePage+",'settings/services') FROM (SELECT ? AS subject)", name).Scan(&page)
+	return "/" + page, err
+}
 
 // For returns one title's latest events, newest first, with those of the requests that led to it.
 func For(ctx context.Context, d *sql.DB, ref string, limit int) ([]Event, error) {

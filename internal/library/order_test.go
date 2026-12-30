@@ -97,7 +97,7 @@ func TestFixOrder(t *testing.T) {
 	}
 	// Matching by hand starts from the same order, with the plain numbers at hand.
 	f := h.lookup("shows", d.ID, "Open Show")
-	o, err := h.OpenFind(t.Context(), "shows", d.ID, f.ID, f.row(t, "PACK").Key)
+	o, err := h.OpenFind(t.Context(), "shows", d.ID, f.ID, f.row(t, "PACK").Key, 0)
 	f = h.waited("shows", d.ID, o, err)
 	if f.Opened == nil || f.Opened.Files[0].Episodes[0] != 4 || len(f.Opened.Plain) != 4 || f.Opened.Plain[0].Episodes[0] != 1 {
 		t.Errorf("%+v", f.Opened)
@@ -124,7 +124,7 @@ func TestTryNextServiceAfterRefusal(t *testing.T) {
 	}
 	m := h.add(bunny)
 	f := h.lookup("movies", m.ID, "Big Buck Bunny")
-	o, err := h.OpenFind(t.Context(), "movies", m.ID, f.ID, f.row(t, "NONE").Key)
+	o, err := h.OpenFind(t.Context(), "movies", m.ID, f.ID, f.row(t, "NONE").Key, 0)
 	f = h.waited("movies", m.ID, o, err)
 	if f.Error != "It isn't cached on TorBox or AllDebrid. Real-Debrid doesn't allow this release." || f.row(t, "NONE").State != "uncached" || f.row(t, "NONE").Reason != f.Error {
 		t.Errorf("%s %+v", f.Error, f.row(t, "NONE"))

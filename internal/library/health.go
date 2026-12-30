@@ -540,6 +540,7 @@ func (p *patrol) confirm(ctx context.Context, f *linked) error {
 // inspect does one round: look at what's due, then replace what's broken.
 func (s *Service) inspect(ctx context.Context) error {
 	if !s.round.TryLock() {
+		jobs.Quiet(ctx)
 		return nil
 	}
 	defer s.round.Unlock()
@@ -555,13 +556,22 @@ func (s *Service) inspect(ctx context.Context) error {
 		p.list, p.spares = slices.DeleteFunc(p.list, late), slices.DeleteFunc(p.spares, late)
 		p.trouble = fmt.Sprintf("%d files aren't in their service's new mount yet.", len(waiting))
 	}
-	if err != nil || !p.set.Check || len(p.list) == 0 {
+	if err != nil {
 		return err
+	}
+	if !p.set.Check {
+		jobs.Say(ctx, "Turned off")
+		return nil
+	}
+	if len(p.list) == 0 {
+		jobs.Say(ctx, "No files yet")
+		return nil
 	}
 	defer s.hub.Publish(HealthTopic)
 	var out *remote.Outage
 	if err := p.open(ctx); errors.As(err, &out) {
 		s.felt(out.Message)
+		jobs.Trouble(ctx, out.Message, mountPage)
 		return nil
 	} else if err != nil {
 		return err
@@ -618,7 +628,7 @@ func (s *Service) inspect(ctx context.Context) error {
 	var wg sync.WaitGroup
 	var sure, fresh []*linked
 	var fail error
-	trouble, start := "", time.Now()
+	trouble, start, looked := "", time.Now(), 0
 	byService := map[string][]*linked{}
 	for _, f := range due {
 		byService[f.serviceID] = append(byService[f.serviceID], f)
@@ -650,6 +660,7 @@ func (s *Service) inspect(ctx context.Context) error {
 				}
 				list = append(rest, list...)
 				mu.Lock()
+				looked++
 				var out *remote.Outage
 				if errors.As(err, &out) {
 					trouble = out.Message
@@ -673,8 +684,21 @@ func (s *Service) inspect(ctx context.Context) error {
 	if fail != nil || ctx.Err() != nil {
 		return fail
 	}
-	if stopped, err := p.braked(ctx); err != nil || stopped {
+	stopped, err := p.braked(ctx)
+	switch bad := len(sure) + len(fresh); { // the sure ones can count twice, if just found
+	case err != nil:
 		return err
+	case stopped:
+		jobs.Trouble(ctx, "Paused, because too many files failed at once.", "/files")
+		return nil
+	case trouble != "" || p.trouble != "":
+		jobs.Trouble(ctx, cmp.Or(trouble, p.trouble), mountPage)
+	case bad > 0:
+		jobs.Trouble(ctx, plural(looked, "file")+" read, some with a problem.", "/files")
+	case looked == 0:
+		jobs.Say(ctx, nothingDue)
+	default:
+		jobs.Say(ctx, plural(looked, "file")+" read, all fine")
 	}
 	for _, f := range sure {
 		if err := p.confirm(ctx, f); errors.As(err, &out) {

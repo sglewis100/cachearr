@@ -2,12 +2,14 @@
 package requests
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -105,7 +107,8 @@ type Page struct {
 	Auto  bool      `json:"auto"`  // theirs are approved at once
 }
 
-// List returns everyone's requests to those who may approve them, and only their own to others.
+// List returns everyone's requests to those who may approve them. Others get their own, and what else was
+// approved, without who asked for it or who decided.
 func (s *Service) List(ctx context.Context, u *auth.User) (*Page, error) {
 	p := &Page{List: []Request{}}
 	var err error
@@ -117,8 +120,8 @@ func (s *Service) List(ctx context.Context, u *auth.User) (*Page, error) {
 		WHEN r.kind='movie' THEN COALESCE((SELECT CASE WHEN m.link<>'' THEN 'ready' WHEN m.wanted=0 THEN 'later' WHEN m.status='waiting' THEN 'waiting' ELSE 'looking' END FROM movies m WHERE m.id=r.title_id),'removed')
 		WHEN NOT EXISTS(SELECT 1 FROM shows h WHERE h.id=r.title_id) THEN 'removed'
 		WHEN EXISTS(SELECT 1 FROM episodes e WHERE e.show_id=r.title_id AND e.link<>'') THEN 'ready' WHEN NOT EXISTS(SELECT 1 FROM episodes e WHERE e.show_id=r.title_id AND e.wanted=1) THEN 'later' ELSE 'looking' END
-		FROM requests r LEFT JOIN users u ON u.id=r.user_id LEFT JOIN users d ON d.username=r.decided_by AND d.created_at<=r.decided_at WHERE ?2 OR r.user_id=?1
-		ORDER BY r.status<>'pending', CASE WHEN r.status='pending' THEN r.created_at ELSE -r.decided_at END, r.rowid LIMIT 500`, u.ID, u.Can(auth.ApproveRequests))
+		FROM requests r LEFT JOIN users u ON u.id=r.user_id LEFT JOIN users d ON d.username=r.decided_by AND d.created_at<=r.decided_at WHERE ?2 OR r.user_id=?1 OR r.status='approved'
+		ORDER BY NOT ?2 AND r.user_id IS NOT ?1, r.status<>'pending', CASE WHEN r.status='pending' THEN r.created_at ELSE -r.decided_at END, r.rowid LIMIT 500`, u.ID, u.Can(auth.ApproveRequests))
 	if err != nil {
 		return nil, err
 	}
@@ -130,14 +133,52 @@ func (s *Service) List(ctx context.Context, u *auth.User) (*Page, error) {
 		}
 		p.List = append(p.List, r)
 	}
+	if !u.Can(auth.ApproveRequests) {
+		p.List = theirs(p.List)
+	}
 	return p, rows.Err()
+}
+
+func b2i(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// theirs is a list of requests for someone who can't approve them: each title that others got just once,
+// and not if they asked for it themselves.
+func theirs(list []Request) []Request {
+	type title struct {
+		kind string
+		tmdb int
+	}
+	seen, out := map[title]bool{}, []Request{} // their own come first here
+	for _, r := range list {
+		at := title{r.Kind, r.TMDB}
+		if !r.Mine {
+			if seen[at] {
+				continue
+			}
+			r = Request{ID: r.ID, Kind: r.Kind, TMDB: r.TMDB, Title: r.Title, Year: r.Year, Poster: r.Poster, Get: r.Get, Status: r.Status, State: r.State, TitleID: r.TitleID, DecidedAt: r.DecidedAt}
+		}
+		seen[at] = true
+		out = append(out, r)
+	}
+	slices.SortStableFunc(out, func(a, b Request) int { // as approvers see them
+		if a.Status == "pending" || b.Status == "pending" {
+			return cmp.Compare(b2i(a.Status != "pending"), b2i(b.Status != "pending"))
+		}
+		return cmp.Compare(b.DecidedAt, a.DecidedAt)
+	})
+	return out
 }
 
 // About returns what's known about a requested title, for the person who asked and those who may approve it.
 func (s *Service) About(ctx context.Context, u *auth.User, id string) (any, error) {
 	var kind string
 	var tmdb int
-	err := s.db.QueryRowContext(ctx, "SELECT kind,tmdb_id FROM requests WHERE id=? AND (? OR user_id=?)", id, u.Can(auth.ApproveRequests), u.ID).Scan(&kind, &tmdb)
+	err := s.db.QueryRowContext(ctx, "SELECT kind,tmdb_id FROM requests WHERE id=? AND (? OR user_id=? OR status='approved')", id, u.Can(auth.ApproveRequests), u.ID).Scan(&kind, &tmdb)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, library.ErrNotFound
 	} else if err != nil {

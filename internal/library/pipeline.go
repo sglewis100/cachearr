@@ -19,6 +19,7 @@ import (
 	"cachearr/internal/events"
 	"cachearr/internal/files"
 	"cachearr/internal/integrations"
+	"cachearr/internal/jobs"
 	"cachearr/internal/naming"
 	"cachearr/internal/release"
 	"cachearr/internal/remote"
@@ -589,6 +590,9 @@ func (s *Service) gather(ctx context.Context, t *tools, ask func(adapter.Indexer
 		worked = true
 		var mine []*candidate
 		for _, r := range rs {
+			if len(r.Title) > 500 { // no release has such a name, and it couldn't be a folder either
+				continue
+			}
 			c := judge(r)
 			c.from = svc
 			mine = append(mine, c)
@@ -1356,17 +1360,25 @@ func (s *Service) refresh(ctx context.Context) error {
 	// Films without a release date are looked at daily, because dates get announced.
 	list, err := s.list(ctx, "WHERE refreshed_at<? OR status='waiting' AND refreshed_at<? ORDER BY refreshed_at LIMIT 200", old.Unix(), s.Now().Add(-20*time.Hour).Unix())
 	if err != nil || len(list) == 0 {
+		jobs.Say(ctx, nothingDue)
 		return err
 	}
 	meta, err := s.metadata(ctx)
 	if err != nil {
-		return nil // no TMDB key, so nothing to do
+		jobs.Trouble(ctx, noMetadata, metadataPage)
+		return nil
 	}
+	changed := 0
 	for _, m := range list {
-		if _, err := s.renew(ctx, meta, m.ID, false); err != nil && !errors.Is(err, ErrNotFound) {
+		n, err := s.renew(ctx, meta, m.ID, false)
+		if err != nil && !errors.Is(err, ErrNotFound) {
 			return err
 		}
+		if n != nil && n.Changed {
+			changed++
+		}
 	}
+	jobs.Say(ctx, updated(len(list), "movie", changed))
 	s.hub.Publish(Topic)
 	return nil
 }

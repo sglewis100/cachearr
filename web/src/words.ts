@@ -274,3 +274,24 @@ export function news(n: News) {
   const parts = [n.added && `${n.added} new ${n.added === 1 ? "episode" : "episodes"}`, n.updated && `${n.updated} ${n.updated === 1 ? "episode" : "episodes"} updated`].filter(Boolean).join(", ");
   return parts ? `${parts}.` : n.changed ? "The details were updated." : "Nothing had changed.";
 }
+
+// How long something takes, as in "10 minutes" or "6 hours".
+export const length = (seconds: number) => {
+  const [n, one] = seconds % 3600 === 0 ? [seconds / 3600, "hour"] : [Math.round(seconds / 60), "minute"];
+  return `${n} ${one}${n === 1 ? "" : "s"}`;
+};
+
+const hour = (d: Date) => d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+const day = (d: Date) => d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+
+// A time that has been: only the time if it's today.
+export const when = (at: number, now = new Date()) => { const d = new Date(at * 1000); return d.toDateString() === now.toDateString() ? hour(d) : `${day(d)}, ${hour(d)}`; };
+
+// A time that's coming.
+export const soon = (at: number, now = new Date()) => {
+  const d = new Date(at * 1000), minutes = Math.ceil((d.getTime() - now.getTime()) / 60_000);
+  if (minutes < 1) return "any moment";
+  if (minutes < 60) return `in ${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
+  const next = new Date(now); next.setDate(now.getDate() + 1);
+  return d.toDateString() === now.toDateString() ? `at ${hour(d)}` : d.toDateString() === next.toDateString() ? `tomorrow, ${hour(d)}` : `${day(d)}, ${hour(d)}`;
+};

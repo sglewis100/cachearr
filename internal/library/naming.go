@@ -690,6 +690,7 @@ func (s *Service) renameWaiting(ctx context.Context) error {
 	}
 	rows.Close()
 	moved := map[string]string{} // by kind, a folder that's gone, so media servers notice
+	went := map[string]int{}
 	for _, r := range list {
 		var before *nameSet
 		var n int
@@ -727,10 +728,21 @@ func (s *Service) renameWaiting(ctx context.Context) error {
 		if _, err := s.db.ExecContext(ctx, "UPDATE renames SET state=?,note=?,before=?,files=?,at=? WHERE id=?", state, note, old, n, s.Now().Unix(), r.id); err != nil {
 			return err
 		}
+		went[state]++
 		s.hub.Publish(NamingTopic)
 		if r.kind == bySwitch {
 			s.hub.Publish(OrderTopic)
 		}
+	}
+	switch {
+	case went["failed"] > 0:
+		jobs.Trouble(ctx, plural(went["failed"], "title")+" couldn't be renamed.", "/settings/naming")
+	case went["waiting"] > 0:
+		jobs.Say(ctx, plural(went["waiting"], "title")+" still waiting")
+	case went["done"] > 0:
+		jobs.Say(ctx, plural(went["done"], "title")+" renamed")
+	default:
+		jobs.Say(ctx, "Nothing was waiting")
 	}
 	for kind, folder := range moved {
 		s.log.Info("asking media servers to look at everything, because folders were renamed", "kind", kind)

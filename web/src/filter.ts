@@ -70,15 +70,17 @@ export function asked(query: string): Filter | undefined {
 }
 
 // Searching the requests people made.
-export type Asked = { kind: string; tmdbId: number; title: string; year: number; username: string; name: string; status: string; state: string };
+export type Asked = { kind: string; tmdbId: number; title: string; year: number; username: string; name: string; mine?: boolean; status: string; state: string };
 export const anyRequest = { text: "", who: "", state: "" };
+export const justMe = "@me"; // no username can be this
+const by = (r: Asked, who: string) => !who || (who === justMe ? !!r.mine : r.username === who);
 export const findRequests = <R extends Asked>(list: R[], f: typeof anyRequest) => list.filter((r) =>
-  (!f.who || r.username === f.who) && (!f.state || (r.status === "approved" ? r.state : r.status) === f.state) && has(`${r.title} ${r.year || ""} ${r.username} ${r.name} ${r.kind === "show" ? "tv show" : "movie"}`, f.text));
+  by(r, f.who) && (!f.state || (r.status === "approved" ? r.state : r.status) === f.state) && has(`${r.title} ${r.year || ""} ${r.username} ${r.name} ${r.kind === "show" ? "tv show" : "movie"}`, f.text));
 
 // One request for each title that's waiting. Approving it settles everyone's requests for it.
 export const waitingTitles = <R extends Asked>(list: R[], who: string) => {
   const seen = new Set<string>();
-  return list.filter((r) => r.status === "pending" && (!who || r.username === who) && !seen.has(r.kind + r.tmdbId) && !!seen.add(r.kind + r.tmdbId));
+  return list.filter((r) => r.status === "pending" && by(r, who) && !seen.has(r.kind + r.tmdbId) && !!seen.add(r.kind + r.tmdbId));
 };
 
 // Filtering what a search found.

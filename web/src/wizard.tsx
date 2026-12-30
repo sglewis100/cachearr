@@ -198,7 +198,7 @@ function Outcome({ id }: { id: string }) {
 
 const more: [string, string, string][] = [
   ["/settings/import", "Import from Sonarr and Radarr", "Choose which titles come along."],
-  ["/settings/services/notifications", "Get notified", "By email, ntfy, webhook or Apprise."],
+  ["/profile/notifications", "Get notified", "By email, ntfy, webhook or Apprise."],
   ["/settings/backups", "Back up Cachearr", "Its library list, users and settings, on a schedule."],
   ["/settings/users", "Add people", "Give each person a sign-in, with only the rights they need."],
 ];

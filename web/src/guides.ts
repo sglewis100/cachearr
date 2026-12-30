@@ -308,7 +308,7 @@ ${writes}
     ports:
       - "2586:8080"
     restart: unless-stopped`,
-    steps: ["Install the ntfy app on your phone and subscribe to a topic. Use this server's address, or ntfy.sh if you don't run your own.", "Enter the same address and topic here."],
+    steps: ["Install the ntfy app on your phone and subscribe to a topic. Use this server's address, or ntfy.sh if you don't run your own.", "If you run your own, an admin adds its address in Settings, under Services and Notifications.", "In My Profile, open Notifications, add ntfy and enter the same topic."],
     note: "Sends notifications to your phone. You can use the free ntfy.sh instead of running your own.",
   },
   apprise: {
@@ -322,7 +322,7 @@ ${writes}
     ports:
       - "8000:8000"
     restart: unless-stopped`,
-    steps: ["Open Apprise at port 8000 and create a configuration with the services you want.", "Enter the name of that configuration here as its key."],
+    steps: ["Open Apprise at port 8000 and create a configuration with the services you want.", "In My Profile, open Notifications, add Apprise and enter the name of that configuration as its key."],
     note: "Passes notifications on to over a hundred other services.",
   },
 };

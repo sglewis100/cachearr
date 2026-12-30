@@ -162,3 +162,36 @@ func TestRequestsOutliveUsers(t *testing.T) {
 		t.Error(title, by, m, at, err)
 	}
 }
+
+// Each of a person's own services gets a name and choices of its own, starting with what they had.
+func TestOwnServicesSplit(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "old.db")
+	d, _ := sql.Open("sqlite", p)
+	defer d.Close()
+	list, _ := migrations(files)
+	if err := migrate(t.Context(), d, p, list[:38]); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		"INSERT INTO users(id,username,password_hash,role_id,created_at,notices) VALUES('A','a','x','admin',1,'{\"digest\":true}'),('B','b','x','limited',1,'{\"quiet\":true}'),('C','c','x','limited',1,'')",
+		"INSERT INTO ways(user_id,type,secrets,enabled) VALUES('A','ntfy',x'01',0),('A','email',NULL,0)",
+		"INSERT INTO notices(user_id,way,kind,title,text,link,at,send_at) VALUES('A','ntfy','ready','','','',1,1),('B','email','ready','','','',1,1)",
+	} {
+		if _, err := d.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := migrate(t.Context(), d, p, list); err != nil {
+		t.Fatal(err)
+	}
+	var ways, notices string
+	if err := d.QueryRow("SELECT group_concat(x,' ') FROM (SELECT user_id||':'||type||':'||enabled||':'||options||':'||(id='email') x FROM ways ORDER BY user_id,type)").Scan(&ways); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.QueryRow("SELECT group_concat(n.user_id||':'||w.type,' ') FROM notices n JOIN ways w ON w.user_id=n.user_id AND w.id=n.way").Scan(&notices); err != nil {
+		t.Fatal(err)
+	}
+	if want := `A:email:0:{"digest":true}:1 A:ntfy:0:{"digest":true}:0 B:email:1:{"quiet":true}:1`; ways != want || notices != "A:ntfy B:email" {
+		t.Error(ways, notices)
+	}
+}

@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"math"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -30,6 +31,41 @@ func (c *caller) follow(path string) (map[string]any, error) {
 		case <-time.After(300 * time.Millisecond):
 		}
 	}
+}
+
+// timed waits a little for the running times of the opened release.
+func (c *caller) timed(path string, f map[string]any) (map[string]any, error) {
+	for end := time.Now().Add(findWait / 2); ; {
+		if o := inner(f, "opened"); o == nil || o["times"] != "reading" || time.Now().After(end) {
+			return f, nil
+		}
+		select {
+		case <-c.r.Context().Done():
+			return nil, c.r.Context().Err()
+		case <-time.After(500 * time.Millisecond):
+		}
+		f = nil
+		if err := c.call(c.r.Context(), "GET", path, nil, &f); err != nil {
+			return nil, err
+		}
+	}
+}
+
+// shouldRun adds up how long the episodes in a file are listed with, or gives the movie's length.
+func shouldRun(file, minutes map[string]any) (sum float64) {
+	if file["movie"] == true {
+		sum, _ = minutes[""].(float64)
+		return
+	}
+	list, _ := file["episodes"].([]any)
+	for _, e := range list {
+		m, _ := minutes[fmt.Sprintf("%v/%v", file["season"], e)].(float64)
+		if m == 0 {
+			return 0
+		}
+		sum += m
+	}
+	return
 }
 
 var ready = map[string]string{"cached": "cached", "own": "at your own Usenet provider", "untried": "maybe cached, known once it's opened", "unchecked": "not known", "uncached": "not cached"}
@@ -65,9 +101,23 @@ func aFind(f map[string]any, a args) any {
 			if g := other[v["name"]]; g != "" && g != guess(v) {
 				y["or_by_tmdb_numbers"] = g
 			}
+			if s, _ := v["seconds"].(float64); s > 0 {
+				y["runs_minutes"] = math.Round(s / 60)
+			} else if v["unread"] == true {
+				y["runs_minutes"] = "couldn't be read"
+			}
+			if m := shouldRun(v, inner(o, "minutes")); m > 0 {
+				y["should_run_minutes"] = m
+			}
 			files = append(files, y)
 		}
 		x["files"] = files
+		switch o["times"] {
+		case "ask":
+			x["running_times"] = "Not read. That needs the release in the account: use interactive_open again with running_times."
+		case "reading":
+			x["running_times"] = "Still being read. Use interactive_results in a moment."
+		}
 		return x
 	}
 	var some []map[string]any

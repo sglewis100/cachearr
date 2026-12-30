@@ -2,6 +2,7 @@ package library
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -67,7 +68,7 @@ func TestInteractiveShow(t *testing.T) {
 	if later := f.row(t, "LATER"); later.State != "uncached" {
 		t.Errorf("%+v", later)
 	}
-	o, err := h.OpenFind(t.Context(), "shows", x.ID, f.ID, r.Key)
+	o, err := h.OpenFind(t.Context(), "shows", x.ID, f.ID, r.Key, 0)
 	f = h.waited("shows", x.ID, o, err)
 	if f.Error != "" || f.Opened == nil || len(f.Opened.Files) != 3 {
 		t.Fatalf("%+v", f)
@@ -119,16 +120,16 @@ func TestInteractiveShow(t *testing.T) {
 	// What was said is remembered, for backups of the same release and for repairs.
 	show, _ := h.show(t.Context(), x.ID)
 	all, _ := h.episodes(t.Context(), x.ID)
-	list, _, err2 := h.openUp(t.Context(), h.finds[len(h.finds)-1], h.finds[len(h.finds)-1].list[f.row(t, "DVD").Key])
+	_, list, _, err2 := h.openUp(t.Context(), h.finds[len(h.finds)-1], h.finds[len(h.finds)-1].list[f.row(t, "DVD").Key])
 	if got := h.series(t.Context(), show, all).Files(list, "Open Show DVD Collection"); err2 != nil || len(got) != 3 {
 		t.Error(got, err2)
 	}
 	// One that came without its details is looked up once it's chosen.
-	o, err = h.OpenFind(t.Context(), "shows", x.ID, f.ID, f.row(t, "HIDE").Key)
+	o, err = h.OpenFind(t.Context(), "shows", x.ID, f.ID, f.row(t, "HIDE").Key, 0)
 	if f = h.waited("shows", x.ID, o, err); f.Opened == nil || len(f.Opened.Files[0].Episodes) != 1 {
 		t.Errorf("%+v", f)
 	}
-	o, err = h.OpenFind(t.Context(), "shows", x.ID, f.ID, f.row(t, "LATER").Key)
+	o, err = h.OpenFind(t.Context(), "shows", x.ID, f.ID, f.row(t, "LATER").Key, 0)
 	if f = h.waited("shows", x.ID, o, err); f.Opened != nil || !strings.Contains(f.Error, "isn't cached") {
 		t.Errorf("%+v", f)
 	}
@@ -150,7 +151,7 @@ func TestInteractiveMovie(t *testing.T) {
 		t.Errorf("%v %+v", h.w.AskedMovies, f)
 	}
 	r := f.row(t, "Double")
-	o, err := h.OpenFind(t.Context(), "movies", m.ID, f.ID, r.Key)
+	o, err := h.OpenFind(t.Context(), "movies", m.ID, f.ID, r.Key, 0)
 	f = h.waited("movies", m.ID, o, err)
 	if f.Opened == nil || f.Opened.Files[0].Movie || f.Opened.Files[1].Movie {
 		t.Fatalf("it isn't clear which: %+v", f)
@@ -179,7 +180,7 @@ func TestInteractiveUsenet(t *testing.T) {
 		t.Errorf("looking costs nothing: %+v %+v %d", gone, here, h.w.NZBs)
 	}
 	for range 2 { // a person may try again, and that costs no second file
-		o, err := h.OpenFind(t.Context(), "shows", x.ID, f.ID, gone.Key)
+		o, err := h.OpenFind(t.Context(), "shows", x.ID, f.ID, gone.Key, 0)
 		if f = h.waited("shows", x.ID, o, err); f.Opened != nil || f.Error != "Your Usenet provider no longer has all of this post." || h.w.NZBs != 1 {
 			t.Errorf("%+v %d", f, h.w.NZBs)
 		}
@@ -196,7 +197,7 @@ func TestInteractiveUsenet(t *testing.T) {
 	if again := h.lookup("shows", x.ID, "Open Show S01E01").row(t, "GONE"); !strings.Contains(again.Reason, "no longer has all") || !known(again) {
 		t.Errorf("it's remembered: %+v %+v", again, again.Tried)
 	}
-	o, err := h.OpenFind(t.Context(), "shows", x.ID, f.ID, here.Key)
+	o, err := h.OpenFind(t.Context(), "shows", x.ID, f.ID, here.Key, 0)
 	f = h.waited("shows", x.ID, o, err)
 	if f.Opened == nil || !f.Opened.Added || !slices.Equal(f.Opened.Files[0].Episodes, []int{1}) {
 		t.Fatalf("%+v", f)
@@ -221,12 +222,90 @@ func TestInteractiveTriesRealDebrid(t *testing.T) {
 	if r := f.row(t, "YES"); r.State != "untried" || !strings.Contains(r.Untried, "Real-Debrid") || len(h.w.Tried) != 0 {
 		t.Fatalf("%+v", r)
 	}
-	o, err := h.OpenFind(t.Context(), "movies", m.ID, f.ID, f.row(t, "NO").Key)
+	o, err := h.OpenFind(t.Context(), "movies", m.ID, f.ID, f.row(t, "NO").Key, 0)
 	if f = h.waited("movies", m.ID, o, err); !strings.Contains(f.Error, "isn't cached") || f.row(t, "NO").State != "uncached" {
 		t.Errorf("%+v", f)
 	}
-	o, err = h.OpenFind(t.Context(), "movies", m.ID, f.ID, f.row(t, "YES").Key)
+	o, err = h.OpenFind(t.Context(), "movies", m.ID, f.ID, f.row(t, "YES").Key, 0)
 	if f = h.waited("movies", m.ID, o, err); f.Opened == nil || !f.Opened.Files[0].Movie || f.row(t, "YES").State != "cached" {
 		t.Errorf("%+v", f)
+	}
+}
+
+// timed follows the reading of running times.
+func (h *home) timed(kind, id string, f *Find, err error) *Opened {
+	h.t.Helper()
+	f = h.waited(kind, id, f, err)
+	for range 600 {
+		if f.Error != "" || f.Opened == nil {
+			h.t.Fatalf("%+v", f)
+		}
+		if f.Opened.Times != "reading" {
+			return f.Opened
+		}
+		time.Sleep(10 * time.Millisecond)
+		if f, err = h.SeeFind(kind, id, f.ID); err != nil {
+			h.t.Fatal(err)
+		}
+	}
+	h.t.Fatal("it never stops reading")
+	return nil
+}
+
+func TestRunningTimes(t *testing.T) {
+	many := []string{}
+	for n := range 40 {
+		many = append(many, fmt.Sprintf("Extra %02d.mkv", n+1))
+	}
+	h := newHome(t,
+		fake.Release{Title: "Open.Show.S01.1080p.WEB-DL.H264-PACK", Hash: hash("a"), Size: 4e9, Cached: true, Files: append([]string{"Open.Show.S01E01.mkv", "Open.Show.S01E02.mkv"}, many...)},
+		fake.Release{Title: "Open.Show.S01E01.1080p.WEB-DL.H264-NEWS", Hash: hash("b"), Size: 2e9, Usenet: true, Own: true},
+	)
+	h.provider("last", "50")
+	x := h.addShow("new")
+	h.says(func(path string) (float64, string) {
+		if strings.Contains(path, "S01E02") {
+			return 0, "eng" // can't be read
+		}
+		return 42.6, "eng"
+	})
+	f := h.lookup("shows", x.ID, "Open Show")
+	pack, news := f.row(t, "PACK"), f.row(t, "NEWS")
+	o, err := h.OpenFind(t.Context(), "shows", x.ID, f.ID, pack.Key, 1)
+	got := h.timed("shows", x.ID, o, err)
+	if got.Times != "ask" || got.Files[0].Seconds != 0 || len(h.w.Added) != 0 || got.Minutes["1/1"] == 0 {
+		t.Fatalf("nothing is added before it's asked for: %+v %v", got, h.w.Added)
+	}
+	count := func(o *Opened) (read, bad int) {
+		for _, v := range o.Files {
+			if v.Seconds > 0 {
+				read++
+			}
+			if v.Unread {
+				bad++
+			}
+		}
+		return
+	}
+	o, err = h.TimeFind(t.Context(), "shows", x.ID, f.ID, pack.Key, 1)
+	got = h.timed("shows", x.ID, o, err)
+	if read, bad := count(got); read != 1 || bad != 1 || got.Times != "ready" || !got.Added || len(h.w.Added) != 1 {
+		t.Errorf("the season comes first: %d %d %+v", read, bad, got)
+	}
+	o, err = h.TimeFind(t.Context(), "shows", x.ID, f.ID, pack.Key, 1)
+	got = h.timed("shows", x.ID, o, err)
+	if read, bad := count(got); read != 41 || bad != 1 || len(h.w.Added) != 1 {
+		t.Errorf("then the rest: %d %d", read, bad)
+	}
+	if n := slices.IndexFunc(got.Files, func(v OpenFile) bool { return strings.Contains(v.Name, "S01E01") }); got.Files[n].Seconds != 2556 {
+		t.Errorf("%+v", got.Files[n])
+	}
+	// A post from Usenet had to be added to see it, so it's read at once.
+	o, err = h.OpenFind(t.Context(), "shows", x.ID, f.ID, news.Key, 1)
+	if got = h.timed("shows", x.ID, o, err); got.Files[0].Seconds != 2556 || got.Times != "ready" {
+		t.Errorf("%+v", got)
+	}
+	if _, err := h.TimeFind(t.Context(), "shows", x.ID, f.ID, pack.Key, 1); err == nil {
+		t.Error("another release is open")
 	}
 }

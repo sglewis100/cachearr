@@ -820,8 +820,8 @@ need() {
 
   if has_new byparr || [ -n "$(of byparr)" ]; then
     title "Connect Byparr"
-    say "In Prowlarr: Settings, Indexers, Indexer Proxies, then add FlareSolverr with the host ${byparr:-(not reachable yet: put Byparr on a Docker network with a name)} and a tag such as byparr. Give that tag to each indexer that needs it."
-    say "In Jackett: enter that address as the FlareSolverr API URL."
+    if has_new prowlarr || [ -n "$(of prowlarr)" ]; then say "In Prowlarr: Settings, Indexers, Indexer Proxies, then add FlareSolverr with the host ${byparr:-(not reachable yet: put Byparr on a Docker network with a name)} and a tag such as byparr. Give that tag to each indexer that needs it."; fi
+    if has_new jackett || [ -n "$(of jackett)" ]; then say "In Jackett: enter that address as the FlareSolverr API URL."; fi
     if has_new byparr && [ -n "$apart" ]; then say "${y}First$n put these on a Docker network with a name, or they can't reach Byparr:$apart"; fi
   fi
 

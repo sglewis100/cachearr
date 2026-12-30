@@ -241,6 +241,8 @@ func run(ctx context.Context, log *slog.Logger, addr, data string) (again bool, 
 	rdtclient.Register(reg)
 	mediaserver.Register(reg)
 	channels.Register(reg)
+	own := adapter.NewRegistry()
+	channels.Own(own)
 	hub := live.New()
 	queue := jobs.New(d, log)
 	queue.Timeout = 8 * time.Minute // a search waits for indexers, the debrid service and the mount
@@ -258,14 +260,19 @@ func run(ctx context.Context, log *slog.Logger, addr, data string) (again bool, 
 		return false, err
 	}
 	copies.Restart = func() { restart.Store(true); cancel() }
-	news := notify.New(d, box, reg, services, users, hub, log)
+	news := notify.New(d, box, own, services, users, hub, log)
+	if err := news.Adopt(ctx); err != nil {
+		return false, fmt.Errorf("notification services: %w", err)
+	}
 	movies.Times = tvmaze.New(fakes["tvmaze"]).Times
+	queue.Changed = func() { hub.Publish("tasks") }
 	queue.Handle("maintenance", func(ctx context.Context, _ json.RawMessage) error {
+		movies.Clips.Tidy()
 		return errors.Join(news.Prune(ctx), users.PruneSessions(ctx), queue.Prune(ctx, 7*24*time.Hour))
 	})
+	// Older versions may have left one of these waiting.
 	queue.Handle("previews", func(context.Context, json.RawMessage) error { movies.Clips.Tidy(); return nil })
-	queue.Every(time.Hour, jobs.Job{Type: "previews", Key: "previews"})
-	queue.Every(6*time.Hour, jobs.Job{Type: "maintenance", Key: "maintenance"})
+	queue.Every(time.Hour, jobs.Job{Type: "maintenance", Key: "maintenance"})
 
 	code, err := setupCode(ctx, users, data)
 	if err != nil {
@@ -276,7 +283,7 @@ func run(ctx context.Context, log *slog.Logger, addr, data string) (again bool, 
 		return false, err
 	}
 	server := &http.Server{ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, BaseContext: func(net.Listener) context.Context { return ctx },
-		Handler: (&api.Server{DB: d, Auth: users, Integrations: services, Library: movies, Requests: requests.New(d, movies, hub), Notify: news, Imports: incoming, Copies: copies, Registry: reg, Hub: hub, Arr: imitation, Log: log, Web: web.Files(), Version: version, SetupCode: code, SetupDone: func() { os.Remove(filepath.Join(data, setupFile)) }}).Handler()}
+		Handler: (&api.Server{DB: d, Auth: users, Integrations: services, Library: movies, Requests: requests.New(d, movies, hub), Notify: news, Imports: incoming, Copies: copies, Registry: reg, Hub: hub, Jobs: queue, Arr: imitation, Log: log, Web: web.Files(), Version: version, SetupCode: code, SetupDone: func() { os.Remove(filepath.Join(data, setupFile)) }}).Handler()}
 	brought := make(chan struct{})
 	go func() { defer close(brought); incoming.Run(ctx) }()
 	copied := make(chan struct{})

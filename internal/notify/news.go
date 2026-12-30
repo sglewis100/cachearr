@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"cachearr/internal/auth"
@@ -80,6 +81,12 @@ func (e event) place() string {
 	return ""
 }
 
+var whichFirst = regexp.MustCompile(`^(?:Season \d+|Specials),[^:]*`)
+
+// whichOnes keeps only the episodes from the text of what's ready. The release and its service are for
+// those who manage the library.
+func whichOnes(text string) string { return whichFirst.FindString(text) }
+
 // News from the library reads the same for movies and shows.
 var library = map[string]struct{ kind, title, by string }{
 	"linked":        {"ready", "%s is ready to watch", "Chosen"},
@@ -129,7 +136,11 @@ func (s *Service) read(ctx context.Context, tx *sql.Tx, e event) ([]item, error)
 	case "request":
 		return s.readRequest(ctx, tx, what, e)
 	case "integration":
-		at := item{path: "/settings/services", text: e.detail, by: "Noticed by " + e.who()}
+		page, err := events.ServicePage(ctx, tx, e.subject)
+		if err != nil {
+			return nil, err
+		}
+		at := item{path: page, text: e.detail, by: "Noticed by " + e.who()}
 		switch what {
 		case "health_error":
 			at.kind, at.title = "service_down", e.subject+" has a problem"

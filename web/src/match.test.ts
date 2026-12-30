@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { age, anyFind, clash, sharing, shortNames, sift, tooOld } from "./match";
+import { age, anyFind, clash, sharing, shortNames, sift, tooOld, runs } from "./match";
 
 const file = (season: number, ...episodes: number[]) => ({ name: "x", size: 1, season, episodes, movie: false });
 test("finds two files for one episode", () => {
@@ -41,4 +41,21 @@ test("files that are parts of one episode", () => {
   expect(clash([f([19], 1), f([19], 1)])).toBe("S02E19");
   expect(clash([f([19], 1), f([19, 20], 2)])).toBe("S02E19");
   expect([...sharing([f([19], 1), f([19], 2), f([20])]).keys()]).toEqual(["S02E19"]);
+});
+
+test("how long a file runs, next to how long it should", () => {
+  const f = (episodes: number[], seconds = 0, more = {}) => ({ name: "x", size: 1, season: 1, episodes, movie: false, seconds, ...more });
+  const l = { minutes: { "1/1": 44, "1/2": 44, "1/3": 20, "2/1": 60, "": 100 }, usual: { "2": 70 } }, say = (x: ReturnType<typeof f>, all = [x]) => { const r = runs(x, all, l); return r && `${r.off ? "! " : ""}${r.text}`; };
+  expect(say(f([1]))).toBeUndefined();
+  expect(say(f([1], 2580))).toBe("43 min, should be about 44");
+  expect(say(f([1], 1320))).toBe("! 22 min, should be about 44");
+  expect(say(f([1, 2], 5280))).toBe("88 min, should be about 88");
+  expect(say(f([], 2580))).toBe("43 min");
+  expect(say(f([9], 2580))).toBe("43 min");
+  expect(say(f([], 6000, { movie: true }))).toBe("100 min, should be about 100");
+  expect(say(f([1], 0, { unread: true }))).toContain("couldn't be read");
+  const a = f([1], 1320, { part: 1 }), b = f([1], 1320, { part: 2 });
+  expect(say(a, [a, b])).toBe("22 min. The parts are 44 min together, and should be about 44.");
+  expect(say(f([1], 2700, { season: 2 }))).toBe("45 min, should be about 60");
+  expect(say(f([1], 2100, { season: 2 }))).toBe("35 min, should be about 60"); // the season's other files run short as well
 });

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"cachearr/internal/adapter"
@@ -77,22 +78,98 @@ func New(db *sql.DB, box *secret.Box, reg *adapter.Registry, q *jobs.Queue, hub 
 		}
 		return err
 	})
-	q.Handle(jobCheckAll, func(ctx context.Context, _ json.RawMessage) error {
-		all, err := s.List(ctx)
+	q.Handle(jobCheckAll, func(ctx context.Context, p json.RawMessage) error { return s.checkAll(ctx, jobs.Now(p)) })
+	q.Every(recheck, jobs.Job{Type: jobCheckAll, Key: jobCheckAll})
+	return s
+}
+
+// recheck is how often services that don't work are checked, so it soon shows that they do again. The others
+// take three times as long.
+const recheck = 5 * time.Minute
+
+func (i *Integration) dueAt() int64 {
+	every := recheck
+	if i.Health.State == adapter.OK {
+		every = 3 * recheck
+	}
+	return i.CheckedAt + int64((every - time.Minute).Seconds())
+}
+
+func (i *Integration) due(now time.Time) bool { return i.Enabled && now.Unix() >= i.dueAt() }
+
+// checkAll checks the services whose turn it is, or every one, a few at a time.
+func (s *Service) checkAll(ctx context.Context, every bool) error {
+	list, err := s.List(ctx)
+	if err != nil {
+		return err
+	}
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var fail error
+	slots, some := make(chan struct{}, 5), false
+	for _, i := range list {
+		if !i.Enabled || !every && !i.due(time.Now()) {
+			continue
+		}
+		some = true
+		wg.Go(func() {
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			if _, err := s.Check(ctx, i.ID); err != nil && !errors.Is(err, ErrNotFound) {
+				mu.Lock()
+				fail = errors.Join(fail, err)
+				mu.Unlock()
+			}
+		})
+	}
+	wg.Wait()
+	if fail != nil {
+		return fail
+	}
+	if !some {
+		jobs.Quiet(ctx)
+		return nil
+	}
+	if list, err = s.List(ctx); err != nil {
+		return err
+	}
+	on, names, first := 0, []string{}, (*Integration)(nil)
+	for _, i := range list {
+		if i.Enabled {
+			on++
+			if i.Health.State == adapter.Failed {
+				names = append(names, i.Name)
+				first = cmp.Or(first, i)
+			}
+		}
+	}
+	switch {
+	case first == nil:
+		jobs.Say(ctx, fmt.Sprintf("All %d working", on))
+	default:
+		text := strings.Join(names, ", ") + "."
+		if len(names) == 1 {
+			text = first.Name + ": " + first.Health.Message
+		}
+		page, err := events.ServicePage(ctx, s.db, first.Name)
 		if err != nil {
 			return err
 		}
-		for _, i := range all {
-			if i.Enabled {
-				if err := s.queueCheck(ctx, i.ID, 0); err != nil {
-					return err
-				}
-			}
+		jobs.Trouble(ctx, fmt.Sprintf("%d of %d failing. %s", len(names), on, text), page)
+	}
+	return nil
+}
+
+// NextCheck is when the next service is due to be checked, or 0 if there are none.
+func (s *Service) NextCheck(ctx context.Context) (int64, error) {
+	list, err := s.List(ctx)
+	at := int64(0)
+	for _, i := range list {
+		if i.Enabled && (at == 0 || i.dueAt() < at) {
+			at = i.dueAt()
 		}
-		return nil
-	})
-	q.Every(15*time.Minute, jobs.Job{Type: jobCheckAll, Key: jobCheckAll})
-	return s
+	}
+	return at, err
 }
 
 func (s *Service) queueCheck(ctx context.Context, id string, priority int) error {

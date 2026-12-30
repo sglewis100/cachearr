@@ -143,3 +143,57 @@ func TestRecurring(t *testing.T) {
 	defer stop()
 	eventually(t, "repeats", func() bool { return n.Load() >= 3 })
 }
+
+func TestTasks(t *testing.T) {
+	d, q := setup(t)
+	turn, hold := make(chan func(context.Context) error, 9), make(chan bool)
+	q.Handle("often", func(ctx context.Context, p json.RawMessage) error { return (<-turn)(ctx) })
+	q.Every(time.Hour, Job{Type: "often", Key: "often", MaxAttempts: 1})
+	defer start(t, q)()
+	wait := func(ok func(Task) bool) Task {
+		t.Helper()
+		var x Task
+		for range 400 {
+			all, err := q.Tasks(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if x = all["often"]; ok(x) {
+				return x
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Fatalf("%+v", x)
+		return x
+	}
+	turn <- func(ctx context.Context) error { Say(ctx, "2 files read"); return nil }
+	x := wait(func(x Task) bool { return x.Text == "2 files read" && !x.Running })
+	if x.State != "ok" || x.At == 0 || x.Next < time.Now().Add(50*time.Minute).Unix() {
+		t.Errorf("%+v", x)
+	}
+	again := func(do func(context.Context) error) {
+		if err := q.RunNow(t.Context(), "often"); err != nil {
+			t.Fatal(err)
+		}
+		turn <- do
+	}
+	again(func(ctx context.Context) error { <-hold; Trouble(ctx, "It's down.", "/there"); return nil })
+	wait(func(x Task) bool { return x.Running })
+	if err := q.RunNow(t.Context(), "often"); err != nil { // it's on already
+		t.Fatal(err)
+	}
+	var n int
+	if d.QueryRow("SELECT COUNT(*) FROM jobs").Scan(&n); n != 2 {
+		t.Error(n, "jobs")
+	}
+	hold <- true
+	if x = wait(func(x Task) bool { return x.Text == "It's down." && !x.Running }); x.State != "error" || x.Page != "/there" {
+		t.Errorf("%+v", x)
+	}
+	again(func(ctx context.Context) error { Quiet(ctx); return nil })
+	wait(func(x Task) bool { return !x.Running && x.Text == "It's down." })
+	again(func(context.Context) error { return errors.New("secret detail") })
+	if x = wait(func(x Task) bool { return !x.Running && x.Text != "It's down." }); x.State != "error" || x.Text != "Something went wrong. Cachearr's log has the details." {
+		t.Errorf("%+v", x)
+	}
+}

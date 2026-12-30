@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, message, useApi } from "./api";
-import { Check, Choice, Dialog, follow, Input, Problem, useAction } from "./ui";
-import { Pair } from "./naming";
+import { Check, Dialog, follow, Input, Problem, useAction } from "./ui";
 import { PartOf } from "./find";
 import { clash, sharing, twiceText } from "./match";
 import { WrongBackups } from "./wrong";
@@ -110,6 +109,9 @@ function Results({ data, kind, id, from, seasons, onClose, onPick }: { data: Fin
   });
   const [doing, setDoing] = useState<string[]>(() => data.gone.map(() => ""));
   const [run, setRun] = useState<{ at: number; of: number; ok: number; bad: { name: string; why: string }[]; wrong: number[]; done: boolean }>();
+  const [groups] = useState(() => sort(data.found, plans)); // stays as it was, so nothing jumps to another part while it's being chosen
+  const [opened, setOpened] = useState<string[]>([]);
+  const [preview, setPreview] = useState(false);
   const change = (n: number, x: Partial<Plan>) => setPlans(plans.map((p, i) => (i === n ? { ...p, ...x } : p)));
   const adding = data.found.flatMap((f, n) => (plans[n]!.take ? [{ f, p: plans[n]! }] : []));
   // What a ticked file takes the place of needs no answer of its own.
@@ -153,48 +155,123 @@ function Results({ data, kind, id, from, seasons, onClose, onPick }: { data: Fin
       <div className="buttons"><button disabled={!run.done} onClick={onClose}>Close</button></div>
     </>
   );
+  const titles = new Map(seasons.flatMap((x) => x.episodes.map((e) => [code(x.number, [e.number]), e.title])));
+  const named = (season: number, list: number[], path: string) => { const c = kind === "shows" ? code(season, list) : "", t = list.length === 1 && titles.get(c); return c ? `${c}${t ? ` ${t}` : ""}` : path.split("/").pop()!; };
+  const flip = (k: string) => setOpened(opened.includes(k) ? opened.filter((x) => x !== k) : [...opened, k]);
+  const moved = (n: number) => { const f = data.found[n]!, p = plans[n]!; return p.season !== f.season || p.episodes.join() !== f.episodes.join() || p.part !== (f.part ?? 0); };
+  const together = (p: Plan) => (p.take && p.episodes.length === 1 ? shared.get(code(p.season, p.episodes)) : undefined);
+  const renames = from ? [] : adding.filter(({ p }) => p.rename || together(p)), known = renames.filter(({ f }) => f.new && !moved(data.found.indexOf(f)) && f.new !== f.path), later = renames.filter(({ f }) => moved(data.found.indexOf(f))).length;
+  const can = data.found.flatMap((f, n) => (f.state !== "broken" ? [n] : []));
+  const row = (n: number, ticks = true) => {
+    const f = data.found[n]!, p = plans[n]!, group = together(p), show = opened.includes(f.path) || !!group, here = groups.choice.includes(n) && kind === "shows" && !f.episodes.length;
+    const name = here ? f.path.split("/").pop()! : named(p.season, p.episodes, f.path) + (p.part ? `, part ${p.part}` : "");
+    const say = !ticks ? f.has?.same && "The file you have already leads to the same one, so there's nothing to gain." : f.has && !moved(n) ? `Tick to replace the file you have: ${f.has.quality}, ${f.has.score} points. This one has ${f.score}.` : !p.take && !here && !alone(f) ? `Several files fit this ${kind === "movies" ? "movie" : "episode"}. Tick the one you want.` : f.state === "" && "Cachearr reads it when it's added, and leaves it out if it doesn't play.";
+    return (
+      <li key={f.path}>
+        <div className={`one${ticks ? "" : " bare"}${here ? " picks" : ""}`}>
+          {ticks && <input type="checkbox" checked={p.take} disabled={kind === "shows" && !p.episodes.length} aria-label={`${f.has && !moved(n) ? "Use this one instead" : "Add"}: ${name}`} onChange={() => change(n, { take: !p.take })} />}
+          <button className="what" aria-expanded={show} onClick={() => flip(f.path)}><span>{name}</span></button>
+          {here ? <EpisodePick seasons={seasons} plan={p} onChange={(x) => change(n, x)} /> : <span className="muted quality">{ticks && f.quality}</span>}
+          <State state={f.has?.same ? "same" : f.state} />
+          {say && <span className="say">{say}</span>}
+        </div>
+        {show && <div className="opened">
+          <span className="mono muted">{f.path}</span>
+          <span className="muted">{f.quality} · {f.size ? gb(f.size) : "size unknown"} · {from ? `on ${f.service}` : f.link ? `a link, on ${f.service}` : "a file"}</span>
+          {f.state !== "broken" && <div className="found-choices">
+            {kind === "shows" && !here && <label>Episode <EpisodePick seasons={seasons} plan={p} onChange={(x) => change(n, x)} /></label>}
+            {group && <PartOf value={p.part} most={group.length} onChange={(part) => change(n, { part })} />}
+            {!ticks && <Check label="Use this one anyway" checked={p.take} onChange={(take) => change(n, { take })} />}
+            {!from && !group && <Check label="Rename file" checked={p.rename} onChange={(rename) => change(n, { rename })} />}
+          </div>}
+        </div>}
+      </li>
+    );
+  };
+  const { choice, ready, not } = groups, on = ready.filter((n) => plans[n]!.take), one = ready.every((n) => data.found[n]!.quality === data.found[ready[0]!]!.quality);
+  const spots = ready.map((n) => code(data.found[n]!.season, data.found[n]!.episodes)), unfolded = opened.includes("ready");
+  // Beside the first part that has files to add.
+  const options = !from && data.found.some((f) => f.new && f.new !== f.path) && <div className="opts">
+    <Check label="Rename files" checked={can.every((n) => plans[n]!.rename)} onChange={(rename) => setPlans(plans.map((p) => ({ ...p, rename })))} />
+    {known.length + later > 0 && <button className="linklike" aria-haspopup="dialog" onClick={() => setPreview(true)}>Preview</button>}
+  </div>;
+  const waiting = data.gone.filter((g) => !taken(g)).length;
   return (
-    <>
+    <div className="folder">
       <p className="muted mono">{data.folder}</p>
       {from ? <p>{data.found.length ? "Tick the files you want, and Cachearr links them into the title's folder. The originals stay where they are." : "There are no videos in this folder."}</p> : <p>{data.known ? `${files(data.known)} ${data.known === 1 ? "is" : "are"} where ${data.known === 1 ? "it" : "they"} should be.` : "None of the files on record are here."} {!data.found.length && !data.gone.length ? "Nothing was added or removed outside Cachearr." : "Nothing changes until you confirm."}</p>}
-      {data.found.length > 0 && <section>
-        <h3>{from ? "Files in This Folder" : "New Files"}</h3>
-        <ul className="rows found">{data.found.map((f, n) => {
-          const p = plans[n]!, moved = p.season !== f.season || p.episodes.join() !== f.episodes.join() || p.part !== (f.part ?? 0), group = p.take && p.episodes.length === 1 ? shared.get(code(p.season, p.episodes)) : undefined;
-          return (
-            <li key={f.path}>
-              <div className="found-file">
-                <strong>{f.path}</strong>
-                <span className="muted">{f.quality} · {f.size ? gb(f.size) : "size unknown"} · {from ? `on ${f.service}` : f.link ? `a link, on ${f.service}` : "a file"} · <span className={`status ${f.state === "plays" ? "ok" : f.state === "broken" ? "error" : "unknown"}`}>{f.state === "plays" ? "Plays" : f.state === "broken" ? "Can't be played" : "Read when it's added"}</span></span>
-                {f.has && (f.has.same ? <span>It leads to the same file as the one that's there already, so there's nothing to gain from it.</span> : <span>There's a file already: {f.has.quality}, {f.has.score} points. This one: {f.quality}, {f.score} points.</span>)}
-                {f.state !== "broken" && <><div className="found-choices">
-                  {kind === "shows" && <Pick seasons={seasons} plan={p} onChange={(x) => change(n, x)} />}
-                  {group && <PartOf value={p.part} most={group.length} onChange={(part) => change(n, { part })} />}
-                  <Check label={f.has && !moved ? "Use this one instead" : "Add it"} checked={p.take} onChange={(take) => change(n, { take })} />
-                  {p.take && !group && !from && <Check label="Rename it to match your names" checked={p.rename} onChange={(rename) => change(n, { rename })} />}</div>
-                  {p.take && (p.rename || group) && f.new && !moved && f.new !== f.path && <Pair old={f.path} new={f.new} />}
-                </>}
-              </div>
-            </li>
-          );
-        })}</ul>
+      {choice.length > 0 && <section>
+        <div className="top"><h3>Your Choice</h3>{!ready.length && options}</div>
+        <ul>{choice.map((n) => row(n))}</ul>
       </section>}
+      {ready.length > 0 && <section>
+        <div className="top"><h3>Ready to Add</h3>{options}</div>
+        {ready.length === 1 ? <ul>{row(ready[0]!)}</ul> : <>
+          <div className="one all">
+            <input type="checkbox" checked={on.length === ready.length} ref={(e) => { if (e) e.indeterminate = on.length > 0 && on.length < ready.length; }} aria-label="Add all of them" onChange={() => { const take = on.length < ready.length; setPlans(plans.map((p, n) => (ready.includes(n) ? { ...p, take } : p))); }} />
+            <button className="what" aria-expanded={unfolded} onClick={() => flip("ready")}><span>{on.length === ready.length ? "" : `${on.length} of `}{files(ready.length)}, {spots[0]} to {spots[spots.length - 1]}</span></button>
+            <span className="muted quality">{one && data.found[ready[0]!]!.quality}</span><State state="plays" />
+          </div>
+          {unfolded && <ul className="inner">{ready.map((n) => row(n))}</ul>}
+        </>}
+      </section>}
+      {not.length > 0 && <section><div className="top"><h3>Can't Be Added</h3></div><ul>{not.map((n) => row(n, false))}</ul></section>}
       {data.gone.length > 0 && <section>
-        <h3>Removed Files</h3>
-        {data.gone.filter((g) => !taken(g)).length > 1 && <Choice label="Do this with all of them" value="" onChange={(v) => setDoing(data.gone.map((g) => (v === "restore" && g.real ? "" : v === "-" ? "" : v)))} options={[{ value: "", label: "Choose…" }, ...ways(kind, false), { value: "-", label: "Nothing for now" }]} />}
-        <ul className="rows found">{data.gone.map((g, n) => <li key={g.path}><div className="found-file"><strong>{g.path}</strong>
-          {taken(g) ? <span><span className="status ok">Settled</span> The new file above takes its place.</span> : <Choice label="What should happen?" value={doing[n]!} onChange={(v) => setDoing(doing.map((d, i) => (i === n ? v : d)))} options={[{ value: "", label: "Nothing for now" }, ...ways(kind, g.real)]} />}</div></li>)}</ul>
+        <div className="top"><h3>Removed Files</h3>
+          {waiting > 1 && <select aria-label="Do this with all of them" value="" onChange={(e) => { const v = e.target.value; setDoing(data.gone.map((g) => (v === "-" || v === "restore" && g.real ? "" : v))); }}><option value="">Do this with all…</option><option value="-">Nothing for now</option>{ways(kind, false).map((w) => <option key={w.value} value={w.value}>{w.label}</option>)}</select>}</div>
+        <ul>{data.gone.map((g, n) => { const name = named(g.season, g.episodes, g.path), show = opened.includes(g.path); return (
+          <li key={g.path}>
+            <div className="one bare picks">
+              <button className="what" aria-expanded={show} onClick={() => flip(g.path)}><span>{name}</span></button>
+              {taken(g) ? <span className="muted">The new file takes its place.</span> : <select aria-label={`What should happen to ${name}`} value={doing[n]!} onChange={(e) => setDoing(doing.map((d, i) => (i === n ? e.target.value : d)))}><option value="">Nothing for now</option>{ways(kind, g.real).map((w) => <option key={w.value} value={w.value}>{w.label}</option>)}</select>}
+            </div>
+            {show && <div className="opened"><span className="mono muted">{g.path}</span></div>}
+          </li>); })}</ul>
         {kind === "movies" && <p className="help">If you don't want this movie any more, close this and choose Remove.</p>}
       </section>}
-      {both && <Problem>Two of the files you ticked are for the same movie. Keep one.</Problem>}
-      {twice && <Problem>{twiceText(twice)}</Problem>}
-      {open && <Problem>Choose the episode for every file you ticked.</Problem>}
-      <div className="buttons">
-        {(data.found.length > 0 || data.gone.length > 0) && <button className="primary" disabled={!total || both || !!twice || open} onClick={() => void start()}>{total ? `Apply to ${files(total)}` : "Apply"}</button>}
-        {elsewhere}
-        <button onClick={onClose}>{total ? "Cancel" : "Close"}</button>
+      <div className="foot">
+        {both && <Problem>Two of the files you ticked are for the same movie. Keep one.</Problem>}
+        {twice && <Problem>{twiceText(twice)}</Problem>}
+        {open && <Problem>Choose the episode for every file you ticked.</Problem>}
+        <div className="buttons">
+          {(data.found.length > 0 || data.gone.length > 0) && <button className="primary" disabled={!total || both || !!twice || open} onClick={() => void start()}>{total ? `Apply to ${files(total)}` : "Apply"}</button>}
+          {elsewhere}
+          <button onClick={onClose}>{total ? "Cancel" : "Close"}</button>
+        </div>
       </div>
-    </>
+      {preview && <Renames list={known.map(({ f, p }) => ({ old: f.path, new: f.new, season: kind === "shows" ? p.season : undefined }))} later={later} onClose={() => setPreview(false)} />}
+    </div>
+  );
+}
+
+// Which part of the window each file starts in: a person decides, it's clear, or there's nothing to add.
+export function sort(found: Kindof[], plans: { take: boolean }[]) {
+  const out = { choice: [] as number[], ready: [] as number[], not: [] as number[] };
+  found.forEach((f, n) => out[f.state === "broken" || f.has?.same ? "not" : plans[n]!.take ? "ready" : "choice"].push(n));
+  const by = (a: number, b: number) => found[a]!.season - found[b]!.season || (found[a]!.episodes[0] ?? 0) - (found[b]!.episodes[0] ?? 0) || (found[a]!.part ?? 0) - (found[b]!.part ?? 0) || a - b;
+  for (const l of Object.values(out)) l.sort(by);
+  return out;
+}
+type Kindof = Pick<Found, "state" | "has" | "season" | "episodes" | "part">;
+
+const states: Record<string, [string, string, string?]> = { plays: ["ok", "Plays", "M3 8.5 6.5 12 13 4.5"], broken: ["error", "Can't be played"], same: ["unknown", "Already there"], "": ["unknown", "Not read yet"] };
+const State = ({ state }: { state: string }) => { const [tone, text, path] = states[state]!; return <span className={`status ${tone}`}>{path && <svg viewBox="0 0 16 16" aria-hidden="true"><path d={path} /></svg>}{text}</span>; };
+
+// Every new name at once, by season.
+function Renames({ list, later, onClose }: { list: { old: string; new: string; season?: number }[]; later: number; onClose: () => void }) {
+  const dir = (p: string) => p.slice(0, p.lastIndexOf("/") + 1);
+  return (
+    <Dialog title={`Rename ${files(list.length + later)}`} onClose={onClose} wide>
+      <div className="folder renames">
+        <p className="muted">Nothing is renamed until you choose Apply.</p>
+        {[...new Set(list.map((x) => x.season))].sort((a, b) => (a ?? 0) - (b ?? 0)).map((s) => (
+          <section key={s ?? "movie"}>{s !== undefined && <h3>{s ? `Season ${two(s)}` : "Specials"}</h3>}
+            <ul>{list.filter((x) => x.season === s).map((x) => { const cut = dir(x.old) === dir(x.new) ? dir(x.old).length : 0; return <li key={x.old}><span className="muted">Old</span><span className="mono">{x.old.slice(cut)}</span><span className="muted">New</span><span className="mono">{x.new.slice(cut)}</span></li>; })}</ul></section>
+        ))}
+        {later > 0 && <p className="muted">{later === 1 ? "1 file gets" : `${later} files get`} a name from the episode you chose for it.</p>}
+        <div className="foot"><div className="buttons"><button onClick={onClose}>Back</button></div></div>
+      </div>
+    </Dialog>
   );
 }
 
@@ -203,9 +280,13 @@ const ways = (kind: Kind, real: boolean) => [
   ...(kind === "shows" ? [{ value: "stop", label: "Stop wanting it" }] : []),
 ];
 
-function Pick({ seasons, plan, onChange }: { seasons: Season[]; plan: Plan; onChange: (p: Partial<Plan>) => void }) {
+function EpisodePick({ seasons, plan, onChange }: { seasons: Season[]; plan: Plan; onChange: (p: Partial<Plan>) => void }) {
   const now = plan.episodes.length ? `${plan.season}/${plan.episodes.join("+")}` : "";
-  const all = seasons.flatMap((s) => s.episodes.map((e) => ({ value: `${s.number}/${e.number}`, label: `${code(s.number, [e.number])}${e.title ? ` ${e.title}` : ""}` })));
-  const several = plan.episodes.length > 1 ? [{ value: now, label: code(plan.season, plan.episodes) }] : [];
-  return <Choice label="Episode" value={now} onChange={(v) => { const [s, e] = v.split("/"); onChange(v ? { season: Number(s), episodes: e!.split("+").map(Number), take: true } : { episodes: [], take: false }); }} options={[{ value: "", label: "Choose the episode" }, ...several, ...all]} />;
+  return (
+    <select aria-label="Episode" value={now} onChange={(e) => { const v = e.target.value, [s, l] = v.split("/"); onChange(v ? { season: Number(s), episodes: l!.split("+").map(Number), take: true } : { episodes: [], take: false }); }}>
+      <option value="">Choose the episode</option>
+      {plan.episodes.length > 1 && <option value={now}>{code(plan.season, plan.episodes)}</option>}
+      {seasons.flatMap((s) => s.episodes.map((e) => <option key={`${s.number}/${e.number}`} value={`${s.number}/${e.number}`}>{code(s.number, [e.number])}{e.title && ` ${e.title}`}</option>))}
+    </select>
+  );
 }

@@ -69,7 +69,7 @@ export function Movies({ me, go }: { me: User; go: (p: string) => void }) {
       {error && <Problem>{error}</Problem>}
       {manage && set.data?.missing && <SetupNote me={me} missing={set.data.missing} go={go} />}
       {data?.length === 0 && <div className="empty"><h2>No movies yet</h2><p>{manage ? "Add one, and Cachearr will find the best copy that's already cached." : "They'll appear here once they've been added."}</p>{(manage || ask) && add}</div>}
-      {entries.length > 0 && <Browse what="movies" entries={entries} onShown={setShown} verb={ask ? "request" : "add"} find={(manage || ask) && set.data && !set.data.missing.includes("TMDB") ? setAdding : undefined} />}
+      {entries.length > 0 && <Browse what="movies" entries={entries} onShown={setShown} manage={manage} verb={ask ? "request" : "add"} find={(manage || ask) && set.data && !set.data.missing.includes("TMDB") ? setAdding : undefined} />}
       <ul className="posters">
         {shown?.flatMap((id) => byId.get(id) ?? []).map((m) => (
           <li key={m.id}><a href={`/movies/${m.id}`} onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); go(`/movies/${m.id}`); }}>
@@ -324,14 +324,14 @@ export function MoviePage({ id, me, go }: { id: string; me: User; go: (p: string
   const progress = starting || working ? <p><span className="spinner" aria-hidden="true" />{(working && m.note) || "Starting the search."}</p>
     : finished ? (m.searchedAt !== asked.before?.searchedAt ? <p><strong className="status ok">Search finished.</strong> {found} {m.note || (m.copy ? "The chosen release is linked." : "")}{backupsFound(m.look)}</p> : <p className={asked.fix ? undefined : "problem"}>{m.note || (asked.fix ? "The file works." : "The search didn't finish.")}{backupsFound(m.look)}</p>)
     : m.searchedAt > 0 && <p className="muted">Last searched {moment(m.searchedAt)}. {found}</p>;
-  const others = (
+  const others = ( // for those who manage the library
     <>
       {total > 0 && <button aria-haspopup="dialog" onClick={() => setOpen("results")}>Search results</button>}
       <button aria-haspopup="dialog" onClick={() => setOpen("history")}>History</button>
-      {manage && m.copy && <button aria-haspopup="dialog" onClick={() => setOpen("preview")}>Preview</button>}
-      {manage && m.copy && <button aria-haspopup="dialog" disabled={act.busy || starting || working} onClick={() => setOpen("fix")}>Fix</button>}
-      {manage && <Retitle path={`/api/movies/${id}`} info={i} disabled={act.busy || starting || working} reload={reload} />}
-      {manage && <button onClick={() => setRemoving(true)}>Remove</button>}
+      {m.copy && <button aria-haspopup="dialog" onClick={() => setOpen("preview")}>Preview</button>}
+      {m.copy && <button aria-haspopup="dialog" disabled={act.busy || starting || working} onClick={() => setOpen("fix")}>Fix</button>}
+      <Retitle path={`/api/movies/${id}`} info={i} disabled={act.busy || starting || working} reload={reload} />
+      <button onClick={() => setRemoving(true)}>Remove</button>
     </>
   );
   return (
@@ -354,19 +354,18 @@ export function MoviePage({ id, me, go }: { id: string; me: User; go: (p: string
             <div role="status" className="progress">{meta.note}{progress}{!starting && !working && (!finished || m.look?.working) && <Looking look={m.look} />}</div>
             {(act.error || meta.error) && <Problem>{act.error || meta.error}</Problem>}
           </div>}
-          {!manage && <div className="buttons after">{others}</div>}
         </div>
       </div>
       {!!i.cast?.length && <section><h2>Cast</h2><ul className="cast">{i.cast.map((p, n) => <li key={n}><Face photo={p.photo} /><span><strong>{p.name}</strong>{p.role && <span className="muted">{p.role}</span>}</span></li>)}</ul></section>}
       {more?.collection && <section><h2>{more.collection}</h2><p className="muted">{lacking.length ? `You have ${more.parts.length - lacking.length} of ${more.parts.length}.` : `You have all ${more.parts.length}.`}</p>
         <Shelf kind="movies" titles={more.parts} here={id} verb={manage ? "Add" : can(me, "requests.create") ? "Request" : ""} go={go} onAdd={setAdding} />
         {manage && lacking.length > 1 && <button onClick={() => setCompleting(true)}>Add the {lacking.length} missing</button>}</section>}
-      {m.copy && <section><h2>Current File</h2><p className="release">{m.copy.title}</p><p className="muted">{gb(m.copy.size)} on {m.copy.service}, linked {moment(m.copy.linkedAt)}{m.copy.manual ? ", chosen by hand" : ", the best match when it was linked"}</p><FileState copy={m.copy} /><BackupList backups={m.backups} /><Points points={m.copy.points} score={m.copy.score} />{m.better && <p className="muted">Good enough is {m.target} points, so a better release may replace this one.</p>}</section>}
+      {manage && m.copy && <section><h2>Current File</h2><p className="release">{m.copy.title}</p><p className="muted">{gb(m.copy.size)} on {m.copy.service}, linked {moment(m.copy.linkedAt)}{m.copy.manual ? ", chosen by hand" : ", the best match when it was linked"}</p><FileState copy={m.copy} /><BackupList backups={m.backups} /><Points points={m.copy.points} score={m.copy.score} />{m.better && <p className="muted">Good enough is {m.target} points, so a better release may replace this one.</p>}</section>}
       {!!more?.recommended.length && <section><h2>You Might Also Like</h2><Shelf kind="movies" titles={more.recommended} here={id} verb={manage ? "Add" : can(me, "requests.create") ? "Request" : ""} go={go} onAdd={setAdding} /></section>}
       {related.error && <p className="muted">Collections and recommendations aren't available right now. {related.error}</p>}
       {!!i.keywords?.length && <section><h2>Keywords</h2><ul className="tags">{i.keywords.map((k) => <li key={k}>{k}</li>)}</ul></section>}
       {open === "results" && <Dialog read title={`Search Results for ${i.title}`} onClose={() => setOpen(undefined)}>
-        {manage && <div role="status" className="progress">{progress}</div>}
+        <div role="status" className="progress">{progress}</div>
         <Releases results={m.results} using={m.copy?.hash} manage={manage} busy={act.busy || starting || working} pending={starting || working ? asked?.hash : undefined} onUse={setUse} />
       </Dialog>}
       {open === "preview" && <Preview what={i.title} path={`/api/movies/${id}`} busy={act.busy || starting || working} onWrong={() => fix(true)} onClose={() => setOpen(undefined)} />}

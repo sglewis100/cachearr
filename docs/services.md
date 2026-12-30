@@ -506,7 +506,8 @@ Sends notifications to your phone. You can use the free ntfy.sh instead of runni
 ```
 
 1. Install the ntfy app on your phone and subscribe to a topic. Use this server's address, or ntfy.sh if you don't run your own.
-2. Enter the same address and topic here.
+2. If you run your own, an admin adds its address in Settings, under Services and Notifications.
+3. In My Profile, open Notifications, add ntfy and enter the same topic.
 
 ### Apprise
 
@@ -527,4 +528,4 @@ Passes notifications on to over a hundred other services.
 ```
 
 1. Open Apprise at port 8000 and create a configuration with the services you want.
-2. Enter the name of that configuration here as its key.
+2. In My Profile, open Notifications, add Apprise and enter the name of that configuration as its key.

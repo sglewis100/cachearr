@@ -458,17 +458,16 @@ type Message struct {
 	At     time.Time
 }
 
-// NotifierService sends messages to a place the admin chose.
+// NotifierService sends messages to one place.
 type NotifierService interface {
 	Service
 	Send(context.Context, Message) error
 }
 
-// Mailer can also write to one person.
+// Mailer writes to people. Several addresses are separated by commas.
 type Mailer interface {
-	NotifierService
-	Shared() bool // has addresses of its own to send to
-	SendTo(ctx context.Context, address string, m Message) error
+	Service
+	SendTo(ctx context.Context, addresses string, m Message) error
 }
 
 // Stored is one file in a storage.

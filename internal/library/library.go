@@ -1131,6 +1131,7 @@ func (s *Service) due(ctx context.Context) error {
 			return err
 		}
 	}
+	jobs.Say(ctx, searching(len(list), "movie"))
 	// Put right anything a crash left marked as being worked on.
 	s.mu.Lock()
 	defer s.mu.Unlock()

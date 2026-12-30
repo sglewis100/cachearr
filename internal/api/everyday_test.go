@@ -85,6 +85,45 @@ func TestEverydayForApps(t *testing.T) {
 		}
 	}
 
+	// People who can't manage the library see what's ready, but not where it comes from.
+	for _, role := range []string{"admin", "full", "limited", "readonly"} {
+		b, _ := a.user(admin, "who-"+role, role)
+		may := role == "admin" || role == "full"
+		app := &aiApp{&browser{a, &http.Client{}}, b.key("AI", false), true}
+		seen := ""
+		for _, path := range []string{"/api/shows", "/api/shows/" + id, "/api/movies", "/api/wanted", "/api/calendar?from=2020-01-01&to=2020-02-01", "/api/library/week", "/api/shows/" + id + "/related", "/api/shows/" + id + "/episodes/1/1", "/api/inbox"} {
+			code, text := b.do("GET", path, nil)
+			if code != 200 {
+				t.Error(role, path, code, text)
+			}
+			seen += text
+		}
+		text, _ := app.tool("get_title", o{"kind": "show", "id": id, "season": 1})
+		if !strings.Contains(text, `"ready"`) {
+			t.Error(role, text)
+		}
+		seen += text
+		text, _ = app.tool("search_library", o{})
+		seen += text
+		for _, path := range []string{"/results?season=1&episode=0", "/history?season=0&episode=0"} {
+			if code, _ := b.do("GET", "/api/shows/"+id+path, nil); (code == 200) != may {
+				t.Error(role, path, code)
+			}
+		}
+		if _, bad := app.tool("show_history", o{"id": id}); bad == may {
+			t.Error(role, "show_history", bad)
+		}
+		for _, private := range []string{"PACK", "WEB-DL", "TorBox", "torbox", `"addedBy":"B`, `"hash":"0`} {
+			if strings.Contains(seen, private) && !may {
+				n := strings.Index(seen, private)
+				t.Errorf("%s sees %s: …%s…", role, private, seen[max(0, n-150):min(len(seen), n+80)])
+			}
+		}
+		if may != strings.Contains(seen, "PACK") {
+			t.Error(role, "sees the release:", !may)
+		}
+	}
+
 	// A link goes missing, and a file nobody knows turns up.
 	os.Remove(links[0])
 	video(filepath.Join(filepath.Dir(links[0]), "Open.Show.S01E03.1080p.mkv"))

@@ -27,6 +27,7 @@ import (
 	"cachearr/internal/arr"
 	"cachearr/internal/auth"
 	"cachearr/internal/bazarr"
+	"cachearr/internal/channels"
 	"cachearr/internal/db"
 	"cachearr/internal/debrid"
 	"cachearr/internal/fake"
@@ -77,10 +78,12 @@ func newApp(t *testing.T) *app {
 	hub := live.New()
 	tmdb.Register(reg, svc.URL)
 	bazarr.Register(reg)
+	own := adapter.NewRegistry()
+	channels.Own(own)
 	conn := integrations.New(d, box, reg, q, hub)
 	lib := library.New(d, conn, q, hub, log, t.TempDir())
 	users := auth.New(d, box)
-	s := &Server{Notify: notify.New(d, box, reg, conn, users, hub, log), Requests: requests.New(d, lib, hub), DB: d, Auth: users, Registry: reg, Hub: hub, Arr: arr.New(d, box, lib, hub, log, func(ctx context.Context) (bool, error) {
+	s := &Server{Notify: notify.New(d, box, own, conn, users, hub, log), Requests: requests.New(d, lib, hub), DB: d, Auth: users, Registry: reg, Hub: hub, Jobs: q, Arr: arr.New(d, box, lib, hub, log, func(ctx context.Context) (bool, error) {
 		list, err := conn.Ready(ctx, adapter.Subtitles)
 		return len(list) > 0, err
 	}), Log: log, Version: "test", SetupCode: "ABCD-EFGH",

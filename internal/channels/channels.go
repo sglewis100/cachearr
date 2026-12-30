@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/mail"
 	"net/url"
 	"regexp"
 	"strings"
@@ -16,12 +17,51 @@ import (
 	"cachearr/internal/remote"
 )
 
-// Register adds every channel.
+// Register adds what an admin connects for everyone: a mail server, and an ntfy server.
 func Register(r *adapter.Registry) {
+	registerEmail(r)
+	r.Register(adapter.Definition{Kind: adapter.Notifier, Type: "ntfy", Name: "ntfy", Description: "Your own ntfy server. ntfy.sh works without this.",
+		Fields: []adapter.Field{{Key: "url", Label: "Address", Type: adapter.URL, Required: true, Help: "Such as http://ntfy:8080. Each person adds their own topic in My Profile."}},
+		New: func(v adapter.Values) (adapter.Service, error) {
+			return &server{remote.New("ntfy", v["url"], true, nil)}, nil
+		}})
+}
+
+type server struct{ c *remote.Client }
+
+func (n *server) Check(ctx context.Context) adapter.Health {
+	var r struct {
+		OK bool `json:"healthy"`
+	}
+	status, err := n.c.JSON(ctx, "GET", "/v1/health", nil, &r)
+	if h, bad := n.c.Problem(status, err); bad {
+		return h
+	}
+	if status != 200 || !r.OK {
+		return remote.Failed("That address doesn't answer like ntfy.", "Check the address, and that the server is up to date.")
+	}
+	return connected()
+}
+
+// letters only checks its addresses. The mail server that's connected does the sending.
+type letters struct{ to string }
+
+func (l letters) Check(context.Context) adapter.Health {
+	if _, err := mail.ParseAddressList(l.to); err != nil {
+		return remote.Failed("One of the addresses isn't an email address.", "Separate addresses with commas.")
+	}
+	return connected()
+}
+
+// Own adds what people can set up for themselves.
+func Own(r *adapter.Registry) {
 	add := func(typ, name, about string, fields []adapter.Field, open func(adapter.Values) adapter.Service) {
 		r.Register(adapter.Definition{Kind: adapter.Notifier, Type: typ, Name: name, Description: about, Fields: fields,
 			New: func(v adapter.Values) (adapter.Service, error) { return open(v), nil }})
 	}
+	add("addresses", "Email to other addresses", "Writes to one or more addresses besides your own.", []adapter.Field{
+		{Key: "to", Label: "Send to", Type: adapter.Text, Required: true, Help: "Separate addresses with commas."},
+	}, func(v adapter.Values) adapter.Service { return letters{v["to"]} })
 	add("webhook", "Webhook", "Sends JSON to any address, such as Home Assistant or n8n.", []adapter.Field{
 		{Key: "webhook", Label: "Address", Type: adapter.Secret, Address: true, Required: true, Help: "A full address, starting with http:// or https://."},
 		{Key: "authorization", Label: "Authorization header", Type: adapter.Secret, Help: "Optional. Sent as it is, for example Bearer and a token. A new address clears it, so enter it again."},
@@ -42,7 +82,6 @@ func Register(r *adapter.Registry) {
 	}, func(v adapter.Values) adapter.Service {
 		return &apprise{remote.New("Apprise", v["url"], true, nil), v["key"], v["tag"]}
 	})
-	registerEmail(r)
 }
 
 func connected(details ...adapter.Detail) adapter.Health {

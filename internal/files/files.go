@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"cachearr/internal/adapter"
 )
@@ -191,14 +192,22 @@ func video(b []byte) bool {
 func Name(s string) string {
 	s = strings.NewReplacer(": ", " - ", ":", "-", "/", "-", "\\", "-", "\"", "'", "?", "", "*", "", "<", "", ">", "", "|", "-").Replace(s)
 	s = strings.Join(strings.FieldsFunc(s, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }), " ")
-	for len(s) > 150 { // leaves room for the year, ID and extension
-		r := []rune(s)
-		s = string(r[:len(r)-1])
-	}
+	s = Cut(s, 150) // leaves room for the year, ID and extension
 	if s = strings.Trim(s, ". "); s == "" {
 		return "Untitled"
 	}
 	return s
+}
+
+// Cut shortens a text to at most n bytes, between two characters.
+func Cut(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }
 
 // Link points path at target in one step, so a player never finds the file missing.

@@ -451,14 +451,22 @@ var basic = []*tool{
 			f, err := c.follow(a.find())
 			return aFind(f, a), err
 		}},
-	{"interactive_open", "Look inside a release", "Shows the files of a release from an interactive search, and what Cachearr thinks each one is. A release may have to be added to the debrid account for that.", []string{"POST /api/movies/{id}/find/{find}/open", "POST /api/shows/{id}/find/{find}/open", "GET /api/movies/{id}/find/{find}", "GET /api/shows/{id}/find/{find}"},
-		[]arg{aKind, anID, aSearch, aNumber}, false,
+	{"interactive_open", "Look inside a release", "Shows the files of a release from an interactive search, and what Cachearr thinks each one is. A release may have to be added to the debrid account for that. How long the files run shows whether they hold what they say.", []string{"POST /api/movies/{id}/find/{find}/open", "POST /api/shows/{id}/find/{find}/open", "POST /api/movies/{id}/find/{find}/times", "POST /api/shows/{id}/find/{find}/times", "GET /api/movies/{id}/find/{find}", "GET /api/shows/{id}/find/{find}"},
+		[]arg{aKind, anID, aSearch, aNumber, {"running_times", "boolean", false, "Read how long the files run, even if the release has to be added to the account for that. Ask again for the rest of a big pack.", nil}}, false,
 		func(c *caller, a args) (any, error) {
 			f, err := c.follow(a.find())
-			if err == nil && f["working"] == "" {
+			if o := inner(f, "opened"); err == nil && f["working"] == "" && (o == nil || o["key"] != a["release"] || !a.on("running_times")) {
 				if err = c.call(c.r.Context(), "POST", a.find()+"/open", map[string]any{"key": a["release"]}, nil); err == nil {
 					f, err = c.follow(a.find())
 				}
+			}
+			if o := inner(f, "opened"); err == nil && a.on("running_times") && o != nil && o["times"] != "reading" {
+				if err = c.call(c.r.Context(), "POST", a.find()+"/times", map[string]any{"key": a["release"]}, nil); err == nil {
+					f, err = c.follow(a.find())
+				}
+			}
+			if err == nil {
+				f, err = c.timed(a.find(), f)
 			}
 			return aFind(f, a), err
 		}},

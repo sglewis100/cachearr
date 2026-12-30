@@ -1,7 +1,24 @@
 import { has, lines } from "./filter";
 
 // One file of a release, and what a person or Cachearr says it is.
-export type Matched = { name: string; size: number; season: number; episodes: number[]; part?: number; movie: boolean };
+export type Matched = { name: string; size: number; season: number; episodes: number[]; part?: number; movie: boolean; seconds?: number; unread?: boolean };
+
+// How long the files of a release should run, by season/number, and by an empty name for a movie.
+export type Lengths = { minutes: Record<string, number>; usual?: Record<string, number> };
+
+// What a file's length says about what it's set to. Files that are parts of one episode count together.
+export function runs(f: Matched, files: Matched[], l: Lengths): { text: string; off: boolean } | undefined {
+  if (f.unread) return { text: "Its length couldn't be read. You can still link it.", off: false };
+  if (!f.seconds) return undefined;
+  const min = (s: number) => Math.max(1, Math.round(s / 60)), text = `${min(f.seconds)} min`;
+  const parts = f.episodes.length === 1 ? files.filter((x) => x.season === f.season && x.episodes.length === 1 && x.episodes[0] === f.episodes[0]) : [f];
+  const list = f.movie ? [l.minutes[""] ?? 0] : f.episodes.map((e) => l.minutes[`${f.season}/${e}`] ?? 0), should = list.length && list.every((m) => m > 0) ? list.reduce((a, b) => a + b, 0) : 0;
+  if (!should) return { text, off: false };
+  if (parts.some((x) => !x.seconds)) return { text: `${text}. The parts together should be about ${should} min.`, off: false };
+  const total = parts.reduce((n, x) => n + x.seconds!, 0), ratio = total / 60 / should, usual = (l.usual?.[f.season] ?? 0) / 100;
+  const off = should >= 5 && total >= 60 && (ratio <= 0.6 || ratio >= 1.6) && !(!f.movie && usual > 0 && ratio / usual > 0.8 && ratio / usual < 1.25);
+  return { text: parts.length > 1 ? `${text}. The parts are ${min(total)} min together, and should be about ${should}.` : `${text}, should be about ${should}`, off };
+}
 
 // Names without the folder they all share, which is usually the release's own name again.
 export function shortNames(names: string[]): string[] {

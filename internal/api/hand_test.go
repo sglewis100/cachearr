@@ -56,6 +56,9 @@ func TestInteractiveSearchForApps(t *testing.T) {
 		t.Error(x)
 	}
 	must(ai, "interactive_open", o{"kind": "movie", "id": m, "search": id, "release": n}, "Two.mkv")
+	if x := must(ai, "interactive_open", o{"kind": "movie", "id": m, "search": id, "release": n, "running_times": true}, "runs_minutes"); !strings.Contains(x, `"added_to_the_account":true`) {
+		t.Error(x)
+	}
 	for _, files := range []string{"", "3=movie", "1=S01E01", "Two.mkv", "0=movie"} {
 		if x, bad := ai.tool("interactive_use", o{"kind": "movie", "id": m, "search": id, "release": n, "files": files}); !bad {
 			t.Error(files, x)

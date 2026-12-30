@@ -37,10 +37,15 @@ type Queue struct {
 	Poll     time.Duration
 	Backoff  func(attempt int) time.Duration
 	Timeout  time.Duration
+	Changed  func() // a recurring job started or finished
+
+	mu      sync.Mutex
+	running map[string]int
+	due     map[string]int64
 }
 
 func New(db *sql.DB, log *slog.Logger) *Queue {
-	return &Queue{db: db, log: log, handlers: map[string]Handler{}, wake: make(chan struct{}, 1), Poll: 2 * time.Second, Timeout: 2 * time.Minute,
+	return &Queue{db: db, log: log, handlers: map[string]Handler{}, running: map[string]int{}, due: map[string]int64{}, wake: make(chan struct{}, 1), Poll: 2 * time.Second, Timeout: 2 * time.Minute,
 		Backoff: func(n int) time.Duration { return min(time.Duration(1<<min(n, 10))*15*time.Second, time.Hour) }}
 }
 
@@ -88,6 +93,9 @@ func (q *Queue) Run(ctx context.Context, workers int) error {
 			t := time.NewTicker(r.every)
 			defer t.Stop()
 			for {
+				q.mu.Lock()
+				q.due[r.job.Type] = time.Now().Add(r.every).Unix()
+				q.mu.Unlock()
 				if err := q.Add(ctx, r.job); err != nil && ctx.Err() == nil {
 					q.log.Error("could not queue job", "type", r.job.Type, "error", err)
 				}
@@ -162,11 +170,19 @@ func (q *Queue) next(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	jobErr := q.run(ctx, typ, json.RawMessage(payload))
+	q.count(typ, 1)
+	defer q.count(typ, -1)
+	o := &outcome{}
+	jobErr := q.run(context.WithValue(ctx, outcomeKey{}, o), typ, json.RawMessage(payload))
 	// Record the result even if the app is shutting down.
 	save, cancel := context.WithTimeout(context.WithoutCancel(ctx), 90*time.Second)
 	defer cancel()
 	stamp := time.Now()
+	if jobErr == nil || ctx.Err() == nil {
+		if err := q.record(save, typ, o, jobErr); err != nil {
+			q.log.Error("could not keep how a task went", "type", typ, "error", err)
+		}
+	}
 	switch {
 	case jobErr == nil:
 		_, err = q.db.ExecContext(save, "UPDATE jobs SET status='done', last_error='', updated_at=? WHERE id=?", stamp.UnixMilli(), id)
@@ -185,6 +201,13 @@ func (q *Queue) next(ctx context.Context) (bool, error) {
 		_, err = q.db.ExecContext(save, "UPDATE jobs SET status='failed', last_error=?, updated_at=? WHERE id=? AND status='running'", jobErr.Error(), stamp.UnixMilli(), id)
 	}
 	return true, err
+}
+
+func (q *Queue) count(typ string, by int) {
+	q.mu.Lock()
+	q.running[typ] += by
+	q.mu.Unlock()
+	q.changed(typ)
 }
 
 func (q *Queue) run(ctx context.Context, typ string, payload json.RawMessage) (err error) {

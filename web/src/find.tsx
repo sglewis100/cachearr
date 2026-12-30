@@ -1,13 +1,13 @@
 import { useEffect, useState } from "react";
 import { api, ApiError, message, type Point } from "./api";
-import { age, anyFind, clash, type Matched, sharing, shortNames, sift, tooOld, twiceText } from "./match";
+import { age, anyFind, clash, type Lengths, type Matched, runs, sharing, shortNames, sift, tooOld, twiceText } from "./match";
 import { WrongBackups } from "./wrong";
 import { Check, Choice, Dialog, Input, moment, Problem, useAction } from "./ui";
 import { gb, Points } from "./movies";
 
 type Row = { key: number; title: string; indexer: string; size: number; score: number; points: Point[]; service: string; untried?: string; reason: string; covers: string; state: "cached" | "untried" | "own" | "unchecked" | "uncached"; usenet: boolean; seeders: number; posted: number; current: boolean; extent: string; seasons: number[]; checked: boolean; tried: { triedAt: number; why: string; until: number } | null };
-type Opened = { key: number; title: string; where: string; added: boolean; files: Matched[]; byNumber?: Matched[] };
-type Find = { id: string; words: string; working: "" | "search" | "open" | "use"; progress: string; error: string; results: Row[]; opened: Opened | null; done: { linked: number; failed: { name: string; reason: string }[]; wrong: number[] } | null };
+type Opened = Lengths & { key: number; title: string; where: string; added: boolean; files: Matched[]; byNumber?: Matched[]; times: "ask" | "reading" | "ready" };
+type Find = { id: string; words: string; working: "" | "search" | "open" | "times" | "use"; progress: string; error: string; results: Row[]; opened: Opened | null; done: { linked: number; failed: { name: string; reason: string }[]; wrong: number[] } | null };
 type Season = { number: number; episodes: { number: number; title: string }[] };
 type Kind = "movies" | "shows";
 type Props = { kind: Kind; id: string; title: string; words: string; season?: number; seasons?: Season[]; disabled?: boolean; reload: () => Promise<unknown> };
@@ -32,10 +32,10 @@ function Finder({ kind, id, title, words: start, season = 0, seasons = [], reloa
   const [lost, setLost] = useState("");
   const [last, setLast] = useState<number>();
   const act = useAction();
-  const base = `/api/${kind}/${id}/find`, working = find?.working ?? "";
+  const base = `/api/${kind}/${id}/find`, working = find?.working ?? "", reading = find?.opened?.times === "reading";
   // The search runs on the server, so this only follows along.
   useEffect(() => {
-    if (!find || !working) return;
+    if (!find || !working && !reading) return;
     let off = false;
     const t = setInterval(async () => {
       try {
@@ -43,19 +43,19 @@ function Finder({ kind, id, title, words: start, season = 0, seasons = [], reloa
         if (off) return;
         setLost(""); setFind(f);
         if (f.done) void reload();
-      } catch (e) { if (!off) { setLost(message(e)); if (e instanceof ApiError && e.status && e.status < 500) setFind({ ...find, working: "" }); } }
+      } catch (e) { if (!off) { setLost(message(e)); if (e instanceof ApiError && e.status && e.status < 500) setFind({ ...find, working: "", opened: find.opened && { ...find.opened, times: "ready" } }); } }
     }, 1000);
     return () => { off = true; clearInterval(t); };
-  }, [find?.id, working]);
+  }, [find?.id, working, reading]);
   const drop = (f?: Find) => { if (f) void api("DELETE", `${base}/${f.id}`).catch(() => undefined); };
   const search = async () => { drop(find); setLast(undefined); setLost(""); setFind(await api<Find>("POST", base, { words })); };
-  const look = (r: Row) => act.run(async () => { setLast(r.key); setFind(await api<Find>("POST", `${base}/${find!.id}/open`, { key: r.key })); });
+  const look = (r: Row) => act.run(async () => { setLast(r.key); setFind(await api<Find>("POST", `${base}/${find!.id}/open`, { key: r.key, season })); });
   const close = () => { drop(find); onClose(); };
   const status = <div role="status" className="progress">{working ? <p><span className="spinner" aria-hidden="true" />{find!.progress || "Working on it."}</p> : null}</div>;
   const trouble = act.error || lost || (!working && find?.error);
   if (find?.opened && !find.done) return (
     <Dialog key="match" title="Match the Files" onClose={close} wide>
-      <Match {...{ kind, seasons }} opened={find.opened} busy={!!working || act.busy} onBack={() => setFind({ ...find, opened: null, error: "" })}
+      <Match key={find.opened.key} {...{ kind, seasons }} opened={find.opened} busy={!!working || act.busy} onTime={() => act.run(async () => setFind(await api<Find>("POST", `${base}/${find.id}/times`, { key: find.opened!.key, season })))} onBack={() => setFind({ ...find, opened: null, error: "" })}
         onUse={async (files, anyway) => setFind(await api<Find>("POST", `${base}/${find.id}/use`, { key: find.opened!.key, files, anyway }))} />
       {status}{trouble && <Problem>{trouble}</Problem>}
     </Dialog>
@@ -127,12 +127,14 @@ function List({ kind, season, rows, busy, pending, failed, problem, onLook }: { 
   );
 }
 
+const Runs = ({ value }: { value?: { text: string; off: boolean } }) => value ? <span className={value.off ? "status warning wrap" : "muted"}>{value.off && <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v6M8 12.4v.2" /></svg>}{value.text}{value.off && ". It may be the wrong file."}</span> : null;
+
 // Which part of an episode a file is, when several files are set to the same one.
 export const PartOf = ({ value, most, onChange }: { value?: number; most: number; onChange: (n: number) => void }) => (
   <Choice label="Part" value={value ? String(value) : ""} onChange={(v) => onChange(Number(v))} options={[{ value: "", label: "Choose the part" }, ...Array.from({ length: Math.max(most, value ?? 0) }, (_, n) => ({ value: String(n + 1), label: `Part ${n + 1}` }))]} />
 );
 
-function Match({ kind, seasons, opened, busy, onBack, onUse }: { kind: Kind; seasons: Season[]; opened: Opened; busy: boolean; onBack: () => void; onUse: (files: Matched[], anyway: boolean) => Promise<void> }) {
+function Match({ kind, seasons, opened, busy, onTime, onBack, onUse }: { onTime: () => void; kind: Kind; seasons: Season[]; opened: Opened; busy: boolean; onBack: () => void; onUse: (files: Matched[], anyway: boolean) => Promise<void> }) {
   const [files, setFiles] = useState(opened.files);
   const [order, setOrder] = useState("releases");
   const act = useAction();
@@ -141,17 +143,26 @@ function Match({ kind, seasons, opened, busy, onBack, onUse }: { kind: Kind; sea
   const all = seasons.flatMap((s) => s.episodes.map((e) => ({ value: `${s.number}/${e.number}`, label: `${code(s.number, [e.number])}${e.title ? ` ${e.title}` : ""}` })));
   const playing = act.fields.playing, short = shortNames(files.map((f) => f.name));
   const use = (anyway: boolean) => act.run(() => onUse(taken, anyway));
+  // Lengths come in while a person is already choosing.
+  const read = new Map(opened.files.map((f) => [f.name, f])), timed = files.map((f) => ({ ...f, seconds: read.get(f.name)?.seconds, unread: read.get(f.name)?.unread }));
+  const known = timed.filter((f) => f.seconds || f.unread).length, left = files.length - known;
   return (
     <>
       <p className="release">{opened.title}</p>
       <p>{opened.added ? `It's on ${opened.where} now.` : `It's cached on ${opened.where}.`} {kind === "movies" ? "Choose the file that is the movie." : "Check which episode each file is. Cachearr filled in those it's sure of."} Nothing is linked until you confirm, and current files stay until the new ones have been read successfully.</p>
       {opened.byNumber && <Choice label="Fill in by" value={order} onChange={(v) => { setOrder(v); setFiles(v === "tmdb" ? opened.byNumber! : opened.files); }} options={[{ value: "releases", label: "The order other releases show" }, { value: "tmdb", label: "The files' own numbers" }]} help="Releases that name their episodes number this season in another order than your library. Changing this fills in every file again." />}
+      <div className="search-line">
+        {left > 0 && opened.times !== "reading" && <button type="button" disabled={busy || act.busy} onClick={onTime}>{known ? `Check the other ${left}` : "Check running times"}</button>}
+        <p role="status" className="muted">{opened.times === "reading" ? <><span className="spinner" aria-hidden="true" />Reading how long each file runs, {known} of {files.length} so far. You can go on meanwhile.</>
+          : opened.times === "ask" ? `Shows how long each file runs, to see whether it's the right one. It adds the release to your ${opened.where} account, if it isn't in one already.`
+          : left > 0 ? `Read how long ${known} of ${files.length} files run.` : ""}</p>
+      </div>
       <ul className="rows found match">{files.map((f, n) => {
         const now = f.episodes.length ? `${f.season}/${f.episodes.join("+")}` : "";
         const several = f.episodes.length > 1 ? [{ value: now, label: code(f.season, f.episodes) }] : [];
         return (
           <li key={f.name}><div className="found-file">
-            <strong>{short[n]}</strong><span className="muted">{gb(f.size)}</span>
+            <strong>{short[n]}</strong><span className="muted">{gb(f.size)}</span><Runs value={runs(timed[n]!, timed, opened)} />
             {kind === "movies" ? <Check label="This is the movie" checked={f.movie} onChange={(movie) => setFiles(files.map((x, i) => ({ ...x, movie: i === n && movie })))} />
               : <Choice label="Episode" value={now} onChange={(v) => { const [s, e] = v.split("/"); change(n, v ? { season: Number(s), episodes: e!.split("+").map(Number) } : { episodes: [] }); }} options={[{ value: "", label: "Leave this file out" }, ...several, ...all]} />}
             {f.episodes.length === 1 && [...shared.values()].some((l) => l.includes(f)) && <PartOf value={f.part} most={[...shared.values()].find((l) => l.includes(f))!.length} onChange={(part) => change(n, { part })} />}

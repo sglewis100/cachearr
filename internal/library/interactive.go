@@ -71,6 +71,10 @@ type Opened struct {
 	Added bool       `json:"added"` // it had to be added to find out
 	Files []OpenFile `json:"files"`
 	Plain []OpenFile `json:"byNumber,omitempty"` // by the library's own numbers, where releases go by others
+	// How long the files run. Reading that needs the release in the account.
+	Times   string         `json:"times"`           // reading while that's going on, ready if the rest can be read, or ask if it has to be added first
+	Minutes map[string]int `json:"minutes"`         // how long each episode should run, by season/number, or the movie by an empty name
+	Usual   map[int]int    `json:"usual,omitempty"` // seasons whose files run this percentage of what's listed
 }
 
 type OpenFile struct {
@@ -80,6 +84,8 @@ type OpenFile struct {
 	Episodes []int  `json:"episodes"`       // empty when Cachearr isn't sure
 	Part     int    `json:"part,omitempty"` // of an episode in several files
 	Movie    bool   `json:"movie"`
+	Seconds  int    `json:"seconds,omitempty"` // how long it runs, once that's read
+	Unread   bool   `json:"unread,omitempty"`  // it couldn't be read
 }
 
 // Used is how linking went.
@@ -102,8 +108,11 @@ type handSearch struct {
 	list     []*candidate
 	open     *candidate
 	files    []adapter.File
+	dir      string            // where they are, once the release is in the account
+	placed   map[string]string // what the files are called there, if that differs
 	at       time.Time
 	cancel   context.CancelFunc
+	quiet    context.CancelFunc // ends the reading of running times
 }
 
 func (f *handSearch) set(change func(*Find)) { f.mu.Lock(); defer f.mu.Unlock(); change(&f.view) }
@@ -144,6 +153,7 @@ func (s *Service) StartFind(ctx context.Context, kind, id, words string) (*Find,
 func (f *handSearch) stop() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.hush()
 	if f.cancel != nil && f.view.Working != "use" { // what's being linked is finished
 		f.cancel()
 	}
@@ -366,7 +376,8 @@ func (s *Service) usedHashes(ctx context.Context, id string) (map[string]bool, e
 }
 
 // OpenFind gets the files of one result. Where they aren't known yet, that means adding it.
-func (s *Service) OpenFind(ctx context.Context, kind, id, find string, key int) (*Find, error) {
+// The running times are read for the season it was for first.
+func (s *Service) OpenFind(ctx context.Context, kind, id, find string, key, season int) (*Find, error) {
 	f, err := s.searchByID(kind, id, find)
 	if err != nil {
 		return nil, err
@@ -378,9 +389,12 @@ func (s *Service) OpenFind(ctx context.Context, kind, id, find string, key int) 
 		return nil, ErrNotFound
 	}
 	if !s.runFind(ctx, f, "open", "Looking at its files.", func(ctx context.Context) error {
-		f.set(func(v *Find) { v.Opened = nil })
+		f.mu.Lock()
+		f.hush()
+		f.dir, f.placed, f.view.Opened = "", nil, nil
+		f.mu.Unlock()
 		c := f.list[key]
-		files, added, err := s.openUp(ctx, f, c)
+		dir, files, added, err := s.openUp(ctx, f, c)
 		if row := s.findRow(f.t, key, c); err == nil || c.r.Hash != "" { // what was found out about it
 			f.mu.Lock()
 			old := f.view.Results[key]
@@ -405,16 +419,22 @@ func (s *Service) OpenFind(ctx context.Context, kind, id, find string, key int) 
 		if err != nil {
 			return err
 		}
-		o := &Opened{Key: key, Title: c.r.Title, Where: c.service.Name, Added: added}
+		o := &Opened{Key: key, Title: c.r.Title, Where: c.service.Name, Added: added, Times: "ask"}
 		if o.Files, o.Plain, err = s.suggest(ctx, f, c, files); err != nil {
 			return err
 		}
 		if len(o.Files) == 0 {
 			return &Stop{"It has no video files."}
 		}
+		if o.Minutes, o.Usual, err = s.shouldRun(ctx, f); err != nil {
+			return err
+		}
 		f.mu.Lock()
-		defer f.mu.Unlock()
-		f.open, f.files, f.view.Opened = c, files, o
+		f.open, f.files, f.dir, f.view.Opened = c, files, dir, o
+		f.mu.Unlock()
+		if dir != "" {
+			s.readTimes(f, season, false)
+		}
 		return nil
 	}) {
 		return nil, &Stop{"Cachearr is still busy with this search."}
@@ -423,7 +443,7 @@ func (s *Service) OpenFind(ctx context.Context, kind, id, find string, key int) 
 }
 
 // openUp finds a release's files. TorBox tells them from its cache, so nothing is added for that.
-func (s *Service) openUp(ctx context.Context, f *handSearch, c *candidate) (files []adapter.File, added bool, _ error) {
+func (s *Service) openUp(ctx context.Context, f *handSearch, c *candidate) (dir string, files []adapter.File, added bool, _ error) {
 	t := f.t
 	t.grabbed, t.chosen = 0, true
 	c.v.Rejected, c.v.Blocked = "", false // the person knows better
@@ -434,26 +454,25 @@ func (s *Service) openUp(ctx context.Context, f *handSearch, c *candidate) (file
 		f.set(func(v *Find) { v.Progress = "Checking whether it's cached." })
 		if c.r.Hash == "" && !c.r.Usenet {
 			if err := c.from.Resolve(ctx, &c.r); err != nil || c.r.Hash == "" {
-				return nil, false, &Stop{"The indexer didn't provide its details, so it can't be used."}
+				return "", nil, false, &Stop{"The indexer didn't provide its details, so it can't be used."}
 			}
 		}
 		c.v.Points = slices.DeleteFunc(c.v.Points, func(p release.Point) bool { return p.Label == availability })
 		if err := s.checkCache(ctx, t, []*candidate{c}, func(*candidate, []adapter.File) string { return "" }); err != nil {
-			return nil, false, err
+			return "", nil, false, err
 		}
 		if c.service == nil && len(c.untried) == 0 {
 			if c.nofile != "" {
-				return nil, false, &Stop{c.nofile}
+				return "", nil, false, &Stop{c.nofile}
 			}
-			return nil, false, &Stop{cmp.Or(c.v.Rejected, "It isn't cached, so it can't be used.")}
+			return "", nil, false, &Stop{cmp.Or(c.v.Rejected, "It isn't cached, so it can't be used.")}
 		}
 		c.v.Rejected = ""
 	}
 	if c.service != nil && len(c.files) > 0 {
-		return c.files, false, nil
+		return "", c.files, false, nil
 	}
-	_, files, added, err := s.obtainChosen(ctx, f, c)
-	return files, added, err
+	return s.obtainChosen(ctx, f, c)
 }
 
 // obtainChosen adds a release, wherever it turns out to be cached, and lists what's in it.
@@ -720,6 +739,9 @@ func (s *Service) UseFind(ctx context.Context, actor, kind, id, find string, u U
 		}
 	}
 	if !s.runFind(ctx, f, "use", "Getting it ready.", func(ctx context.Context) error {
+		f.mu.Lock()
+		f.hush() // the files are read for real now
+		f.mu.Unlock()
 		done, err := s.useChosen(ctx, f, c, actor, want, u.Anyway)
 		if err == nil {
 			f.set(func(v *Find) { v.Done, v.Opened = done, nil })

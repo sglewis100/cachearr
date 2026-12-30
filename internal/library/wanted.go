@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"cachearr/internal/adapter"
 	"cachearr/internal/release"
 )
 
@@ -58,6 +59,7 @@ type Blacklist struct {
 	Counts map[string]int `json:"counts"` // for each kind
 	Total  int            `json:"total"`  // that match
 	Items  []Avoided      `json:"items"`
+	Others bool           `json:"others"` // more than one debrid service is connected
 }
 
 const listPage = 100
@@ -89,6 +91,11 @@ func (s *Service) Blacklisted(ctx context.Context, query, kind string, skip int)
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	debrids, err := s.conn.Ready(ctx, adapter.Debrid)
+	if err != nil {
+		return nil, err
+	}
+	b.Others = len(debrids) > 1
 	where, args := "WHERE (?2='' OR kind=?2 OR ?2='open' AND kind<>'good')", []any{now, kind}
 	words := strings.Fields(strings.NewReplacer(".", " ", "_", " ", "-", " ").Replace(query))
 	for _, w := range words[:min(len(words), 10)] {

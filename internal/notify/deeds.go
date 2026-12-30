@@ -76,9 +76,9 @@ var deeds = map[string]deed{
 	"settings.inbox_changed":      {"settings", "changed what the Notifications page shows", "/settings/services/notifications"},
 	"settings.reach_changed":      {"settings", "changed where the API and MCP server can be used from", "/settings/users"},
 	"settings.proxies_changed":    {"settings", "changed the trusted proxies", "/settings/users"},
-	"skin.shared":                 {"settings", "shared the skin {s} with everyone", "/profile"},
-	"skin.changed":                {"settings", "changed the shared skin {s}", "/profile"},
-	"skin.removed":                {"settings", "deleted the shared skin {s}", "/profile"},
+	"skin.shared":                 {"settings", "shared the skin {s} with everyone", "/profile/theme"},
+	"skin.changed":                {"settings", "changed the shared skin {s}", "/profile/theme"},
+	"skin.removed":                {"settings", "deleted the shared skin {s}", "/profile/theme"},
 	"settings.address_changed":    {"settings", "changed Cachearr's address", "/settings/services/notifications"},
 }
 

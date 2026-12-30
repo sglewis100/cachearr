@@ -238,6 +238,7 @@ func (s *Service) places(ctx context.Context, t *tools) ([]integrations.Ready, e
 // fillBackups looks for the next few missing backups.
 func (s *Service) fillBackups(ctx context.Context) error {
 	if !s.filling.TryLock() {
+		jobs.Quiet(ctx)
 		return nil
 	}
 	defer s.filling.Unlock()
@@ -256,10 +257,12 @@ func (s *Service) fillBackups(ctx context.Context) error {
 	}
 	set, err := s.healthSettings(ctx)
 	if err != nil || set.Backups == noBackups {
+		jobs.Say(ctx, "Turned off")
 		return err
 	}
 	var b brake
 	if err := s.saved(ctx, "brake", &b); err != nil || b.On {
+		jobs.Say(ctx, whilePaused)
 		return err
 	}
 	t, err := s.toolsFor(ctx, func(context.Context) (string, error) { return "", nil })
@@ -271,6 +274,7 @@ func (s *Service) fillBackups(ctx context.Context) error {
 	}
 	services, err := s.places(ctx, t)
 	if err != nil || len(services) < 2 {
+		jobs.Say(ctx, "Needs two debrid services")
 		return err
 	}
 	units, err := s.units(ctx)
@@ -279,6 +283,14 @@ func (s *Service) fillBackups(ctx context.Context) error {
 	}
 	defer s.hub.Publish(HealthTopic)
 	defer s.seeking("")
+	have := func() (n int, err error) {
+		err = s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM backups").Scan(&n)
+		return
+	}
+	before, err := have()
+	if err != nil {
+		return err
+	}
 	turns := 0
 	for _, u := range units {
 		if turns == perTurn || ctx.Err() != nil {
@@ -311,6 +323,20 @@ func (s *Service) fillBackups(ctx context.Context) error {
 		if err := s.fillSame(ctx, t, u, services); err != nil {
 			return err
 		}
+	}
+	after, err := have()
+	switch {
+	case ctx.Err() != nil: // out of time, which is usual when there's much to do
+		jobs.Say(ctx, plural(turns, "title")+" searched")
+		return nil
+	case err != nil:
+		return err
+	case turns == 0 && after <= before:
+		jobs.Say(ctx, nothingDue)
+	case after <= before:
+		jobs.Say(ctx, plural(turns, "title")+" searched, no copy found")
+	default:
+		jobs.Say(ctx, plural(turns, "title")+" searched, "+plural(after-before, "backup file")+" added")
 	}
 	return nil
 }

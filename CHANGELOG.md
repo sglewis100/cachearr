@@ -4,6 +4,17 @@ What changed in each version of Cachearr, newest first.
 
 > **Why can't I download versions before 0.8.5?** They were made while Cachearr was private, and they lack the safer setup and sign-in that came with 0.8.5. Their images and downloads were removed so that nobody installs one by accident. The notes below stay for reference, and the older code is still in the repository's commit history.
 
+## 0.9.1 (2026-12-30)
+
+- **Home and notifications for each person:** everyone arranges their own Home page and chooses their own notifications in My Profile, which now has tabs. Notification services set up before move to the first admin's profile. Settings keeps the default Home page, the mail server and your own ntfy server.
+- **Tasks:** a new page shows everything Cachearr does on a schedule, how it went and when it runs next. You can start a task early.
+- **Running times in Interactive search:** see how long each file runs next to how long it should be, with a warning when it's probably the wrong one. It works for torrents and Usenet.
+- **Shorter Check folder window:** what's ready to add is one line that opens, renames are in a Preview, and only what needs your choice takes up room.
+- **Links from a service's trouble** lead to that service. One with a problem is checked every 5 minutes until it works again.
+- **Requests** can show everyone's or only your own. People who can't approve requests see their own, and others' once approved.
+- People with the Limited or Read only role no longer see releases, scores and searches on title pages, in Activity or in notifications.
+- The Blacklist says more clearly why each release is there and when it can be used again.
+
 ## 0.9.0 (2026-12-30)
 
 - **Choose the episode order:** your TV library can follow TheTVDB instead of TMDB, with your own key. Cachearr shows every change first, checks that your media servers use the same order, renames the files, and puts back what people watched. You can switch back at any time. New libraries still follow TMDB. See [Episode order](docs/guide.md#episode-order).

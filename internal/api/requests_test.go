@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -84,6 +85,16 @@ func TestRequests(t *testing.T) {
 		t.Error(text)
 	}
 	sam.want(409, "POST", "/api/requests", sintel) // it's in the library now
+	// Others see what was approved, once, but not for whom or by whom. Pending and declined ones stay private.
+	lou, _ := a.user(admin, "lou", "limited")
+	if _, text := lou.do("GET", "/api/requests", nil); strings.Contains(text, "sam") || strings.Contains(text, "kim") || strings.Contains(text, "fay") {
+		t.Error(text)
+	}
+	if l := lou.requests().List; len(l) != 1 || l[0].Mine || l[0].Status != "approved" || l[0].Title != "Sintel" || l[0].TitleID == "" {
+		t.Errorf("%+v", l)
+	}
+	lou.want(200, "GET", "/api/requests/"+id, nil)
+	lou.want(404, "GET", "/api/requests/"+show, nil)
 
 	// The movie's own history says who asked for it and who approved it.
 	l := sam.requests().List
@@ -146,8 +157,10 @@ func TestRequests(t *testing.T) {
 	full.want(200, "GET", "/api/requests/"+id, nil)
 	// Someone new with the same name doesn't inherit them.
 	heir, _ := a.user(admin, "sam", "limited")
-	if l := heir.requests().List; len(l) != 0 {
-		t.Errorf("%+v", l)
+	for _, r := range heir.requests().List {
+		if r.Mine || r.Status != "approved" {
+			t.Errorf("%+v", r)
+		}
 	}
 }
 
@@ -170,16 +183,52 @@ func TestNotificationSettings(t *testing.T) {
 	admin := a.admin()
 	full, _ := a.user(admin, "fay", "full")
 	o1 := o{"events": []string{"ready"}, "quiet": true, "from": "22:00", "to": "07:00", "digest": false, "at": "09:00"}
-	admin.want(404, "PUT", "/api/notifications/nope", o1)
-	admin.want(404, "POST", "/api/notifications/nope/test", nil)
-	full.want(403, "GET", "/api/notifications", nil)
-	full.want(200, "PUT", "/api/me/notifications", o1)
-	if m := full.want(200, "GET", "/api/me/notifications", nil); m["available"] != false || !m["options"].(map[string]any)["quiet"].(bool) {
+	full.want(404, "PUT", "/api/me/notifications/nope", o{"options": o1})
+	full.want(200, "PUT", "/api/me/notifications/email", o{"options": o1})
+	full.want(409, "POST", "/api/me/notifications", o{"type": "webhook", "values": o{"webhook": "http://192.168.1.1"}})
+	if m := full.want(200, "GET", "/api/me/notifications", nil); m["available"] != false || !m["email"].(map[string]any)["options"].(map[string]any)["quiet"].(bool) || len(m["offers"].([]any)) != 1 {
 		t.Error(m)
 	}
+	id := admin.want(200, "POST", "/api/me/notifications", o{"type": "webhook", "values": o{"webhook": "http://192.168.1.1"}})["id"].(string)
+	full.want(404, "POST", "/api/me/notifications/"+id+"/test", nil)
+	full.want(404, "PUT", "/api/me/notifications/"+id, o{"enabled": false})
+	admin.want(200, "DELETE", "/api/me/notifications/"+id, nil)
 	full.want(409, "POST", "/api/me/notifications/email/test", nil)
 	admin.want(422, "PUT", "/api/settings/address", o{"address": "cachearr.example"})
 	if x := admin.want(200, "PUT", "/api/settings/address", o{"address": "https://cachearr.example/"}); x["address"] != "https://cachearr.example" {
 		t.Error(x)
+	}
+}
+
+func TestHomeForEach(t *testing.T) {
+	a := newApp(t)
+	admin := a.admin()
+	sam, _ := a.user(admin, "sam", "limited")
+	order := func(b *browser) string {
+		t.Helper()
+		m := b.want(200, "GET", "/api/me/home", nil)
+		out := fmt.Sprint(m["own"])
+		for _, x := range m["blocks"].([]any) {
+			x := x.(map[string]any)
+			out += fmt.Sprint(" ", x["id"], x["on"])
+		}
+		return out
+	}
+	if got := order(sam); got != "false comingtrue librarytrue" {
+		t.Error(got)
+	}
+	sam.want(403, "GET", "/api/settings/home", nil)
+	sam.want(400, "PUT", "/api/me/home", o{"blocks": []o{{"id": "library", "on": true}, {"id": "services", "on": true}}})
+	sam.want(200, "PUT", "/api/me/home", o{"blocks": []o{{"id": "library", "on": true}, {"id": "coming", "on": false}}})
+	admin.want(200, "PUT", "/api/settings/home", []o{{"id": "coming", "on": true}, {"id": "library", "on": false}, {"id": "services", "on": true}, {"id": "playing", "on": true}})
+	if got := order(sam); got != "true librarytrue comingfalse" {
+		t.Error(got)
+	}
+	if got := order(admin); got != "false comingtrue libraryfalse servicestrue playingtrue" {
+		t.Error(got)
+	}
+	sam.want(200, "PUT", "/api/me/home", o{"blocks": nil})
+	if got := order(sam); got != "false comingtrue libraryfalse" {
+		t.Error(got)
 	}
 }

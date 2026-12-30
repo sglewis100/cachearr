@@ -67,13 +67,13 @@ function Title({ g, asked, manage, go, reload, onAsk }: { g: Group; asked?: { co
       </div>
       <div role="status">{working ? <p><span className="spinner" aria-hidden="true" />{working.note || "Searching."}</p> : <>
         {over && <p><strong className="status warning">Search finished.</strong> {asked.count > g.list.length ? `Found ${asked.count - g.list.length} of ${asked.count}.` : "Still missing."}</p>}
-        {reasons.size === 1 && <p>{first.note || "Not searched for yet."}</p>}
+        {reasons.size === 1 && (first.note || !searched) && <p>{first.note || "Not searched for yet."}</p>}
       </>}</div>
       {!working && <NextLook at={next || 1} soon="within a few minutes" />}
       {searched > 0 && !working && <p className="muted">Last searched {moment(searched)}.</p>}
       {act.error && <Problem>{act.error}</Problem>}
       {g.show && !one && <details><summary>Show the episodes</summary><ul className="rows">{g.list.map((m) => (
-        <li key={code(m)}><span><a href={episode(m)} onClick={follow(episode(m), go)}>{code(m)}{m.name && `: ${m.name}`}</a> <span className="muted">{m.aired && date(m.aired)}</span>{reasons.size > 1 && <><br /><span className="muted">{m.note || "Not searched for yet."}</span></>}</span></li>))}</ul></details>}
+        <li key={code(m)}><span><a href={episode(m)} onClick={follow(episode(m), go)}>{code(m)}{m.name && `: ${m.name}`}</a> <span className="muted">{m.aired && date(m.aired)}</span>{reasons.size > 1 && <><br /><span className="muted">{m.note || (m.searchedAt ? "Not found yet." : "Not searched for yet.")}</span></>}</span></li>))}</ul></details>}
     </div></li>
   );
 }

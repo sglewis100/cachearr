@@ -5,6 +5,8 @@ import { MySkins } from "./skineditor";
 import { skins, type Appearance, type Colors, type Custom, type Mode } from "./skins";
 import { TwoFactor } from "./twofactor";
 import { MyNotices, MyPage } from "./notices";
+import { MyHome } from "./home";
+import { pageOf } from "./services";
 import { Restore, SetupCode } from "./appbackups";
 import { usePending } from "./requests";
 import { can, date, gb, SetupNote } from "./movies";
@@ -14,7 +16,7 @@ import { Unfinished } from "./wizard";
 import { Lines, type Day } from "./lines";
 import { quality, scores } from "./filter";
 import { SaveLine, useUnsaved } from "./unsaved";
-import { follow, HealthNote, Input, Logo, Problem, StatusMark, useAction } from "./ui";
+import { follow, HealthNote, Input, Logo, Problem, StatusMark, Tabs, useAction } from "./ui";
 
 export function Entry({ setup, onDone }: { setup: boolean; onDone: (u: User) => void }) {
   const [who, setWho] = useState({ username: "", password: "" });
@@ -85,7 +87,7 @@ function Bars({ title, list, go }: { title: string; list: { label: string; n: nu
 const count = (n: number) => n.toLocaleString();
 const size = (n: number) => (n ? gb(n) : "0 GB");
 
-function Charts({ page, files, days, go }: { page: string; files: InFile[]; days?: Day[]; go: (p: string) => void }) {
+function Charts({ page, files, days, go, manage }: { page: string; manage: boolean; files: InFile[]; days?: Day[]; go: (p: string) => void }) {
   const kind = page === "/movies" ? "movies" : "shows";
   const gaps = days?.at(-1)?.missing[kind]; // one line for each number of backups a file can be short of
   const sum = (f: (x: InFile) => boolean) => files.reduce((n, x) => n + (f(x) ? x.count : 0), 0);
@@ -94,13 +96,15 @@ function Charts({ page, files, days, go }: { page: string; files: InFile[]; days
   return (
     <div className="charts">
       <Bars title="Video quality" go={go} list={[["4k", "4K"], ["1080p", "1080p"], ["lower", "Below 1080p"]].map(([v, l]) => bar("quality", v!, l!, (x) => quality(x.resolution) === v))} />
-      <Bars title="File score" go={go} list={[["high", "80 or more"], ["middle", "60 to 79"], ["low", "Below 60"]].map(([v, l]) => bar("score", v!, l!, inBand(v!)))} />
-      <Bars title="Debrid service" go={go} list={[...new Set(files.map((x) => x.service))].sort().map((v) => bar("service", v, v, (x) => x.service === v))} />
+      {manage && <Bars title="File score" go={go} list={[["high", "80 or more"], ["middle", "60 to 79"], ["low", "Below 60"]].map(([v, l]) => bar("score", v!, l!, inBand(v!)))} />}
+      {manage && <Bars title="Debrid service" go={go} list={[...new Set(files.map((x) => x.service))].sort().map((v) => bar("service", v, v, (x) => x.service === v))} />}
       {days && <>
         <Lines title={kind === "movies" ? "Movies added" : "Episodes added"} days={days} say={count} lines={[{ value: (d) => d[kind].added }]} />
+        {manage && <>
         <Lines title="Fixes and redownloads" days={days} say={count} lines={[{ value: (d) => d[kind].replaced }]} />
         <Lines title="GB downloaded" days={days} say={size} lines={[{ name: "In use", value: (d) => d[kind].bytes }, { name: "Backups", value: (d) => d[kind].backups }]} />
         {gaps && gaps.length > 0 && <Lines title="Backups missing" running days={days} say={count} lines={gaps.map((_, n) => ({ name: gaps.length > 1 ? `${n + 1} missing` : undefined, value: (d) => d.missing[kind]?.[n] }))} />}
+        </>}
       </>}
     </div>
   );
@@ -114,8 +118,8 @@ export function Home({ me, go }: { me: User; go: (p: string) => void }) {
   const sum = (f: (s: Listed) => number) => shows.data?.reduce((n, s) => n + f(s), 0) ?? 0;
   const coming = shows.data?.flatMap((s) => (s.next ? [{ ...s.next, id: s.id, show: s.info.title }] : [])).sort((a, b) => a.airAt - b.airAt).slice(0, 8) ?? [];
   const n = (s: string[]) => movies.data?.filter((m) => s.includes(m.status)).length ?? 0;
-  const admin = can(me, "integrations.manage"), pending = usePending(me);
-  const layout = useApi<HomeBlock[]>("/api/settings/home");
+  const manage = can(me, "library.manage"), admin = can(me, "integrations.manage"), pending = usePending(me);
+  const layout = useApi<{ blocks: HomeBlock[] }>("/api/me/home");
   const services = useApi<Integration[]>(admin ? "/api/integrations" : "", "integrations");
   const some = !!movies.data && (movies.data.length > 0 || !admin);
   const parts: Record<string, ReactNode> = {
@@ -130,7 +134,7 @@ export function Home({ me, go }: { me: User; go: (p: string) => void }) {
     services: !!services.data?.length && (
       <section>
         <h2>Service Health</h2>
-        <ul className="rows two">{services.data.map((i) => <li key={i.id}><strong>{i.name}</strong><StatusMark state={i.health.state} off={!i.enabled} /></li>)}</ul>
+        <ul className="rows two">{services.data.map((i) => <li key={i.id}><strong><a className="quiet" href={pageOf(i.kind)} onClick={follow(pageOf(i.kind), go)}>{i.name}</a></strong><StatusMark state={i.health.state} off={!i.enabled} /></li>)}</ul>
         <button onClick={() => go("/settings/services")}>Manage services</button>
       </section>
     ),
@@ -146,9 +150,9 @@ export function Home({ me, go }: { me: User; go: (p: string) => void }) {
                   <Count {...{ go }} to="/movies?status=ready" label="Ready to watch" n={n(["available"])} />
                   <Count {...{ go }} to="/movies?status=missing" label="Being looked for" n={n(["wanted", "working"])} />
                   <Count {...{ go }} to="/movies?status=unreleased" label="Not released yet" n={n(["waiting"])} />
-                  <Count {...{ go }} to="/movies?status=better" label="Could use an upgrade" n={movies.data!.filter((m) => m.file?.better).length} />
+                  {manage && <Count {...{ go }} to="/movies?status=better" label="Could use an upgrade" n={movies.data!.filter((m) => m.file?.better).length} />}
                 </ul>
-                <Charts page="/movies" go={go} days={week.data} files={movies.data!.flatMap((m) => (m.file ? [{ ...m.file, count: 1 }] : []))} />
+                <Charts page="/movies" manage={manage} go={go} days={week.data} files={movies.data!.flatMap((m) => (m.file ? [{ ...m.file, count: 1 }] : []))} />
               </> : <p className="muted">Movies will appear here once they've been added.</p>}
             </section>
           )}
@@ -159,9 +163,9 @@ export function Home({ me, go }: { me: User; go: (p: string) => void }) {
                 <Count {...{ go }} to="/shows?status=ready" label="Episodes ready to watch" n={sum((s) => s.ready)} />
                 <Count {...{ go }} to="/shows?status=missing" label="Episodes being looked for" n={sum((s) => s.missing)} />
                 <Count {...{ go }} to="/shows?status=unreleased" label="Episodes not released yet" n={sum((s) => s.unaired)} />
-                <Count {...{ go }} to="/shows?status=better" label="Episodes that could use an upgrade" n={sum((s) => s.better)} />
+                {manage && <Count {...{ go }} to="/shows?status=better" label="Episodes that could use an upgrade" n={sum((s) => s.better)} />}
               </ul>
-              <Charts page="/shows" go={go} days={week.data} files={shows.data.flatMap((s) => s.files)} />
+              <Charts page="/shows" manage={manage} go={go} days={week.data} files={shows.data.flatMap((s) => s.files)} />
             </section>
           )}
         </div>
@@ -172,12 +176,13 @@ export function Home({ me, go }: { me: User; go: (p: string) => void }) {
     <>
       <header className="head"><div><h1>Home</h1></div></header>
       {can(me, "system.manage") && <Unfinished go={go} />}
+      {can(me, "system.manage") && <ProxyAlert go={go} />}
       {admin && set.data?.missing && <SetupNote me={me} missing={set.data.missing} go={go} />}
       {can(me, "library.manage") && <FileAlert me={me} go={go} />}
       {pending > 0 && <section className="setup"><h2>{pending === 1 ? "1 request is waiting" : `${pending} requests are waiting`}</h2><button onClick={() => go("/requests")}>Open requests</button></section>}
       {[movies, shows, services, layout].map((x, k) => x.error && <Problem key={k}>{x.error}</Problem>)}
       {services.data && <Attention services={services.data} go={go} />}
-      {layout.data?.filter((b) => b.on).map((b) => <Fragment key={b.id}>{parts[b.id]}</Fragment>)}
+      {layout.data?.blocks.filter((b) => b.on).map((b) => <Fragment key={b.id}>{parts[b.id]}</Fragment>)}
     </>
   );
 }
@@ -216,11 +221,18 @@ function FileAlert({ me, go }: { me: User; go: (p: string) => void }) {
   return bad ? <section className="setup"><h2>{bad === 1 ? "1 broken file" : `${bad} broken files`}</h2><p>{data.settings.repair ? "Cachearr is looking for replacements." : "Automatic replacement is off."}</p><button onClick={() => go("/files")}>Open File Health</button></section> : null;
 }
 
+// Shown to admins whose proxy isn't named, as strangers can then hold up everyone's sign-in.
+function ProxyAlert({ go }: { go: (p: string) => void }) {
+  const { data } = useApi<{ through: string }>("/api/settings/proxies");
+  if (!data?.through) return null;
+  return <section className="setup"><h2>Tell Cachearr about your reverse proxy</h2><p>You came in through a proxy at {data.through} that Cachearr doesn't know. Everyone who comes that way looks like the same visitor, so a stranger who keeps guessing passwords can keep you from signing in too.</p><button onClick={() => go("/settings/users")}>Name the proxy</button></section>;
+}
+
 // Always at the top of Home, whatever is turned off there.
 function Attention({ services, go }: { services: Integration[]; go: (p: string) => void }) {
   if (!services.length) return <div className="empty"><h2>Connect a debrid service to begin</h2><p>Cachearr finds and links media that's already cached there.</p><button className="primary" onClick={() => go("/settings/services")}>Set up services</button></div>;
   const trouble = services.filter((i) => i.enabled && (i.health.state === "warning" || i.health.state === "error"));
-  return trouble.length ? <section><h2>Needs Attention</h2>{trouble.map((i) => <div className="attention" key={i.id}><h3>{i.name}</h3><HealthNote health={i.health} /></div>)}</section> : null;
+  return trouble.length ? <section><h2>Needs Attention</h2>{trouble.map((i) => { const to = pageOf(i.kind); return <div className="attention" key={i.id}><h3><a href={to} onClick={follow(to, go)}>{i.name}</a></h3><HealthNote health={i.health} /><p><a href={to} onClick={follow(to, go)}>Open its settings</a></p></div>; })}</section> : null;
 }
 
 // A small drawing of the app in the skin's own colors.
@@ -252,17 +264,48 @@ export function AppearancePicker({ legend, value, onChange, fallback }: { legend
   );
 }
 
-export function Personal({ me, status, onMe, go }: { me: User; status: Status; onMe: (u: User) => void; go: (p: string) => void }) {
-  const [error, setError] = useState("");
-  const [changed, setChanged] = useState(0);
-  const act = useAction();
+const profile = [
+  { path: "/profile", name: "Profile" }, { path: "/profile/theme", name: "Theme" }, { path: "/profile/home", name: "Home" }, { path: "/profile/notifications", name: "Notifications" }, { path: "/profile/security", name: "Security" },
+];
+
+export function Personal({ me, status, path, onMe, go }: { me: User; status: Status; path: string; onMe: (u: User) => void; go: (p: string) => void }) {
+  const now = profile.find((t) => t.path === path)?.path ?? "/profile";
+  return (
+    <>
+      <header className="head"><div><h1>My Profile</h1></div></header>
+      <Tabs label="My Profile" tabs={profile} now={now} go={go} />
+      {now === "/profile" && <AboutMe me={me} onMe={onMe} />}
+      {now === "/profile/theme" && <MyTheme me={me} status={status} onMe={onMe} />}
+      {now === "/profile/home" && <MyHome />}
+      {now === "/profile/notifications" && <><MyNotices me={me} go={go} /><MyPage /></>}
+      {now === "/profile/security" && <><Password /><TwoFactor me={me} onMe={onMe} /><Keys me={me} go={go} /></>}
+    </>
+  );
+}
+
+function AboutMe({ me, onMe }: { me: User; onMe: (u: User) => void }) {
   const [name, setName] = useState(me.name);
   const [email, setEmail] = useState(me.email);
   const [kept, setKept] = useState(false);
-  const about = useAction();
+  const act = useAction();
   const dirty = name !== me.name || email !== me.email;
-  const save = () => about.run(async () => { const u = await api<User>("PUT", "/api/me/details", { name, email }); onMe(u); setName(u.name); setEmail(u.email); setKept(true); });
+  const save = () => act.run(async () => { const u = await api<User>("PUT", "/api/me/details", { name, email }); onMe(u); setName(u.name); setEmail(u.email); setKept(true); });
   useUnsaved(dirty, save);
+  return (
+    <section>
+      <h2>About You</h2>
+      <form className="narrow" noValidate onSubmit={(e) => { e.preventDefault(); void save(); }}>
+        <Input label="Name" value={name} onChange={setName} autoComplete="name" error={act.fields.name} help={`Optional. Shown with your username, ${me.username}, in the activity log.`} />
+        <Input label="Email address" type="email" value={email} onChange={setEmail} autoComplete="email" error={act.fields.email} help="Optional. For your notifications. Only you and admins can see it." />
+        {act.error && <Problem>{act.error}</Problem>}
+        <SaveLine dirty={dirty} saved={kept} busy={act.busy} />
+      </form>
+    </section>
+  );
+}
+
+function MyTheme({ me, status, onMe }: { me: User; status: Status; onMe: (u: User) => void }) {
+  const [error, setError] = useState("");
   const mine: Appearance = { mode: me.mode, skin: me.skin };
   const pick = async (a: Appearance) => {
     const before = me;
@@ -271,40 +314,31 @@ export function Personal({ me, status, onMe, go }: { me: User; status: Status; o
     try { await api("PUT", "/api/me/appearance", a); } catch (e) { onMe(before); setError(message(e)); }
   };
   return (
-    <>
-      <header className="head"><div><h1>My Profile</h1></div></header>
+    <section>
+      <h2>Theme</h2>
+      <p className="muted">Auto follows your device.</p>
       {error && <Problem>{error}</Problem>}
-      <section>
-        <h2>About You</h2>
-        <form className="narrow" noValidate onSubmit={(e) => { e.preventDefault(); void save(); }}>
-          <Input label="Name" value={name} onChange={setName} autoComplete="name" error={about.fields.name} help={`Optional. Shown with your username, ${me.username}, in the activity log.`} />
-          <Input label="Email address" type="email" value={email} onChange={setEmail} autoComplete="email" error={about.fields.email} help="Optional. For the notifications below. Only you and admins can see it." />
-          {about.error && <Problem>{about.error}</Problem>}
-          <SaveLine dirty={dirty} saved={kept} busy={about.busy} />
-        </form>
-      </section>
-      <section>
-        <h2>Theme</h2>
-        <p className="muted">Auto follows your device.</p>
-        <AppearancePicker legend="Your theme" value={mine} onChange={pick} fallback={status.appearance} />
-        {(me.mode || me.skin) && <button onClick={() => pick({ mode: "", skin: "" })}>Use the default</button>}
-        <MySkins me={me} now={me.skin || status.appearance.skin} onUse={(skin) => pick({ mode: me.mode || status.appearance.mode, skin })} />
-      </section>
-      <MyPage />
-      <MyNotices me={me} />
-      <TwoFactor me={me} onMe={onMe} />
-      <Keys me={me} go={go} />
-      <section>
-        <h2>Password</h2>
-        <form key={changed} className="narrow" onSubmit={act.submit(async (d) => { await api("PUT", "/api/me/password", { current: d.get("current-password"), password: d.get("new-password") }); setChanged(changed + 1); })}>
-          <Input label="Current password" name="current-password" type="password" autoComplete="current-password" error={act.fields.current} />
-          <Input label="New password" name="new-password" type="password" autoComplete="new-password" error={act.fields.password} help="At least 10 characters. Your other devices will be signed out." />
-          {act.error && <Problem>{act.error}</Problem>}
-          <button type="submit" disabled={act.busy}>Change password</button>
-          <p role="status">{changed > 0 && !act.busy && !act.error && !Object.keys(act.fields).length && "Password changed."}</p>
-        </form>
-      </section>
-    </>
+      <AppearancePicker legend="Your theme" value={mine} onChange={pick} fallback={status.appearance} />
+      {(me.mode || me.skin) && <button onClick={() => pick({ mode: "", skin: "" })}>Use the default</button>}
+      <MySkins me={me} now={me.skin || status.appearance.skin} onUse={(skin) => pick({ mode: me.mode || status.appearance.mode, skin })} />
+    </section>
+  );
+}
+
+function Password() {
+  const [changed, setChanged] = useState(0);
+  const act = useAction();
+  return (
+    <section>
+      <h2>Password</h2>
+      <form key={changed} className="narrow" onSubmit={act.submit(async (d) => { await api("PUT", "/api/me/password", { current: d.get("current-password"), password: d.get("new-password") }); setChanged(changed + 1); })}>
+        <Input label="Current password" name="current-password" type="password" autoComplete="current-password" error={act.fields.current} />
+        <Input label="New password" name="new-password" type="password" autoComplete="new-password" error={act.fields.password} help="At least 10 characters. Your other devices will be signed out." />
+        {act.error && <Problem>{act.error}</Problem>}
+        <button type="submit" disabled={act.busy}>Change password</button>
+        <p role="status">{changed > 0 && !act.busy && !act.error && !Object.keys(act.fields).length && "Password changed."}</p>
+      </form>
+    </section>
   );
 }
 

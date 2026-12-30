@@ -102,6 +102,26 @@ func minutesOf(es []*Episode) (n int) {
 	return
 }
 
+// usually is how long a season's files run compared with what's listed, leaving out some episodes. It's 0
+// with fewer than three files to go by.
+func usually(x *Season, but []*Episode) float64 {
+	var all []float64
+	count := map[string]int{}
+	for _, e := range x.Episodes {
+		count[e.link]++
+	}
+	for _, e := range x.Episodes {
+		if e.Copy != nil && e.Copy.Seconds > 0 && e.Runtime > 0 && count[e.link] == 1 && !slices.ContainsFunc(but, func(o *Episode) bool { return o.Number == e.Number }) {
+			all = append(all, float64(e.Copy.Seconds)/60/float64(e.Runtime))
+		}
+	}
+	if len(all) < 3 {
+		return 0
+	}
+	slices.Sort(all)
+	return all[len(all)/2]
+}
+
 // lengthDoubt compares how long a file runs with how long it should. If the season's other files are off
 // by as much, it's TMDB that's wrong.
 func lengthDoubt(all []*Season, es []*Episode, seconds int) string {
@@ -113,25 +133,11 @@ func lengthDoubt(all []*Season, es []*Episode, seconds int) string {
 	if ratio > 0.6 && ratio < 1.6 {
 		return ""
 	}
-	var others []float64
 	for _, x := range all {
-		if x.Number != es[0].Season {
-			continue
-		}
-		count := map[string]int{}
-		for _, e := range x.Episodes {
-			count[e.link]++
-		}
-		for _, e := range x.Episodes {
-			if e.Copy != nil && e.Copy.Seconds > 0 && e.Runtime > 0 && count[e.link] == 1 && !slices.ContainsFunc(es, func(o *Episode) bool { return o.Number == e.Number }) {
-				others = append(others, float64(e.Copy.Seconds)/60/float64(e.Runtime))
+		if x.Number == es[0].Season {
+			if m := usually(x, es); m > 0 && ratio/m > 0.8 && ratio/m < 1.25 {
+				return ""
 			}
-		}
-	}
-	if len(others) >= 3 {
-		slices.Sort(others)
-		if m := others[len(others)/2]; ratio/m > 0.8 && ratio/m < 1.25 {
-			return ""
 		}
 	}
 	what := "the episode"

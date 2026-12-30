@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError, message, useApi, type LibrarySettings, type User } from "./api";
-import { anyRequest, findRequests, waitingTitles } from "./filter";
+import { anyRequest, findRequests, justMe, waitingTitles } from "./filter";
 import { Name } from "./log";
 import { can, Face, Facts, Poster, Quality, type Info } from "./movies";
 import { allAmounts, amounts, ShowFacts, type Info as ShowInfo } from "./shows";
@@ -16,6 +16,7 @@ const nouns = { movie: "movie", show: "show" };
 
 // Who asked and when, and who decided and when.
 function People({ r, me, go }: { r: Request; me: User; go: (p: string) => void }) {
+  if (!r.username) return <p className="muted">Requested by someone else, approved {moment(r.decidedAt)}</p>;
   const users = can(me, "users.manage"), auto = r.decidedBy === "Cachearr";
   const name = (username: string, own?: string, id?: string) => (username === me.username && (!id || id === me.id) ? "you" : <Name text={person(username, own)} path={users && !!id && `/settings/users/${id}`} go={go} />);
   return (
@@ -34,11 +35,12 @@ export function Requests({ me, go }: { me: User; go: (p: string) => void }) {
   const [open, setOpen] = useState<{ what: "about" | "approve" | "decline" | "withdraw"; r: Request }>();
   const [every, setEvery] = useState(false); // approving all of them
   const [all, setAll] = useState(false);
-  const [f, setF] = useState(anyRequest);
   const approver = can(me, "requests.approve");
-  const found = findRequests(data?.list ?? [], f), filtered = f.text.trim() !== "" || !!f.who || !!f.state;
+  const usual = { ...anyRequest, who: approver ? "" : justMe };
+  const [f, setF] = useState(usual);
+  const found = findRequests(data?.list ?? [], f), filtered = f.text.trim() !== "" || f.who !== usual.who || !!f.state;
   const pending = found.filter((r) => r.status === "pending"), done = found.filter((r) => r.status !== "pending");
-  const people = [...new Map(data?.list.map((r) => [r.username, r.name])).entries()].sort(([a], [b]) => a.localeCompare(b));
+  const people = [...new Map(data?.list.filter((r) => !r.mine).map((r) => [r.username, r.name])).entries()].sort(([a], [b]) => a.localeCompare(b));
   const waiting = waitingTitles(data?.list ?? [], "").length;
   // How titles are getting on changes without a hint of its own.
   useEffect(() => { const t = setInterval(() => void reload(), 30_000); return () => clearInterval(t); }, [reload]);
@@ -68,14 +70,15 @@ export function Requests({ me, go }: { me: User; go: (p: string) => void }) {
       <header className="head"><div><h1>Requests</h1>{data && data.limit > 0 && <p>You've used {data.used} of your {data.limit} requests for this week.</p>}</div>
         {data && <div className="buttons">{approver && waiting > 0 && <button className="primary" aria-haspopup="dialog" onClick={() => setEvery(true)}>Approve all</button>}<button className={approver ? undefined : "primary"} onClick={() => setAsking(true)}>Request a title</button></div>}</header>
       {error && <Problem>{error}</Problem>}
-      {data?.list.length === 0 && <div className="empty"><h2>No requests yet</h2><p>{approver ? "When someone requests a movie or show, you can approve or decline it here." : "Ask for a movie or show, and you'll see here when it's ready to watch."}</p></div>}
+      {data && !found.length && !filtered && <div className="empty"><h2>No requests yet</h2><p>{approver ? "When someone requests a movie or show, you can approve or decline it here." : "Ask for a movie or show, and you'll see here when it's ready to watch."}</p></div>}
       {!!data?.list.length && <section className="browse" aria-label="Search and filter requests">
         <div className="filters">
           <Input label={approver ? "Search by title, year or person" : "Search by title or year"} type="search" value={f.text} onChange={(text) => setF({ ...f, text })} />
-          {approver && <Choice label="Requested by" value={f.who} onChange={(who) => setF({ ...f, who })} options={[{ value: "", label: "Everyone" }, ...people.map(([u, n]) => ({ value: u, label: person(u, n) }))]} />}
+          <Choice label="Requested by" value={f.who} onChange={(who) => setF({ ...f, who })} options={[{ value: "", label: "All users" }, { value: justMe, label: "Just me" }, ...(approver ? people : []).map(([u, n]) => ({ value: u, label: person(u, n) }))]} />
           <Choice label="Status" value={f.state} onChange={(state) => setF({ ...f, state })} options={[{ value: "", label: "All" }, { value: "pending", label: "Waiting for approval" }, { value: "looking", label: "Looking for it" }, { value: "waiting", label: "Not released yet" }, { value: "ready", label: "Ready to watch" }, { value: "declined", label: "Declined" }, { value: "removed", label: "No longer in the library" }]} />
         </div>
-        {filtered && <div className="browse-count"><p role="status" className="muted">{found.length ? `${found.length} of ${data.list.length} requests` : "No requests match."}</p><button onClick={() => setF(anyRequest)}>Clear filters</button></div>}
+        {!approver && !f.who && <p role="status" className="muted">You cannot see other users' pending requests but will see their already approved requests.</p>}
+        {filtered && <div className="browse-count"><p role="status" className="muted">{found.length ? `${found.length} ${found.length === 1 ? "request" : "requests"}` : "No requests match."}</p><button onClick={() => setF(usual)}>Clear filters</button></div>}
       </section>}
       {pending.length > 0 && <section><h2>Waiting for Approval</h2><ul className="requests">{pending.map(row)}</ul></section>}
       {done.length > 0 && <section><h2>{approver ? "Decided" : "Answered"}</h2><ul className="requests">{(all || filtered ? done : done.slice(0, 10)).map(row)}</ul>{!all && !filtered && done.length > 10 && <button onClick={() => setAll(true)}>Show all {done.length}</button>}</section>}

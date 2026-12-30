@@ -87,12 +87,12 @@ export function ApiGuide({ go }: { go: (p: string) => void }) {
   const calls = data?.calls.filter((c) => has(`${c.method} ${c.path} ${c.say} ${c.group}`, text)) ?? [];
   return (
     <>
-      <header className="head"><div><h1>API Guide</h1><p>Use Cachearr from other apps. This page shows what a key of yours can do.</p></div><button onClick={() => go("/profile")}>Back to My Profile</button></header>
+      <header className="head"><div><h1>API Guide</h1><p>Use Cachearr from other apps. This page shows what a key of yours can do.</p></div><button onClick={() => go("/profile/security")}>Back to My Profile</button></header>
       <section>
         <h2>First Steps</h2>
         <Where what="The API" now={data?.reach.api} />
         <ol className="bullets steps">
-          <li>Make an API key in <a href="/profile" onClick={follow("/profile", go)}>My Profile</a>. A read-only key can look at things and never changes any.</li>
+          <li>Make an API key in <a href="/profile/security" onClick={follow("/profile/security", go)}>My Profile</a>. A read-only key can look at things and never changes any.</li>
           <li>Send it with every call, in a header, as below. Never put it in an address, since those end up in logs.</li>
           <li>Answers are JSON. Times are seconds since 1970, and days look like 2026-12-29.</li>
         </ol>

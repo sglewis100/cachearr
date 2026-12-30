@@ -27,6 +27,7 @@ import (
 	"cachearr/internal/files"
 	"cachearr/internal/imports"
 	"cachearr/internal/integrations"
+	"cachearr/internal/jobs"
 	"cachearr/internal/library"
 	"cachearr/internal/live"
 	"cachearr/internal/naming"
@@ -48,6 +49,7 @@ type Server struct {
 	Notify       *notify.Service
 	Registry     *adapter.Registry
 	Hub          *live.Hub
+	Jobs         *jobs.Queue
 	Arr          *arr.Server
 	Log          *slog.Logger
 	Web          fs.FS
@@ -165,25 +167,13 @@ func (s *Server) routes() []route {
 			return done{true}, s.Notify.MarkRead(r.Context(), r.user, b.IDs)
 		}},
 		{"GET", "/api/me/notifications", signedIn, func(_ http.ResponseWriter, r *request) (any, error) { return s.Notify.Mine(r.Context(), r.user) }},
-		{"PUT", "/api/me/notifications", signedIn, func(_ http.ResponseWriter, r *request) (any, error) {
-			b, err := read[notify.Options](r)
-			if err != nil {
-				return nil, err
-			}
-			return done{true}, s.Notify.SaveMine(r.Context(), r.user, b)
+		{"POST", "/api/me/notifications", signedIn, s.saveWay},
+		{"PUT", "/api/me/notifications/{id}", signedIn, s.saveWay},
+		{"DELETE", "/api/me/notifications/{id}", signedIn, func(_ http.ResponseWriter, r *request) (any, error) {
+			return done{true}, s.Notify.RemoveWay(r.Context(), r.user, r.PathValue("id"))
 		}},
-		{"PUT", "/api/me/notifications/{type}", signedIn, func(_ http.ResponseWriter, r *request) (any, error) {
-			b, err := read[notify.WayInput](r)
-			if err != nil {
-				return nil, err
-			}
-			return done{true}, s.Notify.SaveWay(r.Context(), r.user, r.PathValue("type"), b)
-		}},
-		{"DELETE", "/api/me/notifications/{type}", signedIn, func(_ http.ResponseWriter, r *request) (any, error) {
-			return done{true}, s.Notify.RemoveWay(r.Context(), r.user, r.PathValue("type"))
-		}},
-		{"POST", "/api/me/notifications/{type}/test", signedIn, func(_ http.ResponseWriter, r *request) (any, error) {
-			return done{true}, s.Notify.TestMine(r.Context(), r.user, r.PathValue("type"))
+		{"POST", "/api/me/notifications/{id}/test", signedIn, func(_ http.ResponseWriter, r *request) (any, error) {
+			return done{true}, s.Notify.TestMine(r.Context(), r.user, r.PathValue("id"))
 		}},
 
 		{"GET", "/api/users", auth.ManageUsers, func(_ http.ResponseWriter, r *request) (any, error) { return s.Auth.List(r.Context()) }},
@@ -220,18 +210,6 @@ func (s *Server) routes() []route {
 		{"GET", "/api/folders", auth.ManageIntegrations, func(_ http.ResponseWriter, r *request) (any, error) {
 			return files.Suggest(r.Context(), r.URL.Query().Get("path")), nil
 		}},
-		{"GET", "/api/notifications", auth.ManageIntegrations, func(_ http.ResponseWriter, r *request) (any, error) { return s.Notify.Channels(r.Context()) }},
-		{"PUT", "/api/notifications/{id}", auth.ManageIntegrations, func(_ http.ResponseWriter, r *request) (any, error) {
-			b, err := read[notify.Options](r)
-			if err != nil {
-				return nil, err
-			}
-			defer s.Hub.Publish(integrations.Topic)
-			return done{true}, s.Notify.SaveChannel(r.Context(), r.user.Username, r.PathValue("id"), b)
-		}},
-		{"POST", "/api/notifications/{id}/test", auth.ManageIntegrations, func(_ http.ResponseWriter, r *request) (any, error) {
-			return done{true}, s.Notify.Test(r.Context(), r.PathValue("id"))
-		}},
 		{"GET", "/api/settings/address", auth.ManageSystem, func(_ http.ResponseWriter, r *request) (any, error) {
 			a, err := s.Notify.Address(r.Context())
 			return map[string]string{"address": a}, err
@@ -250,10 +228,20 @@ func (s *Server) routes() []route {
 			return map[string]string{"address": a}, err
 		}},
 
-		{"GET", "/api/movies", auth.ViewLibrary, func(_ http.ResponseWriter, r *request) (any, error) { return s.Library.List(r.Context()) }},
+		{"GET", "/api/movies", auth.ViewLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
+			list, err := s.Library.List(r.Context())
+			if err == nil && !r.user.Can(auth.ManageLibrary) {
+				list = library.PlainMovies(list)
+			}
+			return list, err
+		}},
 		{"POST", "/api/movies", auth.ManageLibrary, s.addMovie},
 		{"GET", "/api/movies/{id}", auth.ViewLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
-			return s.Library.Details(r.Context(), r.PathValue("id"))
+			d, err := s.Library.Details(r.Context(), r.PathValue("id"))
+			if err == nil && !r.user.Can(auth.ManageLibrary) {
+				d = d.Plain()
+			}
+			return d, err
 		}},
 		{"GET", "/api/movies/{id}/related", auth.ViewLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
 			return s.Library.Related(r.Context(), r.PathValue("id"))
@@ -323,6 +311,7 @@ func (s *Server) routes() []route {
 			return done{true}, nil
 		}},
 		{"POST", "/api/movies/{id}/find/{find}/open", auth.ManageLibrary, s.openFind("movies")},
+		{"POST", "/api/movies/{id}/find/{find}/times", auth.ManageLibrary, s.timeFind("movies")},
 		{"POST", "/api/movies/{id}/find/{find}/use", auth.ManageLibrary, s.useFind("movies")},
 		{"POST", "/api/shows/{id}/find", auth.ManageLibrary, s.find("shows")},
 		{"GET", "/api/shows/{id}/find/{find}", auth.ManageLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
@@ -333,6 +322,7 @@ func (s *Server) routes() []route {
 			return done{true}, nil
 		}},
 		{"POST", "/api/shows/{id}/find/{find}/open", auth.ManageLibrary, s.openFind("shows")},
+		{"POST", "/api/shows/{id}/find/{find}/times", auth.ManageLibrary, s.timeFind("shows")},
 		{"POST", "/api/shows/{id}/find/{find}/use", auth.ManageLibrary, s.useFind("shows")},
 		{"PUT", "/api/movies/{id}/title", auth.ManageLibrary, s.chooseTitle("movies")},
 		{"PUT", "/api/shows/{id}/title", auth.ManageLibrary, s.chooseTitle("shows")},
@@ -441,7 +431,13 @@ func (s *Server) routes() []route {
 		{"POST", "/api/files/resume", auth.ManageSystem, func(_ http.ResponseWriter, r *request) (any, error) {
 			return done{true}, s.Library.Resume(r.Context(), r.user.Username)
 		}},
-		{"GET", "/api/wanted", auth.ViewLibrary, func(_ http.ResponseWriter, r *request) (any, error) { return s.Library.Wanted(r.Context()) }},
+		{"GET", "/api/wanted", auth.ViewLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
+			list, err := s.Library.Wanted(r.Context())
+			if err == nil && !r.user.Can(auth.ManageLibrary) {
+				list = library.PlainWanted(list)
+			}
+			return list, err
+		}},
 		{"GET", "/api/blacklist", auth.ManageBlacklist, func(_ http.ResponseWriter, r *request) (any, error) {
 			q := r.URL.Query()
 			skip, err := strconv.Atoi(cmp.Or(q.Get("skip"), "0"))
@@ -549,7 +545,13 @@ func (s *Server) routes() []route {
 			k, err := s.Arr.NewKey(r.Context(), r.user.Username)
 			return s.bazarr(r, k, err)
 		}},
-		{"GET", "/api/shows", auth.ViewLibrary, func(_ http.ResponseWriter, r *request) (any, error) { return s.Library.Shows(r.Context()) }},
+		{"GET", "/api/shows", auth.ViewLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
+			list, err := s.Library.Shows(r.Context())
+			if err == nil && !r.user.Can(auth.ManageLibrary) {
+				list = library.PlainShows(list)
+			}
+			return list, err
+		}},
 		{"POST", "/api/shows", auth.ManageLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
 			b, err := read[library.NewShow](r)
 			if err != nil {
@@ -562,12 +564,16 @@ func (s *Server) routes() []route {
 			return x, s.Requests.Fulfil(r.Context(), r.user.Username, x.ID)
 		}},
 		{"GET", "/api/shows/{id}", auth.ViewLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
-			return s.Library.ShowDetails(r.Context(), r.PathValue("id"))
+			d, err := s.Library.ShowDetails(r.Context(), r.PathValue("id"))
+			if err == nil && !r.user.Can(auth.ManageLibrary) {
+				d = d.Plain()
+			}
+			return d, err
 		}},
 		{"GET", "/api/shows/{id}/related", auth.ViewLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
 			return s.Library.RelatedShows(r.Context(), r.PathValue("id"))
 		}},
-		{"GET", "/api/shows/{id}/results", auth.ViewLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
+		{"GET", "/api/shows/{id}/results", auth.ManageLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
 			season, err1 := strconv.Atoi(r.URL.Query().Get("season"))
 			episode, err2 := strconv.Atoi(r.URL.Query().Get("episode"))
 			if err1 != nil || err2 != nil {
@@ -582,7 +588,7 @@ func (s *Server) routes() []route {
 			}
 			return s.Library.ShowResults(r.Context(), r.PathValue("id"), season, episode)
 		}},
-		{"GET", "/api/shows/{id}/history", auth.ViewLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
+		{"GET", "/api/shows/{id}/history", auth.ManageLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
 			season, err1 := strconv.Atoi(r.URL.Query().Get("season"))
 			episode, err2 := strconv.Atoi(r.URL.Query().Get("episode"))
 			if err1 != nil || err2 != nil {
@@ -715,12 +721,16 @@ func (s *Server) routes() []route {
 			return events.Find(r.Context(), s.DB, f, 50)
 		}},
 		{"PUT", "/api/settings/appearance", auth.ManageSystem, s.setDefaults},
+		{"GET", "/api/tasks", auth.ManageSystem, s.tasks},
+		{"POST", "/api/tasks/{id}/run", auth.ManageSystem, s.runTask},
 		{"GET", "/api/settings/proxies", auth.ManageSystem, s.proxySettings},
 		{"PUT", "/api/settings/proxies", auth.ManageSystem, s.saveProxies},
 		{"GET", "/api/settings/reach", auth.ManageSystem, s.reachSettings},
 		{"PUT", "/api/settings/reach", auth.ManageSystem, s.saveReach},
-		{"GET", "/api/settings/home", signedIn, s.home}, // it arranges Home for everybody
+		{"GET", "/api/settings/home", auth.ManageSystem, s.home},
 		{"PUT", "/api/settings/home", auth.ManageSystem, s.saveHome},
+		{"GET", "/api/me/home", signedIn, s.myHome},
+		{"PUT", "/api/me/home", signedIn, s.saveMyHome},
 	}
 }
 
@@ -750,6 +760,7 @@ func (s *Server) Handler() http.Handler {
 		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; media-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
+		pace(w, r)
 		inner.ServeHTTP(w, r)
 	})
 }
@@ -881,6 +892,9 @@ func (s *Server) fresh(do handler) handler {
 }
 
 func (s *Server) upload(w http.ResponseWriter, r *request) (any, error) {
+	if p, ok := r.whole.(*paced); ok {
+		p.each = time.Minute
+	}
 	return s.Copies.Upload(r.Context(), http.MaxBytesReader(w, r.whole, 8<<30))
 }
 
@@ -1544,12 +1558,27 @@ func (s *Server) applyFolder(kind string) handler {
 func (s *Server) openFind(kind string) handler {
 	return func(_ http.ResponseWriter, r *request) (any, error) {
 		b, err := read[struct {
-			Key int `json:"key"`
+			Key    int `json:"key"`
+			Season int `json:"season"`
 		}](r)
 		if err != nil {
 			return nil, err
 		}
-		return s.Library.OpenFind(r.Context(), kind, r.PathValue("id"), r.PathValue("find"), b.Key)
+		return s.Library.OpenFind(r.Context(), kind, r.PathValue("id"), r.PathValue("find"), b.Key, b.Season)
+	}
+}
+
+// timeFind reads how long the files of an opened release run.
+func (s *Server) timeFind(kind string) handler {
+	return func(_ http.ResponseWriter, r *request) (any, error) {
+		b, err := read[struct {
+			Key    int `json:"key"`
+			Season int `json:"season"`
+		}](r)
+		if err != nil {
+			return nil, err
+		}
+		return s.Library.TimeFind(r.Context(), kind, r.PathValue("id"), r.PathValue("find"), b.Key, b.Season)
 	}
 }
 

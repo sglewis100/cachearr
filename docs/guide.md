@@ -7,7 +7,10 @@ What each part of Cachearr does, and the choices you have. To set it up, start w
 - [Requests](#requests)
 - [Moving from Sonarr and Radarr](#moving-from-sonarr-and-radarr)
 - [Names and folders](#names-and-folders)
+- [Your Home page](#your-home-page)
 - [Notifications](#notifications)
+- [Tasks](#tasks)
+- [Running times](#running-times)
 - [Backup Copies](#backup-copies)
 - [Upgrades](#upgrades)
 - [Wanted and Blacklist](#wanted-and-blacklist)
@@ -111,11 +114,36 @@ Under Naming in Settings you choose how folders and files are called, for movies
 - **Files that are in your debrid account but not in the library?** Choose **Find files in a mount** in the same window, look for the release's folder by name, and tick what you want. Cachearr links it into the title's folder with your usual names.
 - **The whole library at once:** under File Health, choose **Check all folders**. It lists the titles whose folder differs, and folders that belong to no title.
 
+## Your Home page
+
+Everyone can arrange their own Home page in **My Profile**, then **Home**: choose what's on it and in what order. Until you do, you see the one an admin set under **Default Home** in Settings, and you can go back to that at any time.
+
 ## Notifications
 
-Services and Users are tabs in Settings. Add a notification service under Services, then choose which events it sends, quiet hours or one message a day. Cachearr waits two minutes before sending, so things that happen close together arrive as one message; the Notifications page shows what is still waiting, and when it goes out. Each one says who did it or asked for it. People can also be told about sign-ins, account changes, added and removed titles, and changed settings; those start turned off, except removed titles. Each person can also get news about their own requests: by email, if an email service is connected, or through ntfy, which they add in My Profile. That only reaches ntfy.sh or an ntfy server an admin connected, so nobody can use it to reach other machines on your network. Times follow the container's `TZ`. For links in messages, enter Cachearr's address under Services, then Notifications.
+Each person chooses what they get and how, in **My Profile**, then **Notifications**. There you can turn on email to your own address, and add ntfy. For each one, choose the events, quiet hours, or one message a day. People who can manage services can also send to other email addresses, to a webhook or through Apprise, which reaches Discord, Slack, Telegram and more than a hundred others.
 
-The Notifications page keeps news for 90 days. Each person chooses what they see there in My Profile, separately from what's sent to them. Admins set what everyone sees until they choose, also under Services, then Notifications.
+Email needs a mail server, which an admin adds once under Services in Settings, then Notifications. ntfy.sh needs nothing there. Your own ntfy server can be added in the same place, so that people can use it. Everyone else can only use ntfy.sh or that server, so nobody can use notifications to reach other machines on your network. For links in messages, enter Cachearr's address there too. Times follow the container's `TZ`.
+
+Cachearr waits two minutes before sending, so things that happen close together arrive as one message. The Notifications page shows what is still waiting, and when it goes out. Each one says who did it or asked for it. You can also be told about sign-ins, account changes, added and removed titles, and changed settings; those start turned off, except removed titles.
+
+People only get news they may see. Someone who can only request hears about their own requests, and when a title is ready to watch, without how it scored or where it came from.
+
+The Notifications page keeps news for 90 days. What you see there is your own choice too, in the same place in My Profile.
+
+## Tasks
+
+The **Tasks** page, for people who can manage Cachearr, lists everything it does on a schedule: what each task is for, when it ran, how that went, and when it runs next. **Run now** starts one early.
+
+Services that work are checked every 15 minutes. One that has a problem is checked every 5 minutes until it works again.
+
+## Running times
+
+In Interactive search, Cachearr can tell how long each file in a release runs, next to how long the movie or episode should be. A file that's much shorter or longer gets a warning, because it may be the wrong one. The comparison follows what you set the file to, and files that are parts of one episode are added up.
+
+- **Checked on its own** when looking inside meant adding the release, as with Usenet.
+- **When you ask,** with **Check running times**, where the debrid service listed the files from its cache. That adds the release to your account, if it isn't there already.
+
+In a pack with more than 30 files, the season you searched for is read first. The rest are read when you ask. A file whose length can't be read can still be linked.
 
 ## Backup Copies
 

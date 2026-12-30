@@ -207,7 +207,7 @@ func TestPartsByHand(t *testing.T) {
 	x := h.addShow("new")
 	f := h.lookup("shows", x.ID, "Open Show")
 	key := f.row(t, "DVD").Key
-	o, err := h.OpenFind(t.Context(), "shows", x.ID, f.ID, key)
+	o, err := h.OpenFind(t.Context(), "shows", x.ID, f.ID, key, 0)
 	f = h.waited("shows", x.ID, o, err)
 	files := slices.Clone(f.Opened.Files)
 	use := func(a, b int) (*Find, error) {

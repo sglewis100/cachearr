@@ -41,7 +41,7 @@ func (s *Service) handleShows() {
 		return nil // removed since it was queued
 	})
 	s.queue.Handle(jobShowDue, func(ctx context.Context, _ json.RawMessage) error { return s.showsDue(ctx) })
-	s.queue.Handle(jobShowRefresh, func(ctx context.Context, _ json.RawMessage) error { return s.refreshShows(ctx) })
+	s.queue.Handle(jobShowRefresh, func(ctx context.Context, p json.RawMessage) error { return s.refreshShows(ctx, jobs.Now(p)) })
 	s.queue.Every(5*time.Minute, jobs.Job{Type: jobShowDue, Key: jobShowDue})
 	s.queue.Every(3*time.Hour, jobs.Job{Type: jobShowRefresh, Key: jobShowRefresh})
 }
@@ -991,6 +991,7 @@ func (s *Service) showsDue(ctx context.Context) error {
 			return err
 		}
 	}
+	jobs.Say(ctx, searching(len(ids), "show"))
 	// Put right anything a crash left marked as being worked on.
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1009,23 +1010,39 @@ func (s *Service) showsDue(ctx context.Context) error {
 }
 
 // refreshShows looks for new episodes and dates: twice a day for running shows, monthly for the rest.
-func (s *Service) refreshShows(ctx context.Context) error {
+// When a person asks for it, all shows have their turn, except those that just had it.
+func (s *Service) refreshShows(ctx context.Context, all bool) error {
 	now := s.Now()
+	start := time.Now()
 	list, err := s.showList(ctx, "WHERE refreshed_at<? OR refreshed_at<? AND json_extract(data,'$.stage') NOT IN ('Ended','Canceled') ORDER BY refreshed_at LIMIT 40", now.AddDate(0, 0, -30).Unix(), now.Add(-12*time.Hour).Unix())
+	if all {
+		list, err = s.showList(ctx, "WHERE refreshed_at<? ORDER BY refreshed_at", now.Add(-10*time.Minute).Unix())
+	}
 	if err != nil || len(list) == 0 {
+		jobs.Say(ctx, nothingDue)
 		return err
 	}
 	meta, err := s.metadata(ctx)
 	if err != nil {
-		return nil // no TMDB key, so nothing to do
+		jobs.Trouble(ctx, noMetadata, metadataPage)
+		return nil
 	}
 	order, err := s.Order(ctx)
 	if err != nil {
 		return err
 	}
+	looked, changed := 0, 0
 	for _, x := range list {
-		if _, err := s.renewShow(ctx, meta, x.ID, false); err != nil && !errors.Is(err, ErrNotFound) {
+		if looked > 0 && time.Since(start) > 6*time.Minute { // the rest is next time's
+			break
+		}
+		n, err := s.renewShow(ctx, meta, x.ID, false)
+		if err != nil && !errors.Is(err, ErrNotFound) {
 			return err
+		}
+		looked++
+		if n != nil && (n.Changed || n.Added+n.Updated > 0) {
+			changed++
 		}
 		// A new show may not have been on TheTVDB yet. Without files, nobody notices that it changes.
 		if x.Order != order && x.Apart != "" && x.folder == "" {
@@ -1034,6 +1051,7 @@ func (s *Service) refreshShows(ctx context.Context) error {
 			}
 		}
 	}
+	jobs.Say(ctx, updated(looked, "show", changed))
 	return nil
 }
 
