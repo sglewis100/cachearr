@@ -1,6 +1,6 @@
 # Terms of use
 
-*Last updated: December 29, 2026*
+*Last updated: December 30, 2026*
 
 These terms say what Cachearr is, what you can expect from the project, and what's up to you. "The project" is Cachearr's maintainer, [sglewis100 on GitHub](https://github.com/sglewis100).
 
@@ -28,7 +28,7 @@ It holds no movies, shows or list of releases, and comes with no indexers. It is
 
 Cachearr is an independent project. TorBox, Real-Debrid, AllDebrid, Plex, Jellyfin, Emby, Silo, TMDB, TheTVDB and the other services it works with don't make, run, support or endorse it. Their names are used only to say what Cachearr works with, and belong to their owners.
 
-To use TorBox with Cachearr, you need your own TorBox account, and you must follow TorBox's [terms](https://torbox.app/terms), [acceptable use policy](https://torbox.app/policies/acceptable-use) and [API terms](https://torbox.app/policies/api-developer-terms). TorBox may limit or end access at any time. Please don't ask TorBox for help with Cachearr.
+To use TorBox with Cachearr, you need your own TorBox account, and you must follow TorBox's [terms](https://torbox.app/terms), [acceptable use policy](https://torbox.app/policies/acceptable-use) and [API terms](https://torbox.app/policies/api-developer-terms). You enter your own TorBox API key. It's stored encrypted on your own server, and the project never receives it. TorBox may limit or end access at any time. Please don't ask TorBox for help with Cachearr.
 
 If a service removes or refuses a release, don't use Cachearr to get around that. Cachearr itself never adds a release to TorBox again once it finds that TorBox removed it.
 
