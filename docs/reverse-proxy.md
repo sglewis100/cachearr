@@ -10,9 +10,24 @@ Whichever you use:
 - Allow large uploads, or restoring a backup fails.
 - In Cachearr, open Services, then Notifications, and enter the new address, so links in messages use it.
 
-Cachearr slows down repeated wrong passwords, by account and by address. Behind a proxy, everyone has the proxy's address, so someone guessing passwords can briefly slow down sign-in for others. Turn on two-step sign-in for admins.
+## Tell Cachearr about your proxy
 
-If you also sign in at the proxy, with Authelia for example, leave `/radarr/` and `/sonarr/` out of it when Bazarr reaches Cachearr that way.
+Cachearr slows down repeated wrong passwords, by account and by address. Behind a proxy, everyone seems to have the proxy's address, so someone guessing passwords can briefly slow down sign-in for others. To count by each visitor's own address:
+
+1. Open Cachearr through your proxy and go to **Settings**, then **Users**.
+2. Under **Reverse Proxy**, enter your proxy's container name, such as `swag`, and save. If Cachearr noticed the proxy, there's a button that fills it in.
+3. **Your own address** at the bottom should now be your device's, not the proxy's.
+
+Only name proxies that are yours, because Cachearr believes what they say about who's visiting. Turn on two-step sign-in for admins either way.
+
+## If you also sign in at the proxy
+
+With Authelia or something like it in front, other apps can't get past its sign-in. Leave these addresses out of it if you use them that way. Cachearr still checks a key or a session for each:
+
+| Address | For |
+|---|---|
+| `/api/` and `/mcp` | [Apps with an API key](api.md) |
+| `/radarr/` and `/sonarr/` | Bazarr |
 
 ## nginx
 

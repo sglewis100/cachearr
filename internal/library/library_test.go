@@ -636,3 +636,19 @@ func TestUsesWhatIsThere(t *testing.T) {
 		t.Error(d.Copy.Title, h.w.Added[added:])
 	}
 }
+
+// A service can say it has a release and then show an empty folder. That's no reason to stop looking.
+func TestEmptyFolderInTheMount(t *testing.T) {
+	r := three()
+	r[1].Bare = true
+	h := newHome(t, r...)
+	d := h.look(h.add(bunny).ID, "", false)
+	if d.Status != "available" || d.Copy == nil || d.Copy.Hash != hash("c") {
+		t.Fatalf("%+v %+v", d.Movie, d.Copy)
+	}
+	var why string
+	h.db.QueryRow("SELECT reason FROM results WHERE movie_id=? AND hash=?", d.ID, hash("b")).Scan(&why)
+	if why != "TorBox has it, but its folder is empty." {
+		t.Error(why)
+	}
+}

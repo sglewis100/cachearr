@@ -54,7 +54,8 @@ export function Name({ info }: { info: { title: string; listedTitle?: string; lo
 export function Movies({ me, go }: { me: User; go: (p: string) => void }) {
   const { data, error } = useApi<Movie[]>("/api/movies", "movies");
   const set = useApi<LibrarySettings>("/api/settings/library", "integrations");
-  const [adding, setAdding] = useState<string>(); // what to search for, "" to start with nothing
+  const [adding, setAdding] = useState(() => new URLSearchParams(location.search).get("add") ?? undefined); // what to search for, "" to start with nothing
+  useEffect(() => { if (adding) history.replaceState(null, "", location.pathname); }, []);
   const [shown, setShown] = useState<string[]>();
   const manage = can(me, "library.manage");
   const entries = useMemo(() => data?.map((m): Entry => ({ id: m.id, title: m.info.title, names: [m.info.originalTitle ?? "", ...(m.info.aliases ?? []), m.info.collection?.name ?? "", ...(m.info.directors ?? []), ...(m.info.cast ?? []).map((p) => p.name)], year: m.info.year, minutes: m.info.runtime ?? 0,
@@ -72,7 +73,7 @@ export function Movies({ me, go }: { me: User; go: (p: string) => void }) {
       <ul className="posters">
         {shown?.flatMap((id) => byId.get(id) ?? []).map((m) => (
           <li key={m.id}><a href={`/movies/${m.id}`} onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); go(`/movies/${m.id}`); }}>
-            <Poster info={m.info} size="w342" /><strong>{m.info.title}</strong><span className="muted">{m.info.year || "Year unknown"}</span><State s={m.status} broken={m.file?.broken} />{m.status === "working" && m.note && <span className="muted">{m.note}</span>}
+            <Poster info={m.info} size="w342" /><strong>{m.info.title}</strong><span className="muted">{m.info.year || "Year unknown"}</span><span className="poster-state"><State s={m.status} broken={m.file?.broken} />{m.status === "working" && m.note && <span className="muted">{m.note}</span>}</span>
           </a></li>
         ))}
       </ul>

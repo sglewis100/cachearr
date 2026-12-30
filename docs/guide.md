@@ -3,15 +3,19 @@
 What each part of Cachearr does, and the choices you have. To set it up, start with [Install Cachearr](install.md).
 
 - [Services in more detail](#services-in-more-detail)
+- [Finding your way](#finding-your-way)
 - [Requests](#requests)
 - [Moving from Sonarr and Radarr](#moving-from-sonarr-and-radarr)
 - [Names and folders](#names-and-folders)
 - [Notifications](#notifications)
 - [Backup Copies](#backup-copies)
 - [Upgrades](#upgrades)
+- [Wanted and Blacklist](#wanted-and-blacklist)
 - [Backups of Cachearr](#backups-of-cachearr)
 - [Graphics cards](#graphics-cards)
+- [Themes and your own skins](#themes-and-your-own-skins)
 - [Signing in](#signing-in)
+- [Other apps](#other-apps)
 - [Container settings](#container-settings)
 
 ## Services in more detail
@@ -64,6 +68,10 @@ If two lists fit equally well, the episode is linked anyway and says **Check thi
 
 The pages of movies and shows have TMDB's user score. Connect [OMDb](services.md#omdb) with your own free key, and they show IMDb's score and the Rotten Tomatoes critics' score too. Not every title has both.
 
+## Finding your way
+
+The search at the top of the menu finds any title in your library. Press `/` on a keyboard to jump to it. If a title isn't there yet, it offers to search for it so you can add or request it.
+
 ## Requests
 
 People with the Limited role can search for titles and request them. Admins and people with the Full role approve or decline requests, with a reason if they like. Under Settings you can limit how many each person makes in a week, or approve everything automatically, and under Users you can choose differently for one person. "Approve all" on the Requests page answers everything that's waiting, or one person's requests.
@@ -79,6 +87,9 @@ Under Naming in Settings you choose how folders and files are called, for movies
 **Change title**, on the page of a movie or show, lets you choose another of the names TMDB has for it. Cachearr shows that name and searches for it first. The folder and files keep their names until you rename them under Naming.
 
 **Check folder**, on the page of a movie or show, compares its folder with what Cachearr has on record. It can add files that something else put there, and put back or let go of ones that were removed. It changes nothing until you confirm, and it never deletes a file that isn't a link.
+
+- **Files that are in your debrid account but not in the library?** Choose **Find files in a mount** in the same window, look for the release's folder by name, and tick what you want. Cachearr links it into the title's folder with your usual names.
+- **The whole library at once:** under File Health, choose **Check all folders**. It lists the titles whose folder differs, and folders that belong to no title.
 
 ## Notifications
 
@@ -118,8 +129,20 @@ Each quality profile says how many points are good enough (80 to start with). Un
 
 - A file that's playing isn't swapped unless you choose a release by hand and tell Cachearr to replace it anyway, so upgrades of linked files need a media server that can say what's playing. Silo, Plex, Emby and Jellyfin all can, with an administrator's key.
 - A file you chose by hand stays.
-- A release you report as wrong is never used for that movie or episode again, unless you allow it under File Health.
+- A release you report as wrong is never used for that movie or episode again, unless you allow it under Blacklist.
 - Under File Health, you can turn upgrades off, or stop them some days after a title's release.
+
+## Wanted and Blacklist
+
+**Wanted** lists every movie and episode that's out but has no file yet, with the reason, and when Cachearr looks next. **Search now** looks for one right away. Titles that aren't out yet are in the Calendar.
+
+**Blacklist** lists the releases Cachearr leaves alone:
+
+- Ones whose file couldn't be read, for 1 day the first time, then 3 days, then 180 days.
+- Ones someone reported as wrong.
+- Ones a debrid service refused or removed. Cachearr never adds those to that service again, and that can't be changed, because it keeps your account in good standing.
+
+You can allow the first two kinds again.
 
 ## Backups of Cachearr
 
@@ -143,6 +166,12 @@ Previews convert short clips so a browser can play them. Cachearr uses a graphic
 
 Intel is tested. AMD and NVIDIA aren't yet: if yours doesn't work, previews still do, and the preview window says what converted the clip.
 
+## Themes and your own skins
+
+Choose a skin, and day, night or automatic, in My Profile. To make your own, choose **Make a skin** there. The window shows real parts of Cachearr in your colors, the page behind it changes along, and it says when something would be hard to read.
+
+**Export** saves a skin as a file that you can give to someone else, and **Import a skin file** opens one. A skin only holds colors, so a file from someone else can't do anything but change them. A skin is yours alone until an admin ticks **Let everyone use it** on one they made. Only a shared skin can be the default.
+
 ## Signing in
 
 Each user can turn on two-step sign-in under **My Profile**. If the only admin loses both their app and their recovery keys, turn it off from the server:
@@ -152,6 +181,12 @@ docker compose exec cachearr cachearr reset-two-factor <username>
 ```
 
 **A password manager that doesn't fill the form?** Proton Pass in Safari can stop filling on `http://` pages when the saved login also holds a 2FA code and "Auto-copy 2FA code" is on. Turn that setting off, remove the code from the saved login, or open Cachearr over `https://` with a [reverse proxy](reverse-proxy.md).
+
+## Other apps
+
+Scripts, dashboards and AI apps can use Cachearr with an API key, which you make in My Profile. A key can be read only, or read and write, and never does more than your own account may. Changing your password doesn't stop your keys, so delete a key you no longer trust. When an admin sets a new password for someone, that person's keys are deleted.
+
+The [API guide](api.md) lists every call and explains the MCP server for AI apps such as Claude.
 
 ## Container settings
 

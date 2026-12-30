@@ -490,6 +490,10 @@ func (s *Service) Update(ctx context.Context, actor, id string, c Change) (*User
 			if err := log("user.password_reset", ""); err != nil {
 				return err
 			}
+			// Someone else may have made a key while they were in the account.
+			if _, err := tx.ExecContext(ctx, "DELETE FROM api_keys WHERE user_id=?", id); err != nil {
+				return err
+			}
 		}
 		if c.ResetTwoFactor && u.TwoFactor {
 			if err := clearTwoFactor(ctx, tx, actor, u); err != nil {

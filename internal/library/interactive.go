@@ -756,7 +756,7 @@ func (s *Service) useChosen(ctx context.Context, f *handSearch, c *candidate, ac
 		wg.Go(func() {
 			slots <- struct{}{}
 			defer func() { <-slots }()
-			x.err = proveParts(ctx, filepath.Join(dir, x.file.Name), x.parts)
+			x.err = proveParts(ctx, filepath.Join(dir, x.file.Name), x.parts, c.usenet())
 		})
 	}
 	wg.Wait()

@@ -65,7 +65,7 @@ func TestFixOrder(t *testing.T) {
 	// A person's search turns up releases that name the episodes.
 	h.w.Releases = append(h.w.Releases, namedOnes("Finale", "Pilot", "Third", "Second Part Two")...)
 	h.lookup("shows", d.ID, "Open Show")
-	if o := h.see(d.ID).season(1).Order; o == nil || o.Wrong != 3 || o.Doubt != 0 {
+	if o := h.see(d.ID).season(1).Order; o == nil || len(o.Wrong) != 3 || len(o.Doubt) != 0 || o.Wrong[0] != (Mixup{1, "Season 1, episode 4, Finale"}) {
 		t.Fatalf("%+v", o)
 	}
 	before := map[int]string{}
@@ -159,7 +159,7 @@ func TestFixOrderOfSingleReleases(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if o := h.see(d.ID).season(1).Order; o == nil || o.Wrong != 3 {
+	if o := h.see(d.ID).season(1).Order; o == nil || len(o.Wrong) != 3 {
 		t.Fatalf("%+v", o)
 	}
 	if err := h.searchShow(t.Context(), showRequest{ID: d.ID, Season: 1, Actor: "sam", Order: true}); err != nil {

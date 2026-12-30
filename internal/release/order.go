@@ -133,6 +133,7 @@ func (s *Series) Learn(names []string) (kept []string, changed bool) {
 	was, before := s.orders, s.past
 	s.read, s.looks = slices.Clone(names), &sync.Map{}
 	s.Names, s.orders, s.steady, s.mixed, s.torn = nil, map[string]map[Ref]Ref{}, map[string]map[Ref]bool{}, map[int]bool{}, map[string]map[int]bool{}
+	s.contest, s.drift = map[Ref]int{}, map[int]map[int]bool{}
 	if s.Kind != "standard" {
 		return nil, false
 	}
@@ -166,11 +167,19 @@ func (s *Series) Learn(names []string) (kept []string, changed bool) {
 	}
 	for of, all := range seen {
 		for at, says := range all {
-			for is := range says {
+			for is, exact := range says {
+				n := 1
 				if at == is {
-					votes[at.Season]--
-				} else {
-					votes[at.Season]++
+					n = -1
+				}
+				if votes[at.Season] += n; exact {
+					s.contest[at] += n
+					if is.Season == at.Season && is != at {
+						if s.drift[at.Season] == nil {
+							s.drift[at.Season] = map[int]bool{}
+						}
+						s.drift[at.Season][at.Number-is.Number] = true
+					}
 				}
 			}
 		}
@@ -239,12 +248,24 @@ func (s *Series) LearnAs(o *Series, names []string) bool {
 		!slices.EqualFunc(o.Slots, s.Slots, func(a, b Slot) bool { return a.Ref == b.Ref && a.Title == b.Title }) {
 		return false
 	}
-	s.Names, s.orders, s.steady, s.mixed, s.read, s.looks, s.others, s.past, s.torn = o.Names, o.orders, o.steady, o.mixed, o.read, o.looks, o.others, o.past, o.torn
+	s.Names, s.orders, s.steady, s.mixed, s.read, s.looks, s.others, s.past, s.torn, s.contest, s.drift = o.Names, o.orders, o.steady, o.mixed, o.read, o.looks, o.others, o.past, o.torn, o.contest, o.drift
 	return true
 }
 
 // Mixed reports whether most releases that name a season's episodes number them differently than TMDB.
 func (s *Series) Mixed(season int) bool { return s.mixed[season] }
+
+// Shifted reports whether other orders only count something extra before a season. A release in such an
+// order has numbers past the season's last one, so a whole season without those follows TMDB.
+func (s *Series) Shifted(season int) bool {
+	if len(s.drift[season]) != 1 {
+		return false
+	}
+	for by := range s.drift[season] {
+		return by > 0
+	}
+	return false
+}
 
 // Elsewhere lists the other numbers that releases give an episode.
 func (s *Series) Elsewhere(r Ref) (out []Ref) {
@@ -374,6 +395,21 @@ func (s *Series) known(name, of string, n, at Numbers, refs []Ref) ([]Ref, basis
 	return refs, byNumber
 }
 
+// contested reports whether a file has only a number to go by, one that releases with titles give to
+// another episode more often than to TMDB's.
+func (s *Series) contested(name string, as Ref) bool {
+	if len(s.contest) == 0 {
+		return false
+	}
+	base := strings.TrimSuffix(path.Base(name), path.Ext(name))
+	i, n := s.parse(base)
+	if len(n.Episodes) != 1 || n.Date != "" || len(titleKey(strings.Trim(s.text(base), " -."))) >= 4 {
+		return false
+	}
+	at := Ref{n.Season, n.Episodes[0]}
+	return at == as && s.contest[at] > 0 && !s.steady[i.origin()][at]
+}
+
 // Look says which episodes a linked file holds, and whether that's only a guess.
 func (s *Series) Look(name, title string) (refs []Ref, doubt bool) {
 	type look struct {
@@ -390,6 +426,9 @@ func (s *Series) Look(name, title string) (refs []Ref, doubt bool) {
 	for r := range found.Files {
 		refs = append(refs, r)
 		doubt = doubt || found.doubts[r]
+	}
+	if len(refs) == 1 && !doubt {
+		doubt = s.contested(name, refs[0])
 	}
 	if s.looks != nil {
 		s.looks.Store(key, look{refs, doubt})

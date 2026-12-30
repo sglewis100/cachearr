@@ -116,6 +116,24 @@ func TestOrderNeedsEvidence(t *testing.T) {
 	}
 }
 
+// One release that names its episodes isn't enough to go by, but it's enough to have a person look.
+func TestNumbersThatOthersGiveToAnotherEpisode(t *testing.T) {
+	s := puppets()
+	s.Learn([]string{"The.Puppet.Hour.S01E01.Rita.Moreno.720p.HDTV.x264-A"})
+	if refs, doubt := s.Look("a/The.Puppet.Hour.S01E01.2160p.WEB.X265-B.mkv", "a"); !doubt || len(refs) != 1 || refs[0] != (Ref{1, 1}) || len(s.orders) > 0 {
+		t.Error(refs, doubt, s.orders)
+	}
+	for _, name := range []string{"The.Puppet.Hour.S01E01.Joel.Grey.2160p.WEB.X265-B.mkv", "The.Puppet.Hour.S01E03.2160p.WEB.X265-B.mkv", "The.Puppet.Hour.S01E02.2160p.WEB.X265-B.mkv"} {
+		if _, doubt := s.Look("a/"+name, "a"); doubt {
+			t.Error(name)
+		}
+	}
+	s.Learn([]string{"The.Puppet.Hour.S01E01.Rita.Moreno.720p.HDTV.x264-A", "The.Puppet.Hour.S01E01.Joel.Grey.1080p.BluRay.x264-C"})
+	if _, doubt := s.Look("a/The.Puppet.Hour.S01E01.2160p.WEB.X265-B.mkv", "a"); doubt {
+		t.Error("as many agree with TMDB")
+	}
+}
+
 func TestSpecialsNumberedAsEpisodes(t *testing.T) {
 	slots := []Slot{{Ref: Ref{0, 6}, Aired: true, Title: "Saturday Morning Pinks"}, {Ref: Ref{0, 7}, Aired: true, Title: "Whales, Gods, and Pepto Bismol"}, {Ref: Ref{0, 8}, Aired: true, Title: "Special 8"}, {Ref: Ref{0, 9}, Aired: true, Title: "Lucy Loves Trek"},
 		{Ref: Ref{1, 1}, Aired: true, Title: "Lucy Loves Trek"}, {Ref: Ref{1, 2}, Aired: true, Title: "Lost in Trek"}}
@@ -135,5 +153,25 @@ func TestSpecialsNumberedAsEpisodes(t *testing.T) {
 	files := []adapter.File{{Name: "The.Captains.Chair.S01E01.Lucy.Loves.Trek.mkv", Size: 1e9}, {Name: "The.Captains.Chair.S01E05.Whales.Gods.and.Pepto.Bismol.mkv", Size: 1e9}}
 	if got := s.Files(files, "The.Captains.Chair.S01.1080p.WEB.h264-X"); len(got) != 2 || got[Ref{0, 7}].Name != files[1].Name {
 		t.Error(got)
+	}
+}
+
+func TestShiftedSeason(t *testing.T) {
+	name := func(n int, title string) string {
+		return fmt.Sprintf("The.Puppet.Hour.S01E%02d.%s.720p.HDTV.x264-A", n, title)
+	}
+	for what, x := range map[string]struct {
+		names []string
+		want  bool
+	}{
+		"something extra in front": {[]string{name(2, "Joel.Grey"), name(3, "Rita.Moreno")}, true},
+		"two that traded places":   {[]string{name(1, "Rita.Moreno"), name(2, "Joel.Grey")}, false},
+		"one is missing in front":  {[]string{name(1, "Rita.Moreno")}, false},
+		"the same order":           {[]string{name(1, "Joel.Grey")}, false},
+	} {
+		s := puppets()
+		if s.Learn(x.names); s.Shifted(1) != x.want {
+			t.Error(what)
+		}
 	}
 }

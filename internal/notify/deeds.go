@@ -46,6 +46,8 @@ var deeds = map[string]deed{
 	"user.two_factor_off":        {"account", "turned off two-step sign-in{of}", "/settings/users"},
 	"user.recovery_key_used":     {"account", "used a recovery key to sign in", "/settings/users"},
 	"user.recovery_keys_renewed": {"account", "got new recovery keys", "/settings/users"},
+	"user.key_added":             {"account", "made the API key {d}", "/settings/users"},
+	"user.key_removed":           {"account", "deleted the API key {d}", "/settings/users"},
 	"user.details_changed":       {"account", "changed the {d}{of}", "/settings/users"},
 	"user.requests_changed":      {"account", "changed the request settings{of}", "/settings/users"},
 
@@ -63,13 +65,17 @@ var deeds = map[string]deed{
 	"import.started":              {"added", "started importing {d} from {s}", "/settings/import"},
 	"app_backup.settings_changed": {"settings", "changed the backup settings", "/settings/backups"},
 	"app_backup.restored":         {"settings", "restored a backup of Cachearr", "/settings/backups"},
-	"release.allowed":             {"settings", "allowed a release again: {s}", "/files"},
+	"release.allowed":             {"settings", "allowed a release again: {s}", "/blacklist"},
 	"settings.library_changed":    {"settings", "changed the library settings", "/settings"},
 	"settings.requests_changed":   {"settings", "changed the request settings", "/settings/requests"},
 	"settings.health_changed":     {"settings", "changed the file check settings", "/files"},
 	"settings.appearance_changed": {"settings", "changed the default theme", "/settings/theme"},
 	"settings.home_changed":       {"settings", "changed what Home shows", "/settings/home"},
 	"settings.inbox_changed":      {"settings", "changed what the Notifications page shows", "/settings/services/notifications"},
+	"settings.proxies_changed":    {"settings", "changed the trusted proxies", "/settings/users"},
+	"skin.shared":                 {"settings", "shared the skin {s} with everyone", "/profile"},
+	"skin.changed":                {"settings", "changed the shared skin {s}", "/profile"},
+	"skin.removed":                {"settings", "deleted the shared skin {s}", "/profile"},
 	"settings.address_changed":    {"settings", "changed Cachearr's address", "/settings/services/notifications"},
 }
 

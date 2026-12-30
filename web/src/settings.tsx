@@ -7,7 +7,7 @@ import { Naming } from "./naming";
 import { Profiles } from "./profiles";
 import { AppBackups } from "./appbackups";
 import { Import } from "./imports";
-import { Choice, PathInput, Problem, Tabs, useAction } from "./ui";
+import { Choice, follow, PathInput, Problem, Tabs, useAction } from "./ui";
 import type { Appearance } from "./skins";
 import { same, SaveLine, useUnsaved } from "./unsaved";
 
@@ -38,7 +38,7 @@ export function Settings({ path, status, onStatus, go }: { path: string; status:
       {now === "/settings/import" && <Import go={go} />}
       {now === "/settings/backups" && <AppBackups go={go} />}
       {now === "/settings/home" && <HomeLayout />}
-      {now === "/settings/theme" && <Theme {...{ status, onStatus }} />}
+      {now === "/settings/theme" && <Theme {...{ status, onStatus, go }} />}
     </>
   );
 }
@@ -119,16 +119,16 @@ function HomeLayout() {
 }
 
 // The look of the sign-in page, and of Cachearr for people who haven't chosen their own.
-function Theme({ status, onStatus }: { status: Status; onStatus: (s: Status) => void }) {
+function Theme({ status, onStatus, go }: { status: Status; onStatus: (s: Status) => void; go: (p: string) => void }) {
   const [state, setState] = useState<{ saving?: boolean; error?: string }>();
   const pick = async (a: Appearance) => {
     setState({ saving: true });
-    try { onStatus({ ...status, appearance: await api("PUT", "/api/settings/appearance", a) }); setState({}); } catch (e) { setState({ error: message(e) }); }
+    try { await api("PUT", "/api/settings/appearance", a); onStatus(await api<Status>("GET", "/api/status")); setState({}); } catch (e) { setState({ error: message(e) }); }
   };
   return (
     <section>
       <h2>Default Theme</h2>
-      <p className="muted">Used on the sign-in page, and for people who haven't chosen their own. Your own theme is in My Profile. Auto follows each person's device.</p>
+      <p className="muted">Used on the sign-in page, and for people who haven't chosen their own. Your own theme is in My Profile. Auto follows each person's device. To use a skin of your own here, make it in <a href="/profile" onClick={follow("/profile", go)}>My Profile</a> and share it with everyone.</p>
       <AppearancePicker legend="Default theme" value={status.appearance} onChange={pick} />
       <p role="status">{state?.saving ? <><span className="spinner" aria-hidden="true" />Saving.</> : state && !state.error && "Saved."}</p>
       {state?.error && <Problem>{state.error}</Problem>}

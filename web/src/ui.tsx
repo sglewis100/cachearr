@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode, type MouseEvent } from "react";
+import { useEffect, useId, useRef, useState, type CSSProperties, type FormEvent, type ReactNode, type MouseEvent } from "react";
 import { api, ApiError, message, type Field, type Health } from "./api";
 
 export const Logo = ({ small = false }: { small?: boolean }) =>
@@ -144,14 +144,14 @@ export function AdapterField({ field, value, saved, onChange, error }: { field: 
 }
 
 // Wide ones that are there to read get a Close button that stays in reach.
-export function Dialog({ title, onClose, wide, read, children }: { title: string; onClose: () => void; wide?: boolean; read?: boolean; children: ReactNode }) {
+export function Dialog({ title, onClose, wide, read, style, children }: { style?: CSSProperties; title: string; onClose: () => void; wide?: boolean; read?: boolean; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
   useEffect(() => { const d = ref.current!; if (!d.open) d.showModal(); return () => d.close(); }, []);
   return (
     // Browsers may force a dialog shut on a second Escape. Reopen it and let onClose decide,
     // so unsaved recovery keys can't vanish.
-    <dialog ref={ref} className={read ? "wide read" : wide ? "wide" : undefined} aria-labelledby={id} onCancel={(e) => { e.preventDefault(); onClose(); }}
+    <dialog ref={ref} style={style} className={read ? "wide read" : wide ? "wide" : undefined} aria-labelledby={id} onCancel={(e) => { e.preventDefault(); onClose(); }}
       onClose={() => { const d = ref.current; if (d?.isConnected && !d.open) { d.showModal(); onClose(); } }}>
       {read ? <header><h2 id={id}>{title}</h2><button onClick={onClose}>Close</button></header> : <h2 id={id}>{title}</h2>}
       {children}

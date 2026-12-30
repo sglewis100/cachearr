@@ -59,6 +59,9 @@ type Avoided struct {
 	Until   int64  `json:"until"` // 0 for good
 	Strikes int    `json:"strikes"`
 	Wrong   bool   `json:"wrong"` // a person reported it, so it's only kept from that title
+	Kind    string `json:"kind"`  // now, wrong or good, as Blacklisted explains
+	At      int64  `json:"at"`    // when it last went wrong
+	For     string `json:"for"`   // the title it was reported for, as in movies/ABC
 }
 
 func (s *Service) Avoided(ctx context.Context) ([]Avoided, error) {

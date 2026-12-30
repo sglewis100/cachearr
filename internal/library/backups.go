@@ -842,7 +842,7 @@ func (s *Service) fetchBackup(ctx context.Context, t, only *tools, u *unit, d in
 		wg.Go(func() {
 			slots <- struct{}{}
 			defer func() { <-slots }()
-			f.err = proveParts(ctx, filepath.Join(dir, f.Name), f.parts)
+			f.err = proveParts(ctx, filepath.Join(dir, f.Name), f.parts, c.usenet())
 		})
 	}
 	wg.Wait()
@@ -879,7 +879,7 @@ func (s *Service) fetchBackup(ctx context.Context, t, only *tools, u *unit, d in
 		for _, x := range f.slots {
 			if _, err := tx.ExecContext(ctx, `INSERT INTO backups(title_id,season,number,service_id,service,hash,title,target,size,score,points,added,ok_at,looked_at,check_at,parts,sure) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 				ON CONFLICT(title_id,season,number,service_id) DO UPDATE SET service=excluded.service,hash=excluded.hash,title=excluded.title,target=excluded.target,size=excluded.size,score=excluded.score,points=excluded.points,
-				added=excluded.added,health='',trouble='',since=0,ok_at=excluded.ok_at,looked_at=excluded.looked_at,check_at=excluded.check_at,passes=0,parts=excluded.parts,sure=excluded.sure`,
+				added=excluded.added,health='',trouble='',since=0,ok_at=excluded.ok_at,looked_at=excluded.looked_at,check_at=excluded.check_at,passes=0,parts=excluded.parts,sure=excluded.sure,suspect=0`,
 				u.id, x.ref.Season, x.ref.Number, d.ID, d.Name, c.r.Hash, c.r.Title, filepath.Join(dir, f.Name), f.size, c.score, string(points), added, now, now, now+7*24*3600, packed(f.parts), f.sure); err != nil {
 				return err
 			}

@@ -1,6 +1,6 @@
-import { useState } from "react";
-import { api, message } from "./api";
-import { Check, Choice, Dialog, Problem, useAction } from "./ui";
+import { useEffect, useState } from "react";
+import { api, message, useApi } from "./api";
+import { Check, Choice, Dialog, follow, Input, Problem, useAction } from "./ui";
 import { Pair } from "./naming";
 import { PartOf } from "./find";
 import { clash, sharing, twiceText } from "./match";
@@ -18,15 +18,80 @@ const gb = (n: number) => `${(n / 1e9).toFixed(1)} GB`;
 const files = (n: number) => `${n} ${n === 1 ? "file" : "files"}`;
 
 // Compares a title's folder with what Cachearr has on record. Nothing changes until it's confirmed.
-export function CheckFolder({ kind, id, title, seasons = [], disabled, reload }: { kind: Kind; id: string; title: string; seasons?: Season[]; disabled: boolean; reload: () => Promise<unknown> }) {
+export function CheckFolder({ kind, id, title, seasons, disabled, reload }: { kind: Kind; id: string; title: string; seasons?: Season[]; disabled?: boolean; reload: () => Promise<unknown> }) {
   const [data, setData] = useState<Findings>();
+  const [list, setList] = useState<Season[]>([]);
+  const [from, setFrom] = useState(""); // a folder in a mount
+  const [picking, setPicking] = useState(false);
   const act = useAction();
+  const look = (at: string) => act.run(async () => {
+    const [found, show] = await Promise.all([api<Findings>("GET", `/api/${kind}/${id}/folder${at && `?from=${encodeURIComponent(at)}`}`), kind === "shows" && !seasons ? api<{ seasons: Season[] }>("GET", `/api/shows/${id}`) : undefined]);
+    setList(seasons ?? show?.seasons ?? []); setFrom(at); setPicking(false); setData(found);
+  });
+  const close = () => { setData(undefined); setPicking(false); void reload(); };
   return (
     <>
-      <button aria-haspopup="dialog" disabled={disabled || act.busy} onClick={() => act.run(async () => setData(await api<Findings>("GET", `/api/${kind}/${id}/folder`)))}>{act.busy ? "Checking…" : "Check folder"}</button>
-      {act.error && <Problem>{act.error}</Problem>}
-      {data && <Dialog title={`Folder of ${title}`} onClose={() => { setData(undefined); void reload(); }} wide><Results {...{ data, kind, id, seasons }} onClose={() => { setData(undefined); void reload(); }} /></Dialog>}
+      <button aria-haspopup="dialog" aria-label={`Check the folder of ${title}`} disabled={disabled || act.busy} onClick={() => look("")}>{act.busy && !data ? "Checking…" : "Check folder"}</button>
+      {act.error && !data && <Problem>{act.error}</Problem>}
+      {data && (picking
+        ? <Dialog key="pick" title={`Find files for ${title}`} onClose={close} wide><PickMount title={title} busy={act.busy} error={act.error} onPick={look} onBack={() => setPicking(false)} /></Dialog>
+        : <Dialog key="results" title={from ? `Files for ${title}` : `Folder of ${title}`} onClose={close} wide><Results key={from} {...{ data, kind, id, from }} seasons={list} onClose={close} onPick={() => setPicking(true)} /></Dialog>)}
     </>
+  );
+}
+
+type InMounts = { total: number; list: { path: string; name: string; mount: string }[]; trouble: string[] };
+
+// Finds a release's folder in the mounts by its name.
+function PickMount({ title, busy, error, onPick, onBack }: { title: string; busy: boolean; error: string; onPick: (path: string) => void; onBack: () => void }) {
+  const [text, setText] = useState(title);
+  const [query, setQuery] = useState(title);
+  const [chosen, setChosen] = useState("");
+  useEffect(() => { const t = setTimeout(() => setQuery(text.trim()), 300); return () => clearTimeout(t); }, [text]);
+  const { data, error: trouble } = useApi<InMounts>(query && `/api/mounts/folders?q=${encodeURIComponent(query)}`);
+  const list = query ? data?.list ?? [] : [];
+  return (
+    <>
+      <p>Everything in your debrid accounts is in your mounts. Find the folder that has the files, and Cachearr shows what's in it. Nothing changes until you confirm.</p>
+      <Input label="Words in the folder's name" type="search" value={text} onChange={setText} autoFocus />
+      {(trouble || error) && <Problem>{trouble || error}</Problem>}
+      {data?.trouble.map((t) => <Problem key={t}>{t}</Problem>)}
+      <p role="status" className="muted">{busy ? <><span className="spinner" aria-hidden="true" />Reading a little of each file. This can take a moment.</> : !query ? "Type a word or two." : !data ? "Looking…" : !data.total ? "No folder has these words. Try fewer of them." : data.total > list.length ? `Showing ${list.length} of ${data.total} folders. Add a word to narrow it down.` : `${data.total} ${data.total === 1 ? "folder" : "folders"}`}</p>
+      {list.length > 0 && <ul className="rows">{list.map((f) => <li key={f.path}><span className="release"><strong>{f.name}</strong><br /><span className="muted">{f.mount}</span></span><button disabled={busy} aria-label={`Look in ${f.name}`} onClick={() => { setChosen(f.path); onPick(f.path); }}>{busy && chosen === f.path ? "Looking…" : "Look inside"}</button></li>)}</ul>}
+      <div className="buttons"><button disabled={busy} onClick={onBack}>Back</button></div>
+    </>
+  );
+}
+
+type Differs = { kind: Kind; id: string; title: string; year: number; found: number; gone: number };
+type Everything = { checked: number; titles: Differs[]; strays: { kind: Kind; name: string; files: number }[]; trouble: string[] };
+const most = 25;
+
+// What a folder that belongs to no title is likely called.
+export const guess = (name: string) => name.replace(/[[{(][^\])}]*[\])}]/g, " ").replace(/\s+/g, " ").trim() || name;
+
+// Does the same for every title at once, by looking only at names.
+export function CheckAll({ go }: { go: (p: string) => void }) {
+  const [data, setData] = useState<Everything>();
+  const [shown, setShown] = useState(most);
+  const act = useAction();
+  const look = () => act.run(async () => setData(await api<Everything>("GET", "/api/files/folders")));
+  const clean = data && !data.titles.length && !data.strays.length && !data.trouble.length;
+  return (
+    <section>
+      <h2>Library Folders</h2>
+      <p className="muted">Finds files that were added, renamed or removed outside Cachearr, in every title's folder. Nothing changes until you confirm it for each title.</p>
+      <div className="search-line"><button disabled={act.busy} onClick={look}>{act.busy ? "Checking…" : data ? "Check all folders again" : "Check all folders"}</button>
+        <p role="status" className={clean ? "status ok" : undefined}>{act.busy ? <><span className="spinner" aria-hidden="true" />Comparing every folder with what's on record.</> : data && (clean ? `All ${data.checked.toLocaleString()} folders are as they should be.` : `${data.titles.length} of ${data.checked.toLocaleString()} folders differ.`)}</p></div>
+      {act.error && <Problem>{act.error}</Problem>}
+      {data?.trouble.map((t) => <Problem key={t}>{t}</Problem>)}
+      {!!data?.titles.length && <ul className="rows">{data.titles.slice(0, shown).map((t) => { const to = `/${t.kind}/${t.id}`; return (
+        <li key={t.id}><span><a href={to} onClick={follow(to, go)}>{t.title}</a> <span className="muted">{t.year || ""}</span><br /><span className="muted">{[t.found && `${files(t.found)} Cachearr doesn't know`, t.gone && `${files(t.gone)} missing from the folder`].filter(Boolean).join(", ")}</span></span><div className="buttons"><CheckFolder kind={t.kind} id={t.id} title={t.title} reload={look} /></div></li>); })}</ul>}
+      {!!data && data.titles.length > shown && <button className="after" onClick={() => setShown(shown + most)}>Show more</button>}
+      {!!data?.strays.length && <details className="after"><summary>{data.strays.length} {data.strays.length === 1 ? "place has" : "places have"} videos that belong to no title</summary>
+        <p className="muted">Add the title, and once it has a folder, choose Check folder on its page. Cachearr never deletes these.</p>
+        <ul className="rows">{data.strays.map((x) => { const to = `/${x.kind}?add=${encodeURIComponent(guess(x.name))}`; return <li key={x.kind + x.name}><span><strong className="release">{x.name || `Loose in the ${x.kind} folder`}</strong><br /><span className="muted">{files(x.files)}</span></span>{x.name && <button aria-label={`Add ${guess(x.name)}`} onClick={() => go(to)}>Add the title</button>}</li>; })}</ul></details>}
+    </section>
   );
 }
 
@@ -34,7 +99,7 @@ type Plan = { take: boolean; rename: boolean; season: number; episodes: number[]
 type Applied = { done: number; bad: { name: string; reason: string }[]; wrong: number[] };
 const atOnce = 10; // files in one request, so the progress moves and nothing waits too long
 
-function Results({ data, kind, id, seasons, onClose }: { data: Findings; kind: Kind; id: string; seasons: Season[]; onClose: () => void }) {
+function Results({ data, kind, id, from, seasons, onClose, onPick }: { data: Findings; kind: Kind; id: string; from: string; seasons: Season[]; onClose: () => void; onPick: () => void }) {
   // A file is added by default only if it plays, it's clear what it is, and nothing is there yet. If several fit one place, a person picks.
   const spot = (f: Found) => (kind === "movies" ? "movie" : code(f.season, f.episodes) + (f.part ? `/${f.part}` : ""));
   const alone = (f: Found) => data.found.filter((x) => spot(x) === spot(f)).length === 1;
@@ -67,7 +132,7 @@ function Results({ data, kind, id, seasons, onClose }: { data: Findings; kind: K
       setRun({ ...now });
       const size = r.gone.length + r.add.reduce((k, a) => k + a.files, 0);
       try {
-        const x = await api<Applied>("POST", `/api/${kind}/${id}/folder/apply`, { add: r.add.map((a) => a.body), gone: r.gone, last: n === rounds.length - 1 });
+        const x = await api<Applied>("POST", `/api/${kind}/${id}/folder/apply`, { from, add: r.add.map((a) => a.body), gone: r.gone, last: n === rounds.length - 1 });
         const failed = r.add.filter((a) => x.bad.some((b) => b.name === a.body.path)).reduce((k, a) => k + a.files, 0);
         now.ok += size - failed - (r.gone.length ? x.bad.length : 0); now.bad.push(...x.bad.map((b) => ({ name: b.name, why: b.reason }))); now.wrong.push(...x.wrong);
       } catch (e) { now.bad.push({ name: `${files(size)} in this round`, why: message(e) }); }
@@ -75,7 +140,8 @@ function Results({ data, kind, id, seasons, onClose }: { data: Findings; kind: K
     }
     setRun({ ...now, wrong: [...new Set(now.wrong)], done: true });
   };
-  if (data.trouble) return <><Problem>{data.trouble}</Problem><div className="buttons"><button onClick={onClose}>Close</button></div></>;
+  const elsewhere = <button onClick={onPick}>{from ? "Look in another folder" : "Find files in a mount"}</button>;
+  if (data.trouble) return <><Problem>{data.trouble}</Problem><div className="buttons">{elsewhere}<button onClick={onClose}>Close</button></div></>;
   if (run) return (
     <>
       <div role="status" className="naming-run">
@@ -90,22 +156,22 @@ function Results({ data, kind, id, seasons, onClose }: { data: Findings; kind: K
   return (
     <>
       <p className="muted mono">{data.folder}</p>
-      <p>{data.known ? `${files(data.known)} ${data.known === 1 ? "is" : "are"} where ${data.known === 1 ? "it" : "they"} should be.` : "None of the files on record are here."} {!data.found.length && !data.gone.length ? "Nothing was added or removed outside Cachearr." : "Nothing changes until you confirm."}</p>
+      {from ? <p>{data.found.length ? "Tick the files you want, and Cachearr links them into the title's folder. The originals stay where they are." : "There are no videos in this folder."}</p> : <p>{data.known ? `${files(data.known)} ${data.known === 1 ? "is" : "are"} where ${data.known === 1 ? "it" : "they"} should be.` : "None of the files on record are here."} {!data.found.length && !data.gone.length ? "Nothing was added or removed outside Cachearr." : "Nothing changes until you confirm."}</p>}
       {data.found.length > 0 && <section>
-        <h3>New Files</h3>
+        <h3>{from ? "Files in This Folder" : "New Files"}</h3>
         <ul className="rows found">{data.found.map((f, n) => {
           const p = plans[n]!, moved = p.season !== f.season || p.episodes.join() !== f.episodes.join() || p.part !== (f.part ?? 0), group = p.take && p.episodes.length === 1 ? shared.get(code(p.season, p.episodes)) : undefined;
           return (
             <li key={f.path}>
               <div className="found-file">
                 <strong>{f.path}</strong>
-                <span className="muted">{f.quality} · {f.size ? gb(f.size) : "size unknown"} · {f.link ? `a link, on ${f.service}` : "a file"} · <span className={`status ${f.state === "plays" ? "ok" : f.state === "broken" ? "error" : "unknown"}`}>{f.state === "plays" ? "Plays" : f.state === "broken" ? "Can't be played" : "Read when it's added"}</span></span>
+                <span className="muted">{f.quality} · {f.size ? gb(f.size) : "size unknown"} · {from ? `on ${f.service}` : f.link ? `a link, on ${f.service}` : "a file"} · <span className={`status ${f.state === "plays" ? "ok" : f.state === "broken" ? "error" : "unknown"}`}>{f.state === "plays" ? "Plays" : f.state === "broken" ? "Can't be played" : "Read when it's added"}</span></span>
                 {f.has && (f.has.same ? <span>It leads to the same file as the one that's there already, so there's nothing to gain from it.</span> : <span>There's a file already: {f.has.quality}, {f.has.score} points. This one: {f.quality}, {f.score} points.</span>)}
                 {f.state !== "broken" && <><div className="found-choices">
                   {kind === "shows" && <Pick seasons={seasons} plan={p} onChange={(x) => change(n, x)} />}
                   {group && <PartOf value={p.part} most={group.length} onChange={(part) => change(n, { part })} />}
                   <Check label={f.has && !moved ? "Use this one instead" : "Add it"} checked={p.take} onChange={(take) => change(n, { take })} />
-                  {p.take && !group && <Check label="Rename it to match your names" checked={p.rename} onChange={(rename) => change(n, { rename })} />}</div>
+                  {p.take && !group && !from && <Check label="Rename it to match your names" checked={p.rename} onChange={(rename) => change(n, { rename })} />}</div>
                   {p.take && (p.rename || group) && f.new && !moved && f.new !== f.path && <Pair old={f.path} new={f.new} />}
                 </>}
               </div>
@@ -125,6 +191,7 @@ function Results({ data, kind, id, seasons, onClose }: { data: Findings; kind: K
       {open && <Problem>Choose the episode for every file you ticked.</Problem>}
       <div className="buttons">
         {(data.found.length > 0 || data.gone.length > 0) && <button className="primary" disabled={!total || both || !!twice || open} onClick={() => void start()}>{total ? `Apply to ${files(total)}` : "Apply"}</button>}
+        {elsewhere}
         <button onClick={onClose}>{total ? "Cancel" : "Close"}</button>
       </div>
     </>

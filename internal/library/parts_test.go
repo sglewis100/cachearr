@@ -280,9 +280,22 @@ func TestWrongBackupsAreOffered(t *testing.T) {
 	if err != nil || out.Done != 1 || len(out.Wrong) == 0 {
 		t.Fatalf("%+v %v", out, err)
 	}
+	ask := func(n int) { // it asks until someone answers
+		t.Helper()
+		if x := h.see(d.ID).Suspects; len(x) != n || n > 0 && (x[0].Number != 4 || x[0].Season != 1) {
+			t.Fatalf("%+v", x)
+		}
+	}
+	ask(len(out.Wrong))
+	if err := h.KeepBackups(t.Context(), d.ID, out.Wrong); err != nil {
+		t.Fatal(err)
+	}
+	ask(0)
+	h.db.Exec("UPDATE backups SET suspect=1 WHERE number=4")
 	if n, err := h.ForgetBackups(t.Context(), "sam", d.ID, out.Wrong); err != nil || n != len(out.Wrong) {
 		t.Fatal(n, err)
 	}
+	ask(0)
 	if e := h.finale(d.ID); len(e.Backups) != 0 {
 		t.Errorf("%+v", e.Backups)
 	}

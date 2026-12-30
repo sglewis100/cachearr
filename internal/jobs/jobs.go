@@ -164,7 +164,7 @@ func (q *Queue) next(ctx context.Context) (bool, error) {
 	}
 	jobErr := q.run(ctx, typ, json.RawMessage(payload))
 	// Record the result even if the app is shutting down.
-	save, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	save, cancel := context.WithTimeout(context.WithoutCancel(ctx), 90*time.Second)
 	defer cancel()
 	stamp := time.Now()
 	switch {

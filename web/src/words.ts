@@ -82,6 +82,8 @@ export const words: Record<string, (e: Activity) => string> = {
   "user.two_factor_off": (e) => (e.actor === e.subject ? "turned off two-step sign-in" : `turned off two-step sign-in for ${person(e.subject, e.subjectName)}`),
   "user.recovery_key_used": () => "used a recovery key",
   "user.recovery_keys_renewed": () => "got new recovery keys",
+  "user.key_added": (e) => `made the API key ${e.detail}`,
+  "user.key_removed": (e) => `deleted the API key ${e.detail}`,
   "user.details_changed": (e) => (e.actor === e.subject ? `changed their ${e.detail}` : `changed the ${e.detail} of ${person(e.subject, e.subjectName)}`),
   "user.deleted": (e) => `removed the user ${person(e.subject, e.subjectName)}`,
   "integration.added": (e) => `added the service ${e.subject}`,
@@ -185,6 +187,10 @@ export const words: Record<string, (e: Activity) => string> = {
   "app_backup.settings_changed": (e) => e.subject ? `changed the backup schedule of ${e.subject}` : e.detail === "The password." ? "changed the backup password" : "changed the backup settings",
   "settings.inbox_changed": () => "changed what the Notifications page shows",
   "settings.address_changed": (e) => (e.detail ? `set Cachearr's address to ${e.detail}` : "removed Cachearr's address"),
+  "settings.proxies_changed": (e) => (e.detail ? `set the trusted proxies to ${e.detail}` : "removed the trusted proxies"),
+  "skin.shared": (e) => `shared the skin ${e.subject} with everyone`,
+  "skin.changed": (e) => `changed the shared skin ${e.subject}`,
+  "skin.removed": (e) => `deleted the shared skin ${e.subject}`,
   "settings.health_changed": () => "changed the file check settings",
   "settings.appearance_changed": () => "changed the default theme",
   "settings.home_changed": () => "changed what Home shows",
@@ -202,7 +208,7 @@ export function around(e: Activity): { before: string; name: string; after: stri
 // Kinds of activity to choose from, by the start of their actions. The first that fits counts.
 const kindsOf: [string, RegExp][] = [
   ["Requests", /^request\./],
-  ["Signing in and passwords", /^user\.(signed|password|two_factor|recovery)/],
+  ["Signing in and passwords", /^user\.(signed|password|two_factor|recovery|key)/],
   ["Users", /^user\./],
   ["Titles added, changed or removed", /^import\.|^(movie|show)\.(added|imported|removed|refreshed|retitled|profile_changed|kind_changed|keep_changed|followed|unfollowed|kept|unkept|wanted|unwanted|trimmed|found|dropped|taken_out)$/],
   ["Broken files and repairs", /^health\.|\.(broken|recovered|reported|relinked|switched|repair_failed|backup_lost)$/],
@@ -210,7 +216,7 @@ const kindsOf: [string, RegExp][] = [
   ["Backups of Cachearr", /^app_backup\./],
   ["Services", /^(integration|bazarr)\.|\.server_/],
   ["Finding and linking files", /^(movie|show|release)\./],
-  ["Settings and profiles", /^(settings|profile|naming|library)\./],
+  ["Settings and profiles", /^(settings|profile|naming|library|skin)\./],
 ];
 export const activityKinds = kindsOf.map(([name]) => name);
 export const activityKind = (action: string) => kindsOf.find(([, r]) => r.test(action))?.[0];

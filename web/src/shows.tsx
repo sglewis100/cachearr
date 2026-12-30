@@ -13,6 +13,7 @@ import { Added, can, Copied, date, Face, gb, Name, Points, Poster, Quality, Rele
 import { Ask } from "./requests";
 import { Check, Choice, Confirm, Dialog, Input, moment, Problem, useAction } from "./ui";
 import { listed, outcome, tally, upcoming, counts } from "./words";
+import { Suspects, type Suspect } from "./wrong";
 
 export type Info = { tmdbId: number; title: string; listedTitle?: string; originalTitle?: string; aliases?: string[]; year: number; first?: string; overview?: string; tagline?: string; runtime?: number; genres?: string[]; poster?: string; backdrop?: string; logo?: string; language?: string;
   rating?: string; score?: number; votes?: number; stage?: string; networks?: string[]; creators?: string[]; cast?: { name: string; role?: string; photo?: string }[]; keywords?: string[] };
@@ -21,8 +22,9 @@ type Show = { id: string; profile: string; kind: "standard" | "daily" | "anime";
 export type Next = { season: number; number: number; title: string; airAt: number; aired: string };
 export type Listed = Show & { addedBy: string; ready: number; missing: number; specialsReady: number; specialsMissing: number; searching: number; specialsSearching: number; broken: number; better: number; unaired: number; working: boolean; next: Next | null; files: { service: string; resolution: number; score: number; count: number }[] };
 type Episode = { season: number; number: number; title: string; overview: string; aired: string; airAt: number; runtime: number; wanted: boolean; note: string; searchedAt: number; nextAt: number; status: "ready" | "missing" | "unaired" | "skipped" | "old"; better?: boolean; older: boolean; kept: boolean; copy: Copied | null; coming?: Coming; backups?: Backup[] };
-type Season = { number: number; note: string; progress: string; working: number; searchedAt: number; episodes: Episode[]; order?: { wrong: number; doubt: number } };
-type Details = Show & { words: string; target: number; searching: boolean; seasons: Season[]; look: Look };
+type Season = { number: number; note: string; progress: string; working: number; searchedAt: number; episodes: Episode[]; order?: { wrong: Mixup[]; doubt: Mixup[] } };
+type Mixup = { number: number; is: string }; // is: what the file looks like, if that's known
+type Details = Show & { suspects: Suspect[]; words: string; target: number; searching: boolean; seasons: Season[]; look: Look };
 type Found1 = Result & { covers: string };
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
@@ -34,7 +36,8 @@ const seasonName = (n: number) => (n ? `Season ${n}` : "Specials");
 export function Shows({ me, go }: { me: User; go: (p: string) => void }) {
   const { data, error } = useApi<Listed[]>("/api/shows", "shows");
   const set = useApi<LibrarySettings>("/api/settings/library", "integrations");
-  const [adding, setAdding] = useState<string>(); // what to search for, "" to start with nothing
+  const [adding, setAdding] = useState(() => new URLSearchParams(location.search).get("add") ?? undefined); // what to search for, "" to start with nothing
+  useEffect(() => { if (adding) history.replaceState(null, "", location.pathname); }, []);
   const [shown, setShown] = useState<string[]>();
   const manage = can(me, "library.manage");
   const entries = useMemo(() => data?.map((s): Entry => ({ id: s.id, title: s.info.title, names: [s.info.originalTitle ?? "", ...(s.info.aliases ?? []), ...(s.info.networks ?? []), ...(s.info.creators ?? []), ...(s.info.cast ?? []).map((p) => p.name)], year: s.info.year, minutes: s.info.runtime ?? 0,
@@ -166,7 +169,7 @@ function Search({ show, title, words, seasons, season, manage, look, reload, num
           {manage && number > 0 && copy && <button aria-haspopup="dialog" disabled={busy} onClick={() => setFixing(true)}>Fix</button>}
         </div>
       </div>
-      {viewing && <Preview what={code({ season: season.number, number })} path={`/api/shows/${show}`} query={`?season=${season.number}&episode=${number}`} about={copy?.doubt && <Clues copy={copy} />} busy={busy} onWrong={() => fix(true)} onClose={() => setViewing(false)} />}
+      {viewing && <Preview what={code({ season: season.number, number })} path={`/api/shows/${show}`} query={`?season=${season.number}&episode=${number}`} about={copy?.file && <Clues copy={copy} />} busy={busy} onWrong={() => fix(true)} onClose={() => setViewing(false)} />}
       {fixing && <Fix what={code({ season: season.number, number })} onFix={fix} onClose={() => setFixing(false)} />}
       {act.error && <Problem>{act.error}</Problem>}
       {open && <Dialog read title={`Search Results for ${number ? code({ season: season.number, number }) : seasonName(season.number)}`} onClose={() => setOpen(false)}>
@@ -256,16 +259,21 @@ function History({ show, me, go, season = 0, number = 0 }: { show: string; me: U
   return <Log entries={data} me={me} go={go} />;
 }
 
-function EpisodeRow({ e, ...shared }: Shared & { e: Episode }) {
-  const [open, setOpen] = useState(false);
+// Episodes whose file may be another one's, by its name or by how other releases number the season.
+const mixedUp = (season: Season) => [...(season.order?.wrong ?? []), ...(season.order?.doubt ?? [])];
+const mixup = (x: Mixup) => x.is ? `The file's name looks like ${x.is}.` : "It was matched by its number only, and releases number this season in different ways.";
+const confirmed = (show: string, season: number, number: number) => api("POST", `/api/shows/${show}/confirm`, { season, number });
+
+function EpisodeRow({ e, open, setOpen, ...shared }: Shared & { e: Episode; open: boolean; setOpen: (open: boolean) => void }) {
   const [asking, setAsking] = useState(false);
   const [taking, setTaking] = useState(false);
   const act = useAction();
   const { season, show, keep, target, manage, reload } = shared;
   const want = async (wanted: boolean) => { await api("PUT", `/api/shows/${show}/wanted`, { season: e.season, episode: e.number, wanted }); await reload(); };
   const latest = `latest ${keep === 1 ? "episode" : `${keep} episodes`}`, on = e.wanted && !e.older, kept = e.kept && keep > 0;
+  const mixed = manage && mixedUp(season).find((x) => x.number === e.number), doubt = e.copy && !e.copy.health ? e.copy.doubt || (mixed && mixup(mixed)) : "";
   const working = season.working === e.number || (season.working === 0 && e.status === "missing");
-  const [label, tone] = working ? ["Working on it", "accent"] : e.copy?.health ? faults[e.copy.health] : e.copy?.doubt ? ["Check this one", "warning"] : marks[e.status];
+  const [label, tone] = working ? ["Working on it", "accent"] : e.copy?.health ? faults[e.copy.health] : doubt ? ["Check this one", "warning"] : marks[e.status];
   const soon = e.status === "unaired" && e.airAt > 0;
   return (
     <li>
@@ -277,7 +285,7 @@ function EpisodeRow({ e, ...shared }: Shared & { e: Episode }) {
       {open && <Dialog read title={`${code(e)}: ${e.title || `Episode ${e.number}`}`} onClose={() => setOpen(false)}><div className="episode-more">
         <p><span className={`status ${tone}`}>{label}</span> {e.copy?.health && `${e.copy.trouble} `}<span className="muted">{e.aired ? date(e.aired) : "No air date yet"}{e.runtime > 0 && ` · ${e.runtime} min`}</span></p>
         {e.overview && <p className="overview">{e.overview}</p>}
-        {e.copy?.doubt && !e.copy.health && <div className="doubt"><p><strong>Is this the right file?</strong> {e.copy.doubt}</p><Clues copy={e.copy} here={e} />{manage && <><p className="muted">Play some of it with Preview, below. If it's wrong, choose Fix and report it, and Cachearr looks for another.</p><div className="buttons"><button disabled={act.busy} onClick={() => act.run(async () => { await api("POST", `/api/shows/${show}/confirm`, { season: e.season, number: e.number }); await reload(); })}>{act.busy ? "Saving…" : "It's the right one"}</button></div></>}</div>}
+        {e.copy && doubt && <div className="doubt"><p><strong>Is this the right file?</strong> {doubt}</p><Clues copy={e.copy} here={e} />{manage && <><p className="muted">Play some of it with Preview, below. If it's wrong, choose Fix and report it, and Cachearr looks for another.</p><div className="buttons"><button disabled={act.busy} onClick={() => act.run(async () => { await confirmed(show, e.season, e.number); await reload(); })}>{act.busy ? "Saving…" : "It's the right one"}</button></div></>}</div>}
         {soon && e.wanted && <p className="muted">Cachearr will start looking after it airs, from {moment(e.airAt)}.</p>}
         {e.older && <p className="muted">{e.copy ? `Older than the ${latest} this show keeps, so it will be removed once newer ones have files.` : `Older than the ${latest} this show keeps.`}</p>}
         {kept && <p className="muted">Always kept, on top of the {latest}.</p>}
@@ -305,39 +313,61 @@ function Clues({ copy, here }: { copy: Copied; here?: { season: number; number: 
 }
 
 // Says when a season's files may be with the wrong episodes, and puts them right.
-function OrderNotice({ show, season, reload }: { show: string; season: Season; reload: () => Promise<unknown> }) {
+function OrderNotice({ show, season, reload, onOpen }: { show: string; season: Season; reload: () => Promise<unknown>; onOpen: (number: number) => void }) {
   const [asking, setAsking] = useState(false);
   const { wrong, doubt } = season.order!;
   return (
     <div className="search">
-      {wrong > 0 && <div className="search-line below">
-        <p className="problem">{wrong === 1 ? "1 episode seems to have" : `${wrong} episodes seem to have`} another episode's file, going by its name or by how other releases number this season.</p>
+      {wrong.length > 0 && <div className="search-line below">
+        <p className="problem">{wrong.length === 1 ? "1 episode seems to have" : `${wrong.length} episodes seem to have`} another episode's file, going by its name or by how other releases number this season.</p>
         <div className="buttons"><button disabled={season.working >= 0} onClick={() => setAsking(true)}>{season.working >= 0 ? "Working on it…" : "Fix the order"}</button></div>
       </div>}
-      {doubt > 0 && <p className="muted">{doubt === 1 ? "1 file was" : `${doubt} files were`} matched by number only, and releases number this season in different ways. Play one or two to be sure they're the right episodes.</p>}
+      <Mixups {...{ show, season, reload, onOpen }} list={wrong} />
+      {doubt.length > 0 && <p className="muted">{doubt.length === 1 ? "1 file was" : `${doubt.length} files were`} matched by number only, and releases number this season in different ways. Open one to play some of it and be sure it's the right episode.</p>}
+      <Mixups {...{ show, season, reload, onOpen }} list={doubt} />
       {asking && <Confirm title="Fix the order of this season?" text="Cachearr will link each episode to the file that really holds it, going by titles in file names and by what other releases say. File names in your library stay the same, but they'll play a different file. If an episode has no right file here, Cachearr searches for one, which can add a release to your debrid account. Nothing is deleted from it. Watched marks in your media server stay with the episode, so check them afterward." action="Fix the order" plain onConfirm={async (anyway) => { await api("POST", `/api/shows/${show}/order`, { season: season.number, anyway }); await reload(); }} onClose={() => setAsking(false)} />}
     </div>
   );
 }
 
-function SeasonBlock(shared: Shared) {
+// The episodes a warning is about. Each opens, and can be settled on the spot.
+function Mixups({ show, season, list, reload, onOpen }: { show: string; season: Season; list: Mixup[]; reload: () => Promise<unknown>; onOpen: (number: number) => void }) {
+  const [all, setAll] = useState(false);
+  const [saving, setSaving] = useState(0);
+  const act = useAction();
+  if (!list.length) return null;
+  const few = 5, shown = all || list.length <= few + 1 ? list : list.slice(0, few);
+  return (
+    <>
+      <ul className="rows mixups">{shown.map((x) => (
+        <li key={x.number}><span><button className="linklike" aria-haspopup="dialog" onClick={() => onOpen(x.number)}>{code({ season: season.number, number: x.number })}: {season.episodes.find((e) => e.number === x.number)?.title || `Episode ${x.number}`}</button>{x.is && <><br /><span className="muted">Its file looks like {x.is}.</span></>}</span>
+          <button disabled={act.busy} onClick={() => { setSaving(x.number); void act.run(async () => { await confirmed(show, season.number, x.number); await reload(); }); }}>{act.busy && saving === x.number ? "Saving…" : "It's the right one"}</button></li>))}</ul>
+      {shown.length < list.length && <div className="buttons"><button onClick={() => setAll(true)}>Show all {list.length}</button></div>}
+      {act.error && <Problem>{act.error}</Problem>}
+    </>
+  );
+}
+
+function SeasonBlock({ start, ...shared }: Shared & { start: number }) { // start: the episode to open right away, or 0
   const { season, show, keep, manage, reload } = shared;
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(start > 0);
+  const [episode, setEpisode] = useState(start);
   const [order, setOrder] = useOrder("episodes", "up");
   const act = useAction();
-  const list = season.episodes, ready = list.filter((e) => e.status === "ready").length, missing = list.filter((e) => e.status === "missing").length, bad = list.filter((e) => e.copy?.health === "broken" || e.copy?.health === "wrong").length, odd = list.filter((e) => e.copy?.doubt && !e.copy.health).length;
+  const list = season.episodes, ready = list.filter((e) => e.status === "ready").length, missing = list.filter((e) => e.status === "missing").length, bad = list.filter((e) => e.copy?.health === "broken" || e.copy?.health === "wrong").length, odd = list.filter((e) => e.copy && !e.copy.health && (e.copy.doubt || manage && mixedUp(season).some((x) => x.number === e.number))).length;
+  useEffect(() => { if (start) history.replaceState(null, "", location.pathname); }, []); // so loading the page again doesn't open it again
   return (
     <li className="season">
       <h3><button aria-expanded={open} onClick={() => setOpen(!open)}><span>{seasonName(season.number)}</span>
         <span className={`status ${season.working >= 0 ? "accent" : bad ? "error" : missing || odd ? "warning" : ready === list.length ? "ok" : "unknown"}`}>{season.working >= 0 ? "Working on it" : `${ready} of ${list.length} ready${bad ? `, ${bad} broken` : ""}${odd ? `, ${odd} to check` : ""}${missing ? `, ${missing} missing` : ""}`}</span></button></h3>
       {open && <div className="season-body">
         <Search {...shared} number={0} searchedAt={season.searchedAt} label="Find missing episodes" note={season.note} canSearch={missing > 0} />
-        {manage && season.order && <OrderNotice {...{ show, season, reload }} />}
+        {manage && season.order && <OrderNotice {...{ show, season, reload }} onOpen={setEpisode} />}
         <div className="season-bar">{manage && <Check label={season.number ? "Get every episode of this season" : "Get every special"} checked={list.every((e) => e.wanted)} onChange={(wanted) => act.run(async () => { await api("PUT", `/api/shows/${show}/wanted`, { season: season.number, wanted }); await reload(); })} />}
           {list.length > 1 && <Choice label="Sort" value={order} onChange={setOrder} options={orders} />}</div>
         {manage && keep > 0 && season.number > 0 && <p className="help">Only the {keep === 1 ? "latest episode is" : `latest ${keep} episodes are`} kept. To keep an older one as well, open it and choose to get it.</p>}
         {act.error && <Problem>{act.error}</Problem>}
-        <ul className="episodes">{inOrder(list, order).map((e) => <EpisodeRow key={e.number} e={e} {...shared} />)}</ul>
+        <ul className="episodes">{inOrder(list, order).map((e) => <EpisodeRow key={e.number} e={e} open={episode === e.number} setOpen={(o) => setEpisode(o ? e.number : 0)} {...shared} />)}</ul>
       </div>}
     </li>
   );
@@ -360,6 +390,7 @@ export function ShowPage({ id, me, go }: { id: string; me: User; go: (p: string)
   const [adding, setAdding] = useState<Info>();
   const [keep, setKeep] = useState<number>();
   const [trimming, setTrimming] = useState(0);
+  const [first] = useState(() => new URLSearchParams(location.search).get("episode")?.split("x").map(Number) ?? [-1, 0]); // an episode the address names
   const act = useAction();
   useEffect(() => { if (s) document.title = `${s.info.title} · Cachearr`; }, [s?.info.title]);
   if (!s) return error ? <><Problem>{error}</Problem><button onClick={() => go("/shows")}>Back to TV Shows</button></> : null;
@@ -394,10 +425,11 @@ export function ShowPage({ id, me, go }: { id: string; me: User; go: (p: string)
             {act.error && <Problem>{act.error}</Problem>}
           </div>}
           <SearchAll show={s} manage={manage} reload={reload}><button aria-haspopup="dialog" onClick={() => setHistory(true)}>History</button>{manage && <Retitle path={`/api/shows/${id}`} info={i} disabled={act.busy || s.searching} reload={reload} />}{manage && <button onClick={() => setRemoving(true)}>Remove</button>}</SearchAll>
+          {manage && <Suspects show={id} list={s.suspects} reload={reload} />}
         </div>
       </div>
       <section><div className="season-bar"><h2>Seasons</h2>{s.seasons.length > 1 && <Choice label="Seasons Sort" value={order} onChange={setOrder} options={orders} />}</div>
-        {s.seasons.length ? <ul className="seasons">{inOrder(s.seasons, order).map((x) => <SeasonBlock key={x.number} show={id} title={i.title} words={s.words} seasons={s.seasons} keep={s.keep} target={s.target} season={x} manage={manage} me={me} go={go} look={s.look} reload={reload} />)}</ul> : <p className="muted">TMDB doesn't list any episodes yet. Cachearr checks twice a day.</p>}
+        {s.seasons.length ? <ul className="seasons">{inOrder(s.seasons, order).map((x) => <SeasonBlock key={x.number} start={x.number === first[0] ? first[1]! : 0} show={id} title={i.title} words={s.words} seasons={s.seasons} keep={s.keep} target={s.target} season={x} manage={manage} me={me} go={go} look={s.look} reload={reload} />)}</ul> : <p className="muted">TMDB doesn't list any episodes yet. Cachearr checks twice a day.</p>}
         <p className="help">Exact air times come from <a href="https://www.tvmaze.com" target="_blank" rel="noreferrer">TVmaze</a>.</p>
       </section>
       {!!i.cast?.length && <section><h2>Cast</h2><ul className="cast">{i.cast.map((p, n) => <li key={n}><Face photo={p.photo} /><span><strong>{p.name}</strong>{p.role && <span className="muted">{p.role}</span>}</span></li>)}</ul></section>}

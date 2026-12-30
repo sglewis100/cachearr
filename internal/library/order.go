@@ -19,8 +19,14 @@ import (
 
 // Order says what's known about a season whose releases don't all follow TMDB's numbers.
 type Order struct {
-	Wrong int `json:"wrong"` // linked episodes that look like another one
-	Doubt int `json:"doubt"` // linked by number only, though releases differ on the numbers
+	Wrong []Mixup `json:"wrong"` // linked episodes that look like another one
+	Doubt []Mixup `json:"doubt"` // linked by number only, though releases differ on the numbers
+}
+
+// Mixup is an episode whose file may be another one's.
+type Mixup struct {
+	Number int    `json:"number"`
+	Is     string `json:"is"` // what the file looks like, if that's known
 }
 
 func (s *Service) namedReleases(ctx context.Context, id string) (out []string) {
@@ -136,23 +142,37 @@ func misplaced(refs []release.Ref, e *Episode) bool {
 func orders(series *release.Series, all []*Season) map[int]*Order {
 	out := map[int]*Order{}
 	for _, x := range all {
-		o := &Order{}
+		o := &Order{Wrong: []Mixup{}, Doubt: []Mixup{}}
 		for _, e := range x.Episodes {
 			if e.Copy == nil || e.link == "" || e.Copy.target == "" || e.Copy.settled() {
 				continue
 			}
 			refs, doubt := series.Look(nameOf(e.Copy.target), e.Copy.Title)
 			if misplaced(refs, e) {
-				o.Wrong++
+				is := release.Label(refs)
+				if _, other := episodeOf(all, refs[0]); other != nil && len(refs) == 1 && other.Title != "" {
+					is += ", " + other.Title
+				}
+				o.Wrong = append(o.Wrong, Mixup{e.Number, is})
 			} else if doubt {
-				o.Doubt++
+				o.Doubt = append(o.Doubt, Mixup{Number: e.Number})
 			}
 		}
-		if o.Wrong+o.Doubt > 0 {
+		if len(o.Wrong) == 0 && series.Shifted(x.Number) && x.oneRelease() {
+			o.Doubt = o.Doubt[:0]
+		}
+		if len(o.Wrong)+len(o.Doubt) > 0 {
 			out[x.Number] = o
 		}
 	}
 	return out
+}
+
+// oneRelease reports whether every episode of a season is linked, and from the same release.
+func (x *Season) oneRelease() bool {
+	return len(x.Episodes) > 1 && !slices.ContainsFunc(x.Episodes, func(e *Episode) bool {
+		return e.Copy == nil || e.link == "" || e.Copy.Title != x.Episodes[0].Copy.Title
+	})
 }
 
 // FixOrder starts putting a season's files with the right episodes.
@@ -310,7 +330,7 @@ func (h *hunt) reorder(ctx context.Context, all []*Season) (note string, _ error
 			wg.Go(func() {
 				slots <- struct{}{}
 				defer func() { <-slots }()
-				if err := proveParts(ctx, filepath.Join(m.dir, name), m.about[name].parts); err != nil {
+				if err := proveParts(ctx, filepath.Join(m.dir, name), m.about[name].parts, false); err != nil {
 					mu.Lock()
 					trouble = err
 					mu.Unlock()

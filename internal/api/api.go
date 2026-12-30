@@ -2,6 +2,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -9,10 +10,10 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
-	"net"
 	"net/http"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -50,6 +51,8 @@ type Server struct {
 	Log          *slog.Logger
 	Web          fs.FS
 	Version      string
+
+	proxies proxies
 }
 
 // Access for routes that aren't tied to one permission.
@@ -61,6 +64,8 @@ const (
 type request struct {
 	*http.Request
 	user  *auth.User // nil on public routes
+	key   bool       // an app is asking, with one of their keys
+	write bool       // and that key may change things
 	token string
 	whole io.ReadCloser // the body without the usual limit, for files
 }
@@ -83,6 +88,10 @@ func (s *Server) routes() []route {
 		{"DELETE", "/api/session", signedIn, s.signOut},
 		{"GET", "/api/me", signedIn, func(_ http.ResponseWriter, r *request) (any, error) { return r.user, nil }},
 		{"PUT", "/api/me/appearance", signedIn, s.setAppearance},
+		{"GET", "/api/skins", signedIn, s.listSkins},
+		{"POST", "/api/skins", signedIn, s.saveSkin},
+		{"PUT", "/api/skins/{id}", signedIn, s.saveSkin},
+		{"DELETE", "/api/skins/{id}", signedIn, s.removeSkin},
 		{"PUT", "/api/me/details", signedIn, func(_ http.ResponseWriter, r *request) (any, error) {
 			d, err := read[auth.Details](r)
 			if err != nil {
@@ -96,6 +105,23 @@ func (s *Server) routes() []route {
 		{"POST", "/api/me/two-factor/confirm", signedIn, s.confirmTwoFactor},
 		{"POST", "/api/me/two-factor/keys", signedIn, s.renewKeys},
 		{"DELETE", "/api/me/two-factor", signedIn, s.stopTwoFactor},
+		{"GET", "/api/me/keys", signedIn, func(_ http.ResponseWriter, r *request) (any, error) { return s.Auth.Keys(r.Context(), r.user.ID) }},
+		{"POST", "/api/me/keys", signedIn, func(_ http.ResponseWriter, r *request) (any, error) {
+			b, err := read[struct {
+				proof
+				Name  string `json:"name"`
+				Write bool   `json:"write"`
+			}](r)
+			if err != nil {
+				return nil, err
+			}
+			text, k, err := s.Auth.AddKey(r.Context(), r.user, s.visitor(r.Request), b.Current, b.Code, b.Name, b.Write)
+			return map[string]any{"text": text, "key": k}, err
+		}},
+		{"DELETE", "/api/me/keys/{id}", signedIn, func(_ http.ResponseWriter, r *request) (any, error) {
+			return done{true}, s.Auth.RemoveKey(r.Context(), r.user, r.PathValue("id"))
+		}},
+		{"GET", "/api/guide", signedIn, func(_ http.ResponseWriter, r *request) (any, error) { return s.guide(r.user), nil }},
 		{"GET", "/api/stream", signedIn, s.stream},
 
 		{"GET", "/api/inbox", signedIn, func(_ http.ResponseWriter, r *request) (any, error) { return s.Notify.Inbox(r.Context(), r.user) }},
@@ -297,7 +323,7 @@ func (s *Server) routes() []route {
 		{"PUT", "/api/movies/{id}/title", auth.ManageLibrary, s.chooseTitle("movies")},
 		{"PUT", "/api/shows/{id}/title", auth.ManageLibrary, s.chooseTitle("shows")},
 		{"GET", "/api/movies/{id}/folder", auth.ManageLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
-			return s.Library.CheckFolder(r.Context(), "movies", r.PathValue("id"))
+			return s.Library.CheckFolder(r.Context(), "movies", r.PathValue("id"), r.URL.Query().Get("from"))
 		}},
 		{"POST", "/api/movies/{id}/folder/add", auth.ManageLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
 			b, err := read[library.AddFile](r)
@@ -315,6 +341,15 @@ func (s *Server) routes() []route {
 		}},
 		{"POST", "/api/movies/{id}/folder/apply", auth.ManageLibrary, s.applyFolder("movies")},
 		{"POST", "/api/shows/{id}/folder/apply", auth.ManageLibrary, s.applyFolder("shows")},
+		{"POST", "/api/shows/{id}/backups/keep", auth.ManageLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
+			b, err := read[struct {
+				IDs []int64 `json:"ids"`
+			}](r)
+			if err != nil {
+				return nil, err
+			}
+			return done{true}, s.Library.KeepBackups(r.Context(), r.PathValue("id"), b.IDs)
+		}},
 		{"POST", "/api/shows/{id}/backups/forget", auth.ManageLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
 			b, err := read[struct {
 				IDs []int64 `json:"ids"`
@@ -336,7 +371,7 @@ func (s *Server) routes() []route {
 			return done{true}, s.Library.Confirm(r.Context(), r.user.Username, r.PathValue("id"), b.Season, b.Number)
 		}},
 		{"GET", "/api/shows/{id}/folder", auth.ManageLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
-			return s.Library.CheckFolder(r.Context(), "shows", r.PathValue("id"))
+			return s.Library.CheckFolder(r.Context(), "shows", r.PathValue("id"), r.URL.Query().Get("from"))
 		}},
 		{"POST", "/api/shows/{id}/folder/add", auth.ManageLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
 			b, err := read[library.AddFile](r)
@@ -372,6 +407,10 @@ func (s *Server) routes() []route {
 		{"GET", "/api/library/week", auth.ViewLibrary, func(_ http.ResponseWriter, r *request) (any, error) { return s.Library.Week(r.Context()) }},
 		{"GET", "/api/playing", auth.ManageLibrary, func(_ http.ResponseWriter, r *request) (any, error) { return s.Library.NowPlaying(r.Context()) }},
 		{"GET", "/api/files", auth.ManageLibrary, func(_ http.ResponseWriter, r *request) (any, error) { return s.Library.Health(r.Context()) }},
+		{"GET", "/api/files/folders", auth.ManageLibrary, func(_ http.ResponseWriter, r *request) (any, error) { return s.Library.CheckLibrary(r.Context()) }},
+		{"GET", "/api/mounts/folders", auth.ManageLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
+			return s.Library.FindInMounts(r.Context(), r.URL.Query().Get("q"))
+		}},
 		{"PUT", "/api/files/settings", auth.ManageSystem, func(_ http.ResponseWriter, r *request) (any, error) {
 			b, err := read[library.HealthSettings](r)
 			if err != nil {
@@ -388,7 +427,16 @@ func (s *Server) routes() []route {
 		{"POST", "/api/files/resume", auth.ManageSystem, func(_ http.ResponseWriter, r *request) (any, error) {
 			return done{true}, s.Library.Resume(r.Context(), r.user.Username)
 		}},
-		{"POST", "/api/files/allow", auth.ManageLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
+		{"GET", "/api/wanted", auth.ViewLibrary, func(_ http.ResponseWriter, r *request) (any, error) { return s.Library.Wanted(r.Context()) }},
+		{"GET", "/api/blacklist", auth.ManageBlacklist, func(_ http.ResponseWriter, r *request) (any, error) {
+			q := r.URL.Query()
+			skip, err := strconv.Atoi(cmp.Or(q.Get("skip"), "0"))
+			if err != nil || !slices.Contains([]string{"", "now", "wrong", "good", "open"}, q.Get("kind")) {
+				return nil, errBadRequest
+			}
+			return s.Library.Blacklisted(r.Context(), q.Get("q"), q.Get("kind"), skip)
+		}},
+		{"POST", "/api/blacklist/allow", auth.ManageBlacklist, func(_ http.ResponseWriter, r *request) (any, error) {
 			b, err := read[struct {
 				Service string `json:"service"`
 				Hash    string `json:"hash"`
@@ -635,6 +683,8 @@ func (s *Server) routes() []route {
 			return events.Find(r.Context(), s.DB, f, 50)
 		}},
 		{"PUT", "/api/settings/appearance", auth.ManageSystem, s.setDefaults},
+		{"GET", "/api/settings/proxies", auth.ManageSystem, s.proxySettings},
+		{"PUT", "/api/settings/proxies", auth.ManageSystem, s.saveProxies},
 		{"GET", "/api/settings/home", signedIn, s.home}, // it arranges Home for everybody
 		{"PUT", "/api/settings/home", auth.ManageSystem, s.saveHome},
 	}
@@ -654,6 +704,7 @@ func (s *Server) Handler() http.Handler {
 	bazarr := s.Arr.Handler() // checks its own key
 	mux.Handle("/radarr/", bazarr)
 	mux.Handle("/sonarr/", bazarr)
+	mux.HandleFunc("/mcp", s.mcp(mux))
 	mux.HandleFunc("/", s.web)
 	guard := http.NewCrossOriginProtection()
 	guard.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -690,9 +741,13 @@ func (s *Server) serve(rt route) http.HandlerFunc {
 			r.token = c.Value
 		}
 		if rt.need != public {
-			u, err := s.Auth.FromToken(hr.Context(), r.token)
+			u, err := s.who(r)
 			if err != nil {
 				s.fail(w, r, err)
+				return
+			}
+			if why := refusesKey(r, rt); why != "" {
+				reply(w, http.StatusForbidden, problem{Error: why})
 				return
 			}
 			if rt.need != signedIn && !u.Can(rt.need) {
@@ -736,6 +791,9 @@ func (s *Server) fail(w http.ResponseWriter, r *request, err error) {
 		reply(w, http.StatusConflict, problem{Error: st.Message})
 	case errors.Is(err, auth.ErrSignIn):
 		reply(w, http.StatusUnauthorized, problem{Error: "That username and password don't match."})
+	case errors.Is(err, auth.ErrKey):
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		reply(w, http.StatusUnauthorized, problem{Error: "That API key doesn't work. It may have been deleted, or its owner's account turned off."})
 	case errors.Is(err, auth.ErrNoSession):
 		reply(w, http.StatusUnauthorized, problem{Error: "Sign in to continue."})
 	case errors.Is(err, auth.ErrSetupDone):
@@ -916,7 +974,11 @@ func (s *Server) status(_ http.ResponseWriter, r *request) (any, error) {
 		return nil, err
 	}
 	a, err := s.defaults(r.Context())
-	return map[string]any{"setupRequired": need, "appearance": a, "version": s.Version}, err
+	if err != nil {
+		return nil, err
+	}
+	skin, err := s.defaultSkin(r.Context(), a.Skin)
+	return map[string]any{"setupRequired": need, "appearance": a, "skin": skin, "version": s.Version}, err
 }
 
 func (s *Server) setDefaults(_ http.ResponseWriter, r *request) (any, error) {
@@ -925,6 +987,9 @@ func (s *Server) setDefaults(_ http.ResponseWriter, r *request) (any, error) {
 		return nil, err
 	}
 	if err := a.valid(false); err != nil {
+		return nil, err
+	}
+	if err := s.choosable(r.Context(), "", a.Skin); err != nil {
 		return nil, err
 	}
 	b, _ := json.Marshal(a)
@@ -940,14 +1005,6 @@ func (s *Server) setDefaults(_ http.ResponseWriter, r *request) (any, error) {
 		return nil, err
 	}
 	return a, tx.Commit()
-}
-
-func ip(r *http.Request) string {
-	h, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	return h
 }
 
 func setCookie(w http.ResponseWriter, r *http.Request, token string, age int) {
@@ -966,7 +1023,7 @@ type signInInput struct {
 }
 
 func (s *Server) start(w http.ResponseWriter, r *request, c signInInput) (any, error) {
-	token, u, err := s.Auth.SignIn(r.Context(), c.Username, c.Password, c.Code, ip(r.Request))
+	token, u, err := s.Auth.SignIn(r.Context(), c.Username, c.Password, c.Code, s.visitor(r.Request))
 	if errors.Is(err, auth.ErrNeedsCode) {
 		return map[string]bool{"needsCode": true}, nil
 	}
@@ -1043,6 +1100,9 @@ func (s *Server) setAppearance(_ http.ResponseWriter, r *request) (any, error) {
 	if err := a.valid(true); err != nil {
 		return nil, err
 	}
+	if err := s.choosable(r.Context(), r.user.ID, a.Skin); err != nil {
+		return nil, err
+	}
 	return a, s.Auth.SetAppearance(r.Context(), r.user.ID, a.Mode, a.Skin)
 }
 
@@ -1054,7 +1114,7 @@ func (s *Server) changePassword(_ http.ResponseWriter, r *request) (any, error) 
 	if err != nil {
 		return nil, err
 	}
-	return done{true}, s.Auth.ChangePassword(r.Context(), r.user, r.token, ip(r.Request), b.Current, b.Next)
+	return done{true}, s.Auth.ChangePassword(r.Context(), r.user, r.token, s.visitor(r.Request), b.Current, b.Next)
 }
 
 type proof struct {
@@ -1067,7 +1127,7 @@ func (s *Server) startTwoFactor(_ http.ResponseWriter, r *request) (any, error) 
 	if err != nil {
 		return nil, err
 	}
-	return s.Auth.StartTwoFactor(r.Context(), r.user, ip(r.Request), p.Current)
+	return s.Auth.StartTwoFactor(r.Context(), r.user, s.visitor(r.Request), p.Current)
 }
 
 func (s *Server) confirmTwoFactor(_ http.ResponseWriter, r *request) (any, error) {
@@ -1084,7 +1144,7 @@ func (s *Server) renewKeys(_ http.ResponseWriter, r *request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	keys, err := s.Auth.RenewRecoveryKeys(r.Context(), r.user, ip(r.Request), p.Current, p.Code)
+	keys, err := s.Auth.RenewRecoveryKeys(r.Context(), r.user, s.visitor(r.Request), p.Current, p.Code)
 	return map[string][]string{"keys": keys}, err
 }
 
@@ -1093,7 +1153,7 @@ func (s *Server) stopTwoFactor(_ http.ResponseWriter, r *request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return done{true}, s.Auth.StopTwoFactor(r.Context(), r.user, ip(r.Request), p.Current, p.Code)
+	return done{true}, s.Auth.StopTwoFactor(r.Context(), r.user, s.visitor(r.Request), p.Current, p.Code)
 }
 
 func (s *Server) createUser(_ http.ResponseWriter, r *request) (any, error) {

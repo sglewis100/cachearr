@@ -941,7 +941,7 @@ type Health struct {
 	Reason   string         `json:"reason"`
 	Problems []Problem      `json:"problems"`
 	Doubts   []Doubt        `json:"doubts"` // files that play, but may not be what they should be
-	Avoided  []Avoided      `json:"avoided"`
+	Avoided  []Avoided      `json:"-"`      // they have a page of their own
 	Backups  *Cover         `json:"backups"`
 	Upgrades *Upgrades      `json:"upgrades"`
 }

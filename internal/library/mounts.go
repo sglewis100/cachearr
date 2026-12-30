@@ -278,7 +278,7 @@ func (s *Service) rehome(ctx context.Context, m adapter.Mounter, service string,
 		// Backups of one release are the same item, so reading one of them is enough.
 		if f.spare == 0 || !proven {
 			var no *adapter.Refused
-			if err := proveParts(ctx, target, parts); errors.As(err, &no) {
+			if err := proveParts(ctx, target, parts, false); errors.As(err, &no) {
 				left, sure = append(left, f), true
 				continue
 			} else if err != nil {

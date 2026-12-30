@@ -12,7 +12,7 @@ import (
 
 func (h *home) checkFolder(kind, id string) *FolderCheck {
 	h.t.Helper()
-	c, err := h.CheckFolder(h.t.Context(), kind, id)
+	c, err := h.CheckFolder(h.t.Context(), kind, id, "")
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -167,5 +167,90 @@ func TestCheckFolderOfAMovie(t *testing.T) {
 	}
 	if now := h.details(d.ID); now.Status != "wanted" || now.Copy != nil {
 		t.Errorf("%+v", now.Movie)
+	}
+}
+
+// Files that are only in a mount can be added to a title, also when it has no folder yet.
+func TestCheckFolderInAMount(t *testing.T) {
+	h := newHome(t, append(singlesOf()[:1], pack("Open.Show.S01E03.2160p.WEB-DL.H265-C", "c", true))...)
+	x := h.addShow("all")
+	h.w.Set(func(w *fake.World) { w.Fill(w.Releases[1]); w.On = map[string]string{w.Releases[1].Title: "torbox"} })
+	from := h.folderOf("Open.Show.S01E03.2160p.WEB-DL.H265-C")
+	got, err := h.FindInMounts(t.Context(), "open show 2160p")
+	if err != nil || got.Total != 1 || got.List[0].Path != from {
+		t.Fatalf("%+v %v", got, err)
+	}
+	c, err := h.CheckFolder(t.Context(), "shows", x.ID, from)
+	if err != nil || c.Trouble != "" || len(c.Found) != 1 || !slices.Equal(c.Found[0].Episodes, []int{3}) || c.Found[0].Service != "TorBox" || c.Found[0].State != "plays" || !strings.HasPrefix(c.Found[0].New, "Season 01/Open Show (2020) - S01E03") {
+		t.Fatalf("%+v %v", c, err)
+	}
+	if h.see(x.ID).folder != "" {
+		t.Error("looking made a folder")
+	}
+	a, err := h.ApplyFolder(t.Context(), "sam", "shows", x.ID, ApplyFolder{From: from, Add: []AddFile{{Path: c.Found[0].Path, Season: 1, Episodes: []int{3}}, {Path: "../else.mkv", Season: 1, Episodes: []int{4}}}, Last: true})
+	if err != nil || a.Done != 1 || len(a.Bad) != 1 {
+		t.Fatalf("%+v %v", a, err)
+	}
+	now := h.see(x.ID)
+	e := now.season(1).Episodes[2]
+	to, _ := os.Readlink(e.link)
+	if !within(to, from) || !within(e.link, now.folder) || filepath.Base(e.link) != filepath.Base(c.Found[0].New) || !e.Copy.Manual {
+		t.Errorf("%s %s %+v", e.link, to, e.Copy)
+	}
+	if left, _ := filepath.Glob(now.folder + "/.adding-*"); len(left) > 0 {
+		t.Error(left)
+	}
+	if c := h.checkFolder("shows", x.ID); c.Known != 1 || len(c.Found)+len(c.Gone) != 0 {
+		t.Errorf("%+v", c)
+	}
+	for _, bad := range []string{"/etc", filepath.Dir(from), from + "/..", now.folder} {
+		if c, err := h.CheckFolder(t.Context(), "shows", x.ID, bad); err != nil || c.Trouble == "" {
+			t.Errorf("%s: %+v %v", bad, c, err)
+		}
+	}
+}
+
+func TestCheckWholeLibrary(t *testing.T) {
+	h := newHome(t, append(three(), pack("Open.Show.S01E01.1080p.WEB-DL.H264-A", "e", true), pack("Open.Show.S01E02.1080p.WEB-DL.H264-B", "f", true))...)
+	x := h.addShow("all")
+	h.hunt(x.ID, 1, 0, "")
+	m := h.look(h.add(bunny).ID, "", false)
+	see := func() *LibraryCheck {
+		t.Helper()
+		c, err := h.CheckLibrary(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	if h.see(x.ID).folder == "" || m.folder == "" {
+		t.Fatalf("%q %q %+v", h.see(x.ID).folder, m.folder, m.Movie)
+	}
+	if c := see(); c.Checked != 2 || len(c.Titles)+len(c.Strays)+len(c.Trouble) != 0 {
+		t.Fatalf("%+v", c)
+	}
+	show := h.see(x.ID)
+	first := show.season(1).Episodes[0].link
+	// An old .mpg counts, and plays.
+	mpg := make([]byte, 200<<10)
+	copy(mpg, []byte{0, 0, 1, 0xba})
+	os.WriteFile(filepath.Dir(first)+"/Open.Show.S01E04.480p.DVDRip-ME.mpg", mpg, 0o644)
+	os.Remove(first)
+	movies := filepath.Dir(m.folder)
+	video(t, movies+"/Somebody Else (1999)/film.mkv")
+	video(t, movies+"/loose.mkv")
+	os.MkdirAll(movies+"/Empty (2000)", 0o755)
+	c := see()
+	if len(c.Titles) != 1 || c.Titles[0].ID != x.ID || c.Titles[0].Found != 1 || c.Titles[0].Gone != 1 || len(c.Strays) != 2 || c.Strays[0].Name != "Somebody Else (1999)" || c.Strays[1].Name != "" {
+		t.Fatalf("%+v", c)
+	}
+	if f := h.checkFolder("shows", x.ID).Found; len(f) != 1 || f[0].State != "plays" || !strings.HasSuffix(f[0].New, ".mpg") {
+		t.Errorf("%+v", f[0])
+	}
+	// A library that isn't mounted doesn't look like a thousand deleted files.
+	os.Rename(movies, movies+"-away")
+	os.MkdirAll(movies, 0o755)
+	if c := see(); len(c.Trouble) != 1 || c.Checked != 1 || len(c.Titles) != 1 {
+		t.Errorf("%+v", c)
 	}
 }

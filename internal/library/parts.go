@@ -153,13 +153,13 @@ func proveAll(ctx context.Context, target string, parts []piece) error {
 	return nil
 }
 
-// proveParts is proveAll with an error that says what to do about it.
-func proveParts(ctx context.Context, target string, parts []piece) error {
-	if err := prove(ctx, target); err != nil {
+// proveParts is proveAll with an error that says what to do about it. A file from Usenet is read in many places.
+func proveParts(ctx context.Context, target string, parts []piece, usenet bool) error {
+	if err := prove(ctx, target, usenet); err != nil {
 		return err
 	}
 	for _, p := range parts[min(1, len(parts)):] {
-		if err := prove(ctx, p.Target); err != nil {
+		if err := prove(ctx, p.Target, usenet); err != nil {
 			return err
 		}
 	}

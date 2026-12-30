@@ -97,9 +97,10 @@ type ShowDetails struct {
 	*Show
 	Searching bool      `json:"searching"` // for everything that's missing
 	Seasons   []*Season `json:"seasons"`
-	Look      *Look     `json:"look"`   // for backups
-	Target    int       `json:"target"` // its profile's
-	Words     string    `json:"words"`  // the name to search for
+	Look      *Look     `json:"look"`     // for backups
+	Target    int       `json:"target"`   // its profile's
+	Words     string    `json:"words"`    // the name to search for
+	Suspects  []Suspect `json:"suspects"` // backups that likely hold the wrong episode, to ask about
 }
 
 const showColumns = "id,profile,kind,follow,keep,created_at,data,folder"
@@ -376,6 +377,9 @@ func (s *Service) ShowDetails(ctx context.Context, id string) (*ShowDetails, err
 		return nil, err
 	}
 	d.Target = p.Target
+	if d.Suspects, err = s.suspects(ctx, id); err != nil {
+		return nil, err
+	}
 	byRef := map[release.Ref][]*Backup{}
 	for _, b := range list {
 		byRef[b.ref] = append(byRef[b.ref], b)

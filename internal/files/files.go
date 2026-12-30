@@ -11,6 +11,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -96,7 +98,30 @@ func spots(size, length int64) []int64 {
 
 // Prove reads a few parts of a video to show that it can really be streamed.
 func Prove(ctx context.Context, path string) error {
-	_, err := try(ctx, 60*time.Second, func() (struct{}, error) {
+	return proveAt(ctx, path, 60*time.Second, 1, spots)
+}
+
+// stretches are places all over a file, one somewhere in each of equal parts.
+func stretches(size, length int64) []int64 {
+	const parts = 20
+	out := []int64{0}
+	for n := range int64(parts) {
+		from, to := (size-length)*n/parts, (size-length)*(n+1)/parts
+		out = append(out, from+rand.Int64N(max(to-from, 1)))
+	}
+	return append(out, size-length)
+}
+
+// ProveWell reads many parts. A file from Usenet is made of thousands of posts, and any of them can be gone
+// while the rest still reads fine.
+func ProveWell(ctx context.Context, path string) error {
+	return proveAt(ctx, path, 3*time.Minute, 4, stretches)
+}
+
+func proveAt(ctx context.Context, path string, limit time.Duration, together int, places func(size, length int64) []int64) error {
+	ctx, stop := context.WithTimeout(ctx, limit)
+	defer stop()
+	_, err := try(ctx, limit, func() (struct{}, error) {
 		var none struct{}
 		f, err := os.Open(path)
 		if err != nil {
@@ -107,17 +132,46 @@ func Prove(ctx context.Context, path string) error {
 		if err != nil {
 			return none, err
 		}
-		buf := make([]byte, 64<<10)
-		if st.Size() < int64(len(buf)) {
+		const length = 64 << 10
+		if st.Size() < length {
 			return none, ErrFile
 		}
-		for n, at := range spots(st.Size(), int64(len(buf))) {
-			if _, err := io.ReadFull(io.NewSectionReader(f, at, int64(len(buf))), buf); err != nil {
-				return none, err
+		look := func(at int64) error {
+			buf := make([]byte, length)
+			if _, err := io.ReadFull(io.NewSectionReader(f, at, length), buf); err != nil {
+				return err
 			}
-			if n == 0 && !video(buf) {
-				return none, ErrFile
+			if at == 0 && !video(buf) {
+				return ErrFile
 			}
+			return nil
+		}
+		list := places(st.Size(), length)
+		if err := look(list[0]); err != nil {
+			return none, err
+		}
+		var next atomic.Int64
+		errs := make([]error, together)
+		var wait sync.WaitGroup
+		for n := range together {
+			wait.Go(func() {
+				for ctx.Err() == nil && errs[n] == nil { // once one place can't be read, or nobody waits any more, the rest don't matter
+					at := int(next.Add(1))
+					if at >= len(list) {
+						return
+					}
+					if errs[n] = look(list[at]); errs[n] != nil {
+						next.Store(int64(len(list)))
+					}
+				}
+			})
+		}
+		wait.Wait()
+		if err := errors.Join(errs...); err != nil {
+			return none, err
+		}
+		if ctx.Err() != nil { // that says nothing about the file
+			return none, ErrSlow
 		}
 		return none, nil
 	})
@@ -129,6 +183,7 @@ func video(b []byte) bool {
 	return bytes.HasPrefix(b, []byte{0x1a, 0x45, 0xdf, 0xa3}) || // MKV, WebM
 		bytes.Equal(b[4:8], []byte("ftyp")) || bytes.Equal(b[4:8], []byte("moov")) || bytes.Equal(b[4:8], []byte("mdat")) || bytes.Equal(b[4:8], []byte("wide")) || // MP4, MOV
 		bytes.HasPrefix(b, []byte("RIFF")) || bytes.HasPrefix(b, []byte{0x30, 0x26, 0xb2, 0x75}) || // AVI, WMV
+		bytes.HasPrefix(b, []byte{0, 0, 1, 0xba}) || bytes.HasPrefix(b, []byte{0, 0, 1, 0xb3}) || // MPG, VOB
 		b[0] == 0x47 && b[188] == 0x47 || b[4] == 0x47 && b[196] == 0x47 // TS, M2TS
 }
 

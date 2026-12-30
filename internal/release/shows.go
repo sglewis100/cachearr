@@ -52,6 +52,8 @@ type Series struct {
 	steady  map[string]map[Ref]bool // numbers known to mean the same as on TMDB
 	mixed   map[int]bool            // seasons that most number differently
 	torn    map[string]map[int]bool // seasons that releases from one place number in different ways
+	drift   map[int]map[int]bool    // for each season, how far releases with titles are from TMDB's numbers
+	contest map[Ref]int             // how many places name another episode at a number, minus those that agree with TMDB
 	read    []string                // what Learn was given
 	looks   *sync.Map               // what Look said before
 	called  map[string]bool         // its names, comparable

@@ -160,6 +160,7 @@ One of each is enough, and notifications and subtitles are optional.
 | [Install Cachearr](docs/install.md) | Every step in plain words, starting from nothing, and what to check when something doesn't work |
 | [Set up each service](docs/services.md) | Decypharr, Prowlarr, Plex, Jellyfin and all the others |
 | [Using Cachearr](docs/guide.md) | Requests, imports, names, notifications, backups, upgrades and graphics cards |
+| [API and MCP server](docs/api.md) | Using Cachearr from scripts, dashboards and AI apps such as Claude |
 | [Reverse proxy](docs/reverse-proxy.md) | Reaching Cachearr from outside, with nginx, SWAG, Nginx Proxy Manager, Traefik or Caddy |
 
 If you'd rather write the Docker files yourself:

@@ -1120,7 +1120,7 @@ func (h *hunt) take(ctx context.Context, c *candidate) error {
 		wg.Go(func() {
 			slots <- struct{}{}
 			defer func() { <-slots }()
-			err := proveParts(ctx, filepath.Join(dir, name), about[name].parts)
+			err := proveParts(ctx, filepath.Join(dir, name), about[name].parts, c.usenet())
 			mu.Lock()
 			defer mu.Unlock()
 			var no *adapter.Refused

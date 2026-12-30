@@ -36,6 +36,7 @@ type Release struct {
 	AddError string // what Decypharr says when asked to add it
 	Lost     bool   // listed when first added, then forgotten, as Decypharr does while starting
 	Never    bool   // added, but never appears in the mount
+	Bare     bool   // its folder appears, but stays empty
 	Broken   bool   // appears, but isn't a video
 	Usenet   bool   // offered by a Usenet indexer, and cached on TorBox if Cached says so
 	Posted   string // when, as RFC 3339
@@ -622,6 +623,9 @@ func (w *World) Fill(x Release) { w.fill(filepath.Join(w.Mount, "__all__"), x) }
 func (w *World) fill(root string, x Release) {
 	dir := filepath.Join(root, x.Title)
 	os.MkdirAll(dir, 0o755)
+	if x.Bare {
+		return
+	}
 	for _, f := range x.files() {
 		b := make([]byte, 200<<10)
 		if !x.Broken {

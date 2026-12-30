@@ -1,6 +1,8 @@
+import { Keys } from "./keys";
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { api, message, useApi, type LibrarySettings, type HomeBlock, type Integration, type Status, type User } from "./api";
-import { skins, type Appearance, type Colors, type Mode } from "./skins";
+import { MySkins } from "./skineditor";
+import { skins, type Appearance, type Colors, type Custom, type Mode } from "./skins";
 import { TwoFactor } from "./twofactor";
 import { MyNotices, MyPage } from "./notices";
 import { Restore } from "./appbackups";
@@ -221,7 +223,7 @@ function Attention({ services, go }: { services: Integration[]; go: (p: string) 
 }
 
 // A small drawing of the app in the skin's own colors.
-function Swatch({ c }: { c: Colors }) {
+export function Swatch({ c }: { c: Colors }) {
   return (
     <svg viewBox="0 0 120 60" aria-hidden="true">
       <rect width="120" height="60" fill={c.bg} /><rect x="8" y="8" width="104" height="44" rx="4" fill={c.surface} stroke={c.line} />
@@ -234,12 +236,14 @@ function Swatch({ c }: { c: Colors }) {
 export function AppearancePicker({ legend, value, onChange, fallback }: { legend: string; value: Appearance; onChange: (a: Appearance) => void; fallback?: Appearance }) {
   const modes: [string, string][] = [["auto", "Auto"], ["day", "Day"], ["night", "Night"]];
   const shown = { mode: value.mode || fallback?.mode || "auto", skin: value.skin || fallback?.skin || "standby" };
+  const { data: made } = useApi<Custom[]>("/api/skins", "skins");
+  const list = [...skins, ...(made ?? []).filter((s) => fallback || s.shared)]; // the default has to be there for everyone
   const group = legend.replace(/\W/g, "");
   return (
     <fieldset>
       <legend>{legend}</legend>
       <div className="segments">{modes.map(([m, label]) => <label key={m}><input type="radio" name={group + "m"} checked={shown.mode === m} onChange={() => onChange({ ...shown, mode: m as Mode })} /><span>{label}</span></label>)}</div>
-      <div className="skins">{skins.map((s) => (
+      <div className="skins">{list.map((s) => (
         <label key={s.id}><input type="radio" name={group + "s"} checked={shown.skin === s.id} onChange={() => onChange({ ...shown, skin: s.id })} />
           <span className="swatches"><Swatch c={s.day} /><Swatch c={s.night} /></span><span>{s.name}</span></label>
       ))}</div>
@@ -247,7 +251,7 @@ export function AppearancePicker({ legend, value, onChange, fallback }: { legend
   );
 }
 
-export function Personal({ me, status, onMe }: { me: User; status: Status; onMe: (u: User) => void }) {
+export function Personal({ me, status, onMe, go }: { me: User; status: Status; onMe: (u: User) => void; go: (p: string) => void }) {
   const [error, setError] = useState("");
   const [changed, setChanged] = useState(0);
   const act = useAction();
@@ -283,10 +287,12 @@ export function Personal({ me, status, onMe }: { me: User; status: Status; onMe:
         <p className="muted">Auto follows your device.</p>
         <AppearancePicker legend="Your theme" value={mine} onChange={pick} fallback={status.appearance} />
         {(me.mode || me.skin) && <button onClick={() => pick({ mode: "", skin: "" })}>Use the default</button>}
+        <MySkins me={me} now={me.skin || status.appearance.skin} onUse={(skin) => pick({ mode: me.mode || status.appearance.mode, skin })} />
       </section>
       <MyPage />
       <MyNotices me={me} />
       <TwoFactor me={me} onMe={onMe} />
+      <Keys me={me} go={go} />
       <section>
         <h2>Password</h2>
         <form key={changed} className="narrow" onSubmit={act.submit(async (d) => { await api("PUT", "/api/me/password", { current: d.get("current-password"), password: d.get("new-password") }); setChanged(changed + 1); })}>

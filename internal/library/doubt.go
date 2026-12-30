@@ -324,7 +324,7 @@ func (s *Service) complete(ctx context.Context, x *Show, all []*Season, e *Episo
 		return nil
 	}
 	about := holding(dir, sorted, e.ref())
-	if err := proveParts(ctx, e.Copy.target, about.parts); err != nil {
+	if err := proveParts(ctx, e.Copy.target, about.parts, release.IsNZB(e.Copy.Hash)); err != nil {
 		return err
 	}
 	if !claimed {

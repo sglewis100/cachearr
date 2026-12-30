@@ -27,12 +27,14 @@ func Open(ctx context.Context, path string) (*sql.DB, error) {
 		return nil, fmt.Errorf("open database: %w", err)
 	}
 	f.Close()
-	q := url.Values{"_txlock": {"immediate"}, "_pragma": {"foreign_keys(1)", "busy_timeout(10000)", "journal_mode(WAL)", "synchronous(NORMAL)", "temp_store(MEMORY)"}}
+	q := url.Values{"_txlock": {"immediate"}, "_pragma": {"foreign_keys(1)", "busy_timeout(60000)", "journal_mode(WAL)", "synchronous(NORMAL)", "temp_store(MEMORY)"}}
 	d, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: path, RawQuery: q.Encode()}).String())
 	if err != nil {
 		return nil, err
 	}
-	d.SetMaxOpenConns(4)
+	// One can write at a time, and on a busy disk the others may wait for a while. There have to be enough
+	// left for pages to be read meanwhile.
+	d.SetMaxOpenConns(12)
 	list, err := migrations(files)
 	if err == nil {
 		err = migrate(ctx, d, path, list)

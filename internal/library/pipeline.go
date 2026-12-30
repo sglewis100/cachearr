@@ -937,7 +937,7 @@ func (s *Service) take(ctx context.Context, t *tools, m *Movie, c *candidate, q 
 		return &adapter.Refused{Message: why}
 	}
 	target, size := filepath.Join(dir, f.Name), f.Size
-	if err := prove(ctx, target); err != nil {
+	if err := prove(ctx, target, c.usenet()); err != nil {
 		return err
 	}
 	if q.Hash == "" {
@@ -1114,9 +1114,15 @@ func (s *Service) obtainUsenet(ctx context.Context, t *tools, mount adapter.Usen
 	return
 }
 
+func (c *candidate) usenet() bool { return c.r.Usenet || release.IsNZB(c.r.Hash) }
+
 // prove shows that a file can be streamed, or says whose fault it is that it can't.
-func prove(ctx context.Context, target string) error {
-	err := files.Prove(ctx, target)
+func prove(ctx context.Context, target string, usenet bool) error {
+	how := files.Prove
+	if usenet {
+		how = files.ProveWell
+	}
+	err := how(ctx, target)
 	switch {
 	case err == nil:
 		return nil
@@ -1137,6 +1143,7 @@ func (s *Service) appear(ctx context.Context, mount adapter.Mounter, c *candidat
 		wait, patience = min(wait, 10*time.Second), p.Patience()
 	}
 	deadline := time.Now().Add(wait)
+	var empty time.Time // since when its folder has been there without files
 	for n := 1; ; n++ {
 		if dir == "" {
 			var err error
@@ -1145,9 +1152,20 @@ func (s *Service) appear(ctx context.Context, mount adapter.Mounter, c *candidat
 			}
 		}
 		if dir != "" {
-			if list, err := files.Walk(ctx, dir); err == nil && len(list) > 0 {
+			list, err := files.Walk(ctx, dir)
+			switch {
+			case err != nil || patience > 0:
+				empty = time.Time{}
+			case empty.IsZero():
+				empty = time.Now()
+			}
+			if err == nil && len(list) > 0 {
 				_, err := s.db.ExecContext(ctx, "DELETE FROM avoid WHERE service=? AND hash=? AND reason='Late' AND strikes=0", c.service.Type, c.r.Hash)
 				return dir, list, err
+			}
+			// The service says it has the release, but not what's in it. Another release is a better bet.
+			if !empty.IsZero() && time.Since(empty) > wait/4 {
+				return "", nil, &adapter.Refused{Message: c.service.Name + " has it, but its folder is empty."}
 			}
 			// Look it up again next time, because it may be listed and then forgotten.
 			dir = ""

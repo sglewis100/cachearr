@@ -1,15 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
-import { cssName, skins, type Colors } from "./skins";
-
-const lum = (hex: string) => {
-  const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
-  return 0.2126 * c[0]! + 0.7152 * c[1]! + 0.0722 * c[2]!;
-};
-const contrast = (a: string, b: string) => {
-  const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p);
-  return (x! + 0.05) / (y! + 0.05);
-};
+import { colorNames, contrast, cssName, hard, readSkin, skins, type Colors } from "./skins";
 
 for (const s of skins)
   for (const when of ["day", "night"] as const)
@@ -44,4 +35,24 @@ test("pages use named colors only", () => {
   const known = new Set(Object.keys(skins[0]!.day).map(cssName));
   const used = [...css.matchAll(/var\((--[a-z-]+)/g)].map((m) => m[1]!);
   expect(used.filter((n) => !known.has(n))).toEqual([]);
+});
+
+test("every skin that comes with Cachearr passes the editor's own check", () => {
+  for (const s of skins) expect([...hard(s.day), ...hard(s.night)]).toEqual([]);
+  expect(colorNames.map(([k]) => k).sort()).toEqual(Object.keys(skins[0]!.day).sort());
+});
+
+test("the editor says what's hard to read", () => {
+  const c = skins[0]!.day;
+  expect(hard({ ...c, muted: c.bg })).toEqual(["“Quiet text” is hard to read on “Page”, “Menu and boxes” and “Highlighted rows”."]);
+  expect(hard({ ...c, onAccent: c.accent })).toEqual(["The words on main buttons are hard to read."]);
+  expect(hard({ ...c, warn: c.bad })).toEqual(["“Warning” and “Problem” look almost the same."]);
+});
+
+test("a skin file holds colors and nothing else", () => {
+  const { day, night } = skins[1]!, file = { name: " Mine ", day: { ...day, bg: "#ABCDEF", css: "x" }, night, script: "x" };
+  expect(readSkin(JSON.stringify(file))).toEqual({ name: "Mine", day: { ...day, bg: "#abcdef" }, night });
+  expect(() => readSkin("hello")).toThrow("isn't a skin file");
+  expect(() => readSkin("null")).toThrow("isn't a skin file");
+  expect(() => readSkin(JSON.stringify({ day, night: { ...night, bad: "url(x)" } }))).toThrow("night color “Problem”");
 });

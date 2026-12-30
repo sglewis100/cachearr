@@ -130,6 +130,13 @@ func (s *Service) outsider(ctx context.Context, path string, seen map[string][3]
 		}
 		o.link, o.target = true, filepath.Clean(t)
 	}
+	mounts, err := s.conn.Ready(ctx, adapter.Mount)
+	if !o.link { // it may be in a mount itself
+		o.link = slices.ContainsFunc(mounts, func(m integrations.Ready) bool {
+			x, ok := m.Service.(adapter.Mounter)
+			return ok && within(path, x.Root())
+		})
+	}
 	if !o.link {
 		if st, err := os.Lstat(path); err == nil {
 			o.size = st.Size()
@@ -137,7 +144,6 @@ func (s *Service) outsider(ctx context.Context, path string, seen map[string][3]
 		return o
 	}
 	o.size = files.Size(ctx, o.target)
-	mounts, err := s.conn.Ready(ctx, adapter.Mount)
 	if err != nil {
 		return o
 	}
@@ -193,22 +199,36 @@ func reachable(folder string) error {
 	return nil
 }
 
-func (s *Service) CheckFolder(ctx context.Context, kind, id string) (*FolderCheck, error) {
+// CheckFolder looks in the title's own folder, or at what a folder in a mount holds of it.
+func (s *Service) CheckFolder(ctx context.Context, kind, id, from string) (*FolderCheck, error) {
 	t, err := s.titled(ctx, kind, id)
 	if err != nil {
 		return nil, err
 	}
 	out := &FolderCheck{Folder: t.folder, Found: []*FoundFile{}, Gone: []*GoneFile{}}
-	if t.folder == "" {
+	look, mine := t.folder, t.files
+	if from != "" {
+		look, mine, out.Folder = from, nil, from
+		err := s.mounted(ctx, from)
+		if err == nil {
+			err = s.home(ctx, t)
+		}
+		var stop *Stop
+		if errors.As(err, &stop) {
+			out.Trouble = stop.Message
+			return out, nil
+		} else if err != nil {
+			return nil, err
+		}
+	} else if t.folder == "" {
 		out.Trouble = "It has no folder yet. Cachearr makes one with the first file."
 		return out, nil
-	}
-	if err := reachable(t.folder); err != nil {
+	} else if err := reachable(t.folder); err != nil {
 		out.Trouble = err.Error()
 		return out, nil
 	}
 	on := map[string]*namedFile{}
-	for _, f := range t.files {
+	for _, f := range mine {
 		on[f.link] = f
 		_, parts, err := s.copyOf(ctx, t, f)
 		if err != nil {
@@ -229,7 +249,7 @@ func (s *Service) CheckFolder(ctx context.Context, kind, id string) (*FolderChec
 		}
 		out.Gone = append(out.Gone, g)
 	}
-	list, err := videosIn(t.folder)
+	list, err := videosIn(look)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, errFolder
 	}
@@ -239,12 +259,13 @@ func (s *Service) CheckFolder(ctx context.Context, kind, id string) (*FolderChec
 	}
 	seen := map[string][3]string{}
 	var ways []string
+	var usenet []bool
 	for _, p := range list {
 		if on[p] != nil {
 			continue
 		}
 		o := s.outsider(ctx, p, seen)
-		f := &FoundFile{Path: under(t.folder, p), Size: o.size, Link: o.link, Service: o.service, Episodes: []int{}}
+		f := &FoundFile{Path: under(look, p), Size: o.size, Link: o.link, Service: o.service, Episodes: []int{}}
 		info, _, score := m.rate(o)
 		f.Quality, f.Score = quality(info), score
 		if r, n := m.part(f.Path, o); n > 0 {
@@ -263,7 +284,7 @@ func (s *Service) CheckFolder(ctx context.Context, kind, id string) (*FolderChec
 				f.Has = &HasNow{under(t.folder, h.link), o.link && to == o.target, quality(i), cmp.Or(m.scores[h.key], score)}
 			}
 		}
-		out.Found, ways = append(out.Found, f), append(ways, p)
+		out.Found, ways, usenet = append(out.Found, f), append(ways, p), append(usenet, release.IsNZB(o.hash))
 	}
 	// Reading takes a moment for each, so a long list is only read in part.
 	short, stop := context.WithTimeout(ctx, 40*time.Second)
@@ -278,7 +299,11 @@ func (s *Service) CheckFolder(ctx context.Context, kind, id string) (*FolderChec
 			case <-short.Done():
 				return
 			}
-			if err := files.Prove(short, ways[n]); err == nil {
+			how := files.Prove
+			if usenet[n] {
+				how = files.ProveWell
+			}
+			if err := how(short, ways[n]); err == nil {
 				f.State = "plays"
 				s.mu.Lock()
 				s.proven[ways[n]] = time.Now()
@@ -496,6 +521,7 @@ type ApplyFolder struct {
 	Add  []AddFile `json:"add"`
 	Gone []Gone    `json:"gone"`
 	Last bool      `json:"last"`
+	From string    `json:"from"` // a folder in a mount, if that's where the files are
 }
 
 const applyMost = 100
@@ -575,7 +601,7 @@ func (s *Service) ApplyFolder(ctx context.Context, actor, kind, id string, a App
 		}
 		return out, nil
 	}
-	errs, wrong, err := s.addFound(ctx, actor, kind, id, a.Add, a.Last)
+	errs, wrong, err := s.addFound(ctx, actor, kind, id, a.From, a.Add, a.Last)
 	if err != nil {
 		return nil, err
 	}
@@ -601,7 +627,7 @@ func (s *Service) AddFound(ctx context.Context, actor, kind, id string, a AddFil
 		return err
 	}
 	defer done()
-	errs, _, err := s.addFound(ctx, actor, kind, id, []AddFile{a}, a.Last)
+	errs, _, err := s.addFound(ctx, actor, kind, id, "", []AddFile{a}, a.Last)
 	if err != nil {
 		return err
 	}
@@ -620,7 +646,7 @@ type ofFolder struct {
 }
 
 // addFound does that for several files, and says what went wrong with each.
-func (s *Service) addFound(ctx context.Context, actor, kind, id string, list []AddFile, last bool) (errs []error, wrong []int64, _ error) {
+func (s *Service) addFound(ctx context.Context, actor, kind, id, from string, list []AddFile, last bool) (errs []error, wrong []int64, _ error) {
 	errs, wrong = make([]error, len(list)), []int64{}
 	t, err := s.titled(ctx, kind, id)
 	if err != nil {
@@ -629,6 +655,16 @@ func (s *Service) addFound(ctx context.Context, actor, kind, id string, list []A
 	m, err := s.matcher(ctx, t)
 	if err != nil {
 		return nil, nil, err
+	}
+	if from != "" {
+		brought, waiting, err := s.bring(ctx, t, from, list)
+		if waiting != "" {
+			defer os.RemoveAll(waiting) // only links of ours, if a file wasn't added
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		list = brought
 	}
 	// Reading them is the slow part, and it needs nothing else to wait.
 	var wait sync.WaitGroup
@@ -735,12 +771,14 @@ func (s *Service) proveOnce(ctx context.Context, path string) error {
 			delete(s.proven, p)
 		}
 	}
+	to, _ := os.Readlink(path)
 	_, ok := s.proven[path]
+	_, same := s.proven[to]
 	s.mu.Unlock()
-	if ok {
+	if ok || same {
 		return nil
 	}
-	err := prove(ctx, path)
+	err := prove(ctx, path, false)
 	var no *adapter.Refused
 	if errors.As(err, &no) {
 		return &Stop{"It can't be played, so it wasn't added."}
@@ -943,7 +981,50 @@ func (s *Service) wrongBackups(ctx context.Context, id string, was map[release.R
 			out = append(out, b.row)
 		}
 	}
+	for _, row := range out { // the show's page asks about them until someone answers
+		if _, err := s.db.ExecContext(ctx, "UPDATE backups SET suspect=1 WHERE id=?", row); err != nil {
+			return nil, err
+		}
+	}
 	return out, nil
+}
+
+// Suspect is a backup that likely holds the wrong episode.
+type Suspect struct {
+	ID      int64  `json:"id"`
+	Season  int    `json:"season"`
+	Number  int    `json:"number"`
+	Service string `json:"service"`
+	File    string `json:"file"`
+}
+
+func (s *Service) suspects(ctx context.Context, id string) ([]Suspect, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT id,season,number,service,target FROM backups WHERE title_id=? AND suspect=1 AND sure<2 ORDER BY season,number,id", id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Suspect{}
+	for rows.Next() {
+		var x Suspect
+		if err := rows.Scan(&x.ID, &x.Season, &x.Number, &x.Service, &x.File); err != nil {
+			return nil, err
+		}
+		x.File = filepath.Base(x.File)
+		out = append(out, x)
+	}
+	return out, rows.Err()
+}
+
+// KeepBackups is a person saying that the backups are right after all.
+func (s *Service) KeepBackups(ctx context.Context, id string, rows []int64) error {
+	for _, row := range rows {
+		if _, err := s.db.ExecContext(ctx, "UPDATE backups SET suspect=0 WHERE id=? AND title_id=?", row, id); err != nil {
+			return err
+		}
+	}
+	s.hub.Publish(ShowTopic)
+	return nil
 }
 
 // ForgetBackups drops backups a person agreed are wrong. The files stay in the debrid accounts, and
@@ -1042,7 +1123,7 @@ func (s *Service) settleGone(ctx context.Context, actor, kind, id string, g Gone
 			if real, _ := s.isReal(ctx, t, f); real {
 				return &Stop{"This was a file of your own, not a link, so Cachearr can't put it back."}
 			}
-			if err := proveParts(ctx, target, parts); err != nil {
+			if err := proveParts(ctx, target, parts, false); err != nil {
 				return &Stop{"The file it led to can't be read right now. Look for another release instead."}
 			}
 			if err := os.MkdirAll(filepath.Dir(f.link), 0o775); err != nil {

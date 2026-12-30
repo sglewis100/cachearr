@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -347,6 +348,40 @@ func TestGuessingIsSlowed(t *testing.T) {
 	}
 	b.want(429, "POST", "/api/session", o{"username": "boss", "password": pw})
 	b.want(401, "POST", "/api/session", o{"username": "nobody", "password": pw}) // others aren't blocked yet
+}
+
+// Behind a trusted proxy, one visitor's guesses don't slow down the others. Nobody else is believed about
+// where they are.
+func TestGuessingBehindAProxy(t *testing.T) {
+	a := newApp(t)
+	admin := a.admin()
+	b := a.browser()
+	try := func(want int, password, from string) {
+		t.Helper()
+		if code, text := b.do("POST", "/api/session", o{"username": "boss", "password": password}, "X-Forwarded-For", from); code != want {
+			t.Fatalf("%s from %q: %d, want %d: %s", password, from, code, want, text)
+		}
+	}
+	for n := range 5 { // a new claim each time, but it's the same address
+		try(401, "guess guess", fmt.Sprintf("203.0.113.%d", n))
+	}
+	try(429, pw, "203.0.113.77")
+	if v := admin.want(200, "PUT", "/api/settings/proxies", o{"proxies": []string{" 127.0.0.1 ", "::1", "127.0.0.1"}}); len(v["proxies"].([]any)) != 2 || v["you"] != "127.0.0.1" {
+		t.Error(v)
+	}
+	try(200, pw, "203.0.113.77")
+	for range 5 {
+		try(401, "guess guess", "198.51.100.9, 203.0.113.5") // only the last was written by the proxy
+	}
+	try(429, pw, "198.51.100.200, 203.0.113.5")
+	try(200, pw, "203.0.113.6")
+	for _, bad := range []string{"0.0.0.0/0", "300.1.1.1", "http://swag", "a b"} {
+		admin.want(422, "PUT", "/api/settings/proxies", o{"proxies": []string{bad}})
+	}
+	admin.want(200, "PUT", "/api/settings/proxies", o{"proxies": []string{"no-such-container.invalid"}})
+	if _, text := admin.do("GET", "/api/settings/proxies", nil, "X-Forwarded-For", "203.0.113.5"); !strings.Contains(text, `"through":"127.0.0.1"`) {
+		t.Error(text)
+	}
 }
 
 func TestBrowserProtections(t *testing.T) {
