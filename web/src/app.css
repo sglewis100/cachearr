@@ -484,6 +484,7 @@ ol.bullets { list-style: decimal; }
 .episode-order details .rows { margin: 0.5rem 0; }
 .order-found { display: grid; gap: 0.75rem; padding-top: 0.75rem; border-top: 1px solid var(--line); }
 .episode-order .buttons { align-items: center; }
+.order-found h4, .order-found > .bullets { margin: 0; }
 .naming-pick { display: flex; flex-wrap: wrap; align-items: end; gap: 0.75rem 1rem; }
 .naming-pick .field { flex: 1 1 14rem; max-width: 22rem; }
 .naming-look { display: grid; gap: 0.5rem; padding: 0.75rem 1rem; background: var(--raised); border-radius: 6px; font-size: 0.875rem; overflow-wrap: anywhere; }

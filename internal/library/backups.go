@@ -54,10 +54,11 @@ type Backup struct {
 	passes             int
 	parts              []piece
 	sure               bool
+	named              string
 }
 
 func (s *Service) backups(ctx context.Context, where string, args ...any) ([]*Backup, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT b.id,b.season,b.number,b.service_id,b.service,b.hash,b.title,b.target,b.size,b.score,b.points,b.added,b.health,b.trouble,b.since,b.ok_at,b.looked_at,b.check_at,b.passes,b.parts,b.sure
+	rows, err := s.db.QueryContext(ctx, `SELECT b.id,b.season,b.number,b.service_id,b.service,b.hash,b.title,b.target,b.size,b.score,b.points,b.added,b.health,b.trouble,b.since,b.ok_at,b.looked_at,b.check_at,b.passes,b.parts,b.sure,b.named
 		FROM backups b WHERE `+where+` ORDER BY b.season,b.number,b.score DESC`, args...)
 	if err != nil {
 		return nil, err
@@ -67,7 +68,7 @@ func (s *Service) backups(ctx context.Context, where string, args ...any) ([]*Ba
 	for rows.Next() {
 		b, parts := &Backup{}, ""
 		if err := rows.Scan(&b.row, &b.ref.Season, &b.ref.Number, &b.serviceID, &b.Service, &b.hash, &b.Title, &b.target, &b.Size, &b.Score, &b.points, &b.added,
-			&b.health, &b.trouble, &b.since, &b.ReadAt, &b.looked, &b.due, &b.passes, &parts, &b.sure); err != nil {
+			&b.health, &b.trouble, &b.since, &b.ReadAt, &b.looked, &b.due, &b.passes, &parts, &b.sure, &b.named); err != nil {
 			return nil, err
 		}
 		b.parts = unpacked(parts)
@@ -879,7 +880,7 @@ func (s *Service) fetchBackup(ctx context.Context, t, only *tools, u *unit, d in
 		for _, x := range f.slots {
 			if _, err := tx.ExecContext(ctx, `INSERT INTO backups(title_id,season,number,service_id,service,hash,title,target,size,score,points,added,ok_at,looked_at,check_at,parts,sure) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 				ON CONFLICT(title_id,season,number,service_id) DO UPDATE SET service=excluded.service,hash=excluded.hash,title=excluded.title,target=excluded.target,size=excluded.size,score=excluded.score,points=excluded.points,
-				added=excluded.added,health='',trouble='',since=0,ok_at=excluded.ok_at,looked_at=excluded.looked_at,check_at=excluded.check_at,passes=0,parts=excluded.parts,sure=excluded.sure,suspect=0`,
+				added=excluded.added,health='',trouble='',since=0,ok_at=excluded.ok_at,looked_at=excluded.looked_at,check_at=excluded.check_at,passes=0,parts=excluded.parts,sure=excluded.sure,named='',suspect=0`,
 				u.id, x.ref.Season, x.ref.Number, d.ID, d.Name, c.r.Hash, c.r.Title, filepath.Join(dir, f.Name), f.size, c.score, string(points), added, now, now, now+7*24*3600, packed(f.parts), f.sure); err != nil {
 				return err
 			}
@@ -1029,7 +1030,7 @@ func (h *hunt) switchOver(ctx context.Context) error {
 		if g.groups[b.target] == nil {
 			g.names = append(g.names, b.target)
 		}
-		g.groups[b.target], g.about[b.target] = append(g.groups[b.target], e), held{size: b.Size, parts: b.parts, sure: b.sure}
+		g.groups[b.target], g.about[b.target] = append(g.groups[b.target], e), held{size: b.Size, parts: b.parts, sure: b.sure, named: b.named}
 	}
 	if len(order) == 0 {
 		return nil
@@ -1058,7 +1059,7 @@ func (s *Service) demote(ctx context.Context, tx execer, table, owner, id string
 	var err error
 	more, more2 := "", ""
 	if table == "episode_copies" {
-		more, more2 = ",parts,sure", ",parts,MIN(sure,1)"
+		more, more2 = ",parts,sure,named", ",parts,MIN(sure,1),named"
 		where += " AND doubt=''" // what may be the wrong episode is no backup
 	}
 	if keep {

@@ -45,6 +45,7 @@ type switching struct {
 	moves map[release.Ref][]release.Ref // where each episode goes
 	holds map[release.Ref][]release.Ref // and what each new one is made of
 	files []*switched
+	odd   map[string]bool // files that are in doubt as it is
 }
 
 // switched is one episode file, or several that are one, with its new episodes.
@@ -517,6 +518,7 @@ func (w *switching) move(ctx context.Context, tx *sql.Tx, table string, same []s
 					c["size"] = 0
 				}
 			case "episode_copies", "backups":
+				c["named"] = w.follows(r)
 				if len(parts) > 1 && len(parts) == len(new) {
 					c["target"], c["size"], c["parts"] = parts[i].Target, parts[i].Size, ""
 				}
@@ -712,6 +714,37 @@ func (w *switching) moveEvents(ctx context.Context, tx *sql.Tx, kept *left, was 
 	return nil
 }
 
+// oddFiles are those that look like another episode's by their names.
+func (s *Service) oddFiles(ctx context.Context, x *Show) (map[string]bool, error) {
+	all, err := s.episodes(ctx, x.ID)
+	if err != nil {
+		return nil, err
+	}
+	odd := map[string]bool{}
+	for season, o := range orders(s.series(ctx, x, all), all) {
+		for _, m := range append(slices.Clone(o.Wrong), o.Doubt...) {
+			if _, e := episodeOf(all, release.Ref{Season: season, Number: m.Number}); e != nil && e.Copy != nil {
+				odd[e.Copy.target] = true
+			}
+		}
+	}
+	return odd, nil
+}
+
+// follows says which order's numbers a file's name has, once the show is switched.
+func (w *switching) follows(r keptRow) string {
+	was := r.text("named")
+	switch {
+	case strings.TrimPrefix(was, "-") == w.to:
+		return ""
+	case was != "":
+		return was
+	case w.odd[r.text("target")]:
+		return "-" + w.x.Order
+	}
+	return w.x.Order
+}
+
 // switchShow moves one show to the other order: first in the database, then its files. After an interruption
 // it goes on with the files.
 func (s *Service) switchShow(ctx context.Context, batch, id, to string) (int, error) {
@@ -748,6 +781,9 @@ func (s *Service) switchShow(ctx context.Context, batch, id, to string) (int, er
 		if w.apart != "" {
 			s.db.ExecContext(ctx, "UPDATE shows SET apart=? WHERE id=?", w.apart, id)
 			return 0, &Stop{w.apart}
+		}
+		if w.odd, err = s.oddFiles(ctx, x); err != nil {
+			return 0, err
 		}
 		marks, err := s.readMarks(ctx, w)
 		if err != nil {

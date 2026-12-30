@@ -4,6 +4,13 @@ What changed in each version of Cachearr, newest first.
 
 > **Why can't I download versions before 0.8.5?** They were made while Cachearr was private, and they lack the safer setup and sign-in that came with 0.8.5. Their images and downloads were removed so that nobody installs one by accident. The notes below stay for reference, and the older code is still in the repository's commit history.
 
+## 0.9.0 (2026-12-30)
+
+- **Choose the episode order:** your TV library can follow TheTVDB instead of TMDB, with your own key. Cachearr shows every change first, checks that your media servers use the same order, renames the files, and puts back what people watched. You can switch back at any time. New libraries still follow TMDB. See [Episode order](docs/guide.md#episode-order).
+- **Links open the episode:** what's playing, coming up, in the calendar, in Activity, in File Health and in notifications leads to the episode or season, not only to the show.
+- The search list on the left no longer lets the page show through.
+- Removing shows is faster in large libraries.
+
 ## 0.8.6 (2026-12-29)
 
 - The setup wizard and the guides say how to set a TV library to TMDB's episode order in Plex, Emby, Jellyfin and Silo. With another order, some episodes get the wrong title or picture.

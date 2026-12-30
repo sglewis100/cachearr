@@ -52,7 +52,7 @@ export type EpisodeOrder = "TMDB" | "TheTVDB";
 const orders: Record<string, Record<EpisodeOrder, string>> = {
   plex: {
     TMDB: "In the TV library's **Advanced** settings, set **Episode Ordering** to **The Movie Database (Aired)**, which is usual for new libraries.",
-    TheTVDB: "In the TV library's **Advanced** settings, set **Episode Ordering** to **TheTVDB (Aired)**.",
+    TheTVDB: "In the TV library's **Advanced** settings, set **Episode Ordering** to **TheTVDB (Aired)**. Some versions of Plex call it **Alternate**.",
   },
   emby: {
     TMDB: "In the TV library's options, turn on **TheMovieDb** and move it to the top in every list of metadata downloaders and image fetchers: for series, seasons and episodes. Emby prefers TheTVDB unless you change this.",

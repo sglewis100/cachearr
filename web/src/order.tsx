@@ -45,7 +45,7 @@ export function EpisodeOrderSetting({ adapters }: { adapters: Adapter[] }) {
       <div role="status">
         {act.busy && !checking && <Busy text="Working." />}
         {run?.running && <Busy text={`Switching to ${d.order}: ${run.done + run.failed.length} of ${plural(run.total, "show")}${run.now ? `, now ${run.now}` : ""}. You can leave this page.`} done={run.done + run.failed.length} total={run.total} label="Switching" />}
-        {past && <p><strong className={`status ${run.failed.length ? "warning" : "ok"}`}>{run.failed.length ? "Some shows couldn't be switched." : `Switched to ${d.order}.`}</strong> {plural(run.files, "file")} renamed in {plural(run.done, "show")}, {when(run.at)}.</p>}
+        {past && <p><strong className={`status ${run.failed.length ? "warning" : "ok"}`}>{run.failed.length ? "Some shows couldn't be switched." : `Switched to ${d.order}.`}</strong> {plural(run.files, "file")} renamed, {when(run.at)}.</p>}
         {(run?.running || past) && d.marks && <Marks marks={d.marks} />}
         {checking && <Busy text={plan.total ? plan.done < plan.total ? `Comparing your shows with ${plan.order}: ${plan.done} of ${plan.total}. Nothing changes yet.` : "Asking your media servers." : "Starting to compare your shows."} done={plan.done} total={plan.total} label="Comparing" />}
       </div>
@@ -91,7 +91,7 @@ function Found({ plan: p, busy, again, reload }: { plan: Plan; busy: boolean; ag
       </ul>
       {behind.map((s) => <div key={s.name} className="note warning"><strong>Change {s.name} first.</strong><p>Its {listed(s.orders.map((o) => o.name))} {s.orders.length > 1 ? "libraries number" : "library numbers"} episodes like {s.orders[0]!.order}. <Rich text={orderSetting(s.type, p.order)} /> Do this right before you switch.</p></div>)}
       {broken.map((s) => <div key={s.name} className="note error"><strong>{s.name} can't be read right now.</strong><p>{s.error}</p></div>)}
-      {!blocked && <p>{moved.length ? "Watched marks and where people stopped move along with each episode. " : ""}Videos aren't downloaded again, and you can switch back at any time.</p>}
+      {!blocked && <p>{moved.length ? p.behind ? "Watched marks move along with each episode, but not for everyone. You'll see for whom before anything changes. " : "Watched marks and where people stopped move along with each episode. " : ""}Videos aren't downloaded again, and you can switch back at any time.</p>}
       <div className="buttons">
         {!blocked && p.shows.length + p.titled + p.same > 0 && <button className="primary" disabled={busy} onClick={() => setStep("look")}>Review and switch</button>}
         <button className={blocked ? "primary" : ""} disabled={busy} onClick={again}>Check again</button>
@@ -99,8 +99,8 @@ function Found({ plan: p, busy, again, reload }: { plan: Plan; busy: boolean; ag
       {step === "look" && <Review plan={p} last={!go} onClose={() => setStep(undefined)} onNext={async () => { if (go) setStep(go); else { await start(""); setStep(undefined); } }} />}
       {step === "warn" && <Dialog title="Some People Lose Their Place" onClose={() => setStep(undefined)}>
         <p>Cachearr can't move what these people watched:</p>
-        <ul className="bullets">{losing.map((s) => <li key={s.name}><strong>{s.name}:</strong> {s.others}</li>)}</ul>
-        <p>For them, {plural(p.affected, "episode file")} of {plural(moved.length, "show")} can show as unwatched, or as watched when it wasn't. Affected: {listed(moved.map((x) => `${x.title} (${x.moved})`))}.</p>
+        <ul className="bullets">{losing.map((s) => <li key={s.name}>{s.others}</li>)}</ul>
+        <p>For them, {plural(p.affected, "episode file")} of {plural(moved.length, "show")} may look unwatched, or watched when they weren't. Affected: {listed(moved.map((x) => `${x.title} (${x.moved})`))}.</p>
         <div className="buttons"><button className="primary" onClick={() => setStep("type")}>OK</button><button onClick={() => setStep(undefined)}>Cancel</button></div>
       </Dialog>}
       {step === "type" && <Acknowledge files={p.affected} order={p.order} onClose={() => setStep(undefined)} onSwitch={start} />}

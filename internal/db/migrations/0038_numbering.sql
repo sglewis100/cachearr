@@ -32,3 +32,9 @@ CREATE TRIGGER events_no_update BEFORE UPDATE OF id, at, actor, action, subject,
 
 -- Without this, taking an episode out looks through the files of every show.
 CREATE INDEX episode_copies_of ON episode_copies(show_id, season, number);
+
+-- When a show is switched, its files stay with their episodes, though their names give the old numbers.
+-- This is the order those names follow, so that nothing takes them for the wrong files. A minus before
+-- it means the file was in doubt then already.
+ALTER TABLE episode_copies ADD COLUMN named TEXT NOT NULL DEFAULT '';
+ALTER TABLE backups        ADD COLUMN named TEXT NOT NULL DEFAULT '';

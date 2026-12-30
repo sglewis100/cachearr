@@ -189,6 +189,9 @@ func TestSwitchThereAndBack(t *testing.T) {
 	if d := h.see(d.ID); d.states(1) != "rrrrr" || d.season(1).Episodes[4].Copy.Hash != hash("a") {
 		t.Error(d.states(1))
 	}
+	if o := h.see(d.ID).season(1).Order; o != nil { // the names of its files still have the old numbers
+		t.Errorf("right files are in doubt: %+v", o)
+	}
 	v := h.w.Viewed
 	if !v["1|1x1"].Played || !v["1|1x3"].Played || v["1|1x4"].Position != 600 || v["1|1x4"].Played || !v["2|1x5"].Played || v["2|1x4"].Played {
 		t.Errorf("%+v", v)

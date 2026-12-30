@@ -295,7 +295,7 @@ func (s *Service) episodes(ctx context.Context, id string) ([]*Season, error) {
 		return nil, err
 	}
 	rows, err = s.db.QueryContext(ctx, `SELECT e.season,e.number,e.title,e.overview,e.aired,e.air_at,e.runtime,e.wanted,e.note,e.misses,e.aside,e.pinned,e.searched_at,e.next_at,e.link,
-		COALESCE(c.service,''),COALESCE(c.title,''),COALESCE(c.hash,''),COALESCE(c.size,0),COALESCE(c.score,0),COALESCE(c.points,'[]'),COALESCE(c.manual,0),COALESCE(c.linked_at,0),COALESCE(c.target,''),COALESCE(c.health,''),COALESCE(c.trouble,''),COALESCE(c.ok_at,0),COALESCE(c.parts,''),COALESCE(c.sure,0),COALESCE(c.seconds,0),COALESCE(c.doubt,''),COALESCE(c.service_id,'')
+		COALESCE(c.service,''),COALESCE(c.title,''),COALESCE(c.hash,''),COALESCE(c.size,0),COALESCE(c.score,0),COALESCE(c.points,'[]'),COALESCE(c.manual,0),COALESCE(c.linked_at,0),COALESCE(c.target,''),COALESCE(c.health,''),COALESCE(c.trouble,''),COALESCE(c.ok_at,0),COALESCE(c.parts,''),COALESCE(c.sure,0),COALESCE(c.seconds,0),COALESCE(c.doubt,''),COALESCE(c.service_id,''),COALESCE(c.named,'')
 		FROM episodes e LEFT JOIN episode_copies c ON c.show_id=e.show_id AND c.season=e.season AND c.number=e.number AND c.current=1
 		WHERE e.show_id=? ORDER BY e.season,e.number`, id)
 	if err != nil {
@@ -307,7 +307,7 @@ func (s *Service) episodes(ctx context.Context, id string) ([]*Season, error) {
 		e, c := &Episode{}, &Copy{}
 		var points, parts string
 		if err := rows.Scan(&e.Season, &e.Number, &e.Title, &e.Overview, &e.Aired, &e.AirAt, &e.Runtime, &e.Wanted, &e.Note, &e.misses, &e.Aside, &e.Pinned, &e.Searched, &e.Next, &e.link,
-			&c.Service, &c.Title, &c.Hash, &c.Size, &c.Score, &points, &c.Manual, &c.LinkedAt, &c.target, &c.Health, &c.Trouble, &c.ReadAt, &parts, &c.sure, &c.Seconds, &c.Doubt, &c.serviceID); err != nil {
+			&c.Service, &c.Title, &c.Hash, &c.Size, &c.Score, &points, &c.Manual, &c.LinkedAt, &c.target, &c.Health, &c.Trouble, &c.ReadAt, &parts, &c.sure, &c.Seconds, &c.Doubt, &c.serviceID, &c.named); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(points), &c.Points); err != nil {

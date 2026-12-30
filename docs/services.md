@@ -316,7 +316,7 @@ Then:
 4. In the TV library's **Advanced** settings, set **Episode Ordering** to **The Movie Database (Aired)**, which is usual for new libraries. With another order than Cachearr's, some episodes get the wrong title or picture.
 5. Find your token, and enter it here.
 
-If Cachearr follows TheTVDB's episode order instead: In the TV library's **Advanced** settings, set **Episode Ordering** to **TheTVDB (Aired)**.
+If Cachearr follows TheTVDB's episode order instead: In the TV library's **Advanced** settings, set **Episode Ordering** to **TheTVDB (Aired)**. Some versions of Plex call it **Alternate**.
 
 > [!WARNING]
 > **Turn these off first.** Your files aren't on your disk, so your debrid service has to send every file that gets read. Reading a whole library that way is terabytes, and it can get your account limited.

@@ -1201,8 +1201,8 @@ func (h *hunt) place(ctx context.Context, c *candidate, dir string, names []stri
 			if err := h.demote(ctx, tx, "episode_copies", "show_id", h.x.ID, e.ref(), c.service.ID, keep); err != nil {
 				return err
 			}
-			if _, err := tx.ExecContext(ctx, "INSERT INTO episode_copies(show_id,season,number,service_id,service,hash,title,target,size,score,points,manual,added,linked_at,ok_at,looked_at,check_at,parts,sure,doubt) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-				h.x.ID, e.Season, e.Number, c.service.ID, c.service.Name, c.r.Hash, c.r.Title, filepath.Join(dir, name), about[name].size, c.score, string(points), h.q.Hash != "", added, now, now, now, now+24*3600, packed(about[name].parts), about[name].sure, about[name].doubt); err != nil {
+			if _, err := tx.ExecContext(ctx, "INSERT INTO episode_copies(show_id,season,number,service_id,service,hash,title,target,size,score,points,manual,added,linked_at,ok_at,looked_at,check_at,parts,sure,doubt,named) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+				h.x.ID, e.Season, e.Number, c.service.ID, c.service.Name, c.r.Hash, c.r.Title, filepath.Join(dir, name), about[name].size, c.score, string(points), h.q.Hash != "", added, now, now, now, now+24*3600, packed(about[name].parts), about[name].sure, about[name].doubt, about[name].named); err != nil {
 				return err
 			}
 			size := about[name].size

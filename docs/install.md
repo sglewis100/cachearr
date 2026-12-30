@@ -133,7 +133,7 @@ After you create the account, the wizard opens by itself. It has a step for each
 | Indexers | Open Prowlarr in another tab, add the indexers you want, and copy its API key to Cachearr. |
 | Titles and artwork | Paste your TMDB API key |
 | Library folders | Press **Save and continue**. The folders are already filled in |
-| Media servers | Connect Plex, Jellyfin, Emby or Silo. Set the TV library to TMDB's episode order, or some episodes get the wrong title or picture. The wizard shows where, and warns you about settings that use up your bandwidth |
+| Media servers | Connect Plex, Jellyfin, Emby or Silo. Set the TV library to the same episode order as Cachearr (TMDB's, unless you chose TheTVDB's), or some episodes get the wrong title or picture. The wizard shows where, and warns you about settings that use up your bandwidth |
 | Quality | Choose what you want for new titles, such as 1080p or 4K |
 | Test title | Add a movie to see that it all works |
 

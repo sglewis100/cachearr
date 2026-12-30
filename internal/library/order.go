@@ -131,7 +131,10 @@ func nameOf(target string) string {
 }
 
 // settled means its file's name has no say in which episode it is.
-func (c *Copy) settled() bool { return c.Manual || c.sure > 0 }
+func (c *Copy) settled() bool { return c.Manual || c.sure > 0 || c.renumbered() }
+
+// renumbered means it was put with its episode by another order's numbers, and nothing was odd about it.
+func (c *Copy) renumbered() bool { return c.named != "" && c.named[0] != '-' }
 
 // misplaced reports whether an episode's file looks like another episode.
 func misplaced(refs []release.Ref, e *Episode) bool {

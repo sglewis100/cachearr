@@ -451,6 +451,7 @@ type Copy struct {
 	target    string
 	parts     []piece
 	sure      int
+	named     string // the order its name follows, if the show was switched to another since
 	serviceID string
 }
 

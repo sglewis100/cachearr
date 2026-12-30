@@ -99,7 +99,7 @@ It goes through your debrid service, Decypharr, Prowlarr, TMDB and media server 
 > [!WARNING]
 > **Before you add a library to Plex, Jellyfin, Emby or Silo**, turn off preview thumbnails, chapter images, and intro and credits detection. They read every file from start to end, which can be terabytes and get your debrid account limited. The wizard shows where each setting is.
 >
-> **Set your TV library to TMDB's episode order too.** Cachearr names episodes with TMDB's numbers, and with another order some get the wrong title or picture.
+> **Set your TV library to the same episode order as Cachearr too.** That's TMDB's, unless you [choose TheTVDB's](docs/guide.md#episode-order). With another order, some episodes get the wrong title or picture.
 
 ### 5. Add a movie
 
@@ -146,7 +146,7 @@ Choose **Movies**, then **Add movie**. Add one or several, then close the window
 | Mount | Decypharr, rdt-client, TorBox WebDAV |
 | Media server | Silo, Plex, Emby, Jellyfin |
 | Titles and artwork | TMDB (needed, free key) |
-| Extra details | TheTVDB for episode numbers, OMDb for IMDb and Rotten Tomatoes scores (both optional, with your own key) |
+| Extra details | TheTVDB for episode numbers or the whole episode order, OMDb for IMDb and Rotten Tomatoes scores (both optional, with your own key) |
 | Subtitles | Bazarr |
 | Notifications | Email, ntfy, webhooks, and Apprise for more than a hundred others such as Discord, Slack and Telegram |
 

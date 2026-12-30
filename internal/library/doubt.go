@@ -195,7 +195,8 @@ func (s *Service) weigh(ctx context.Context, x *Show, all []*Season, es []*Episo
 	series := s.series(ctx, x, all)
 	_, unsure := series.Look(nameOf(c.target), c.Title)
 	settled := 0
-	if !c.settled() || c.sure == 1 {
+	unsure = unsure && !c.renumbered()
+	if c.sure == 1 || c.sure == 0 && !c.Manual {
 		if doubt = foreign(first, x.Info.Language); doubt == "" {
 			doubt = lengthDoubt(all, es, seconds)
 		}

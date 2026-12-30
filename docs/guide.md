@@ -29,7 +29,7 @@ What each part of Cachearr does, and the choices you have. To set it up, start w
 - **Usenet** is off until you turn it on in the TorBox settings. It needs TorBox Pro, the TorBox WebDAV mount and a Usenet indexer in Prowlarr or NZBHydra2. Only releases TorBox already has are used.
 - **Your own Usenet provider** can be used too, through Decypharr, which streams releases instead of downloading them. Enter the provider in Decypharr, then add "Usenet via Decypharr" under Services. Cachearr uses it only when nothing suitable is cached, or by score alone if you choose that.
 - **Plex** should have "Empty trash automatically after every scan" turned off, or Plex can drop titles while a mount is briefly down and add them again later as new, without your collections and custom posters. With it off, titles you remove keep a trash can in Plex until you choose Empty Trash for that library.
-- **TV libraries** should follow TMDB's episode order and prefer its details and pictures, in every media server. Cachearr names episodes with TMDB's numbers, and TheTVDB numbers some differently, such as the first season of Star Trek: Voyager. [Set up each service](services.md#media-servers) shows where the setting is. If you change it for a library you already have, refresh its metadata afterwards.
+- **TV libraries** in your media server should follow the same [episode order](#episode-order) as Cachearr, and prefer its details and pictures. That's TMDB's unless you change it. [Set up each service](services.md#media-servers) shows where the setting is. If you change it for a library you already have, refresh its metadata afterwards.
 - **Bazarr** reads a library only from Radarr and Sonarr, so Cachearr answers in their place, read-only, at `/radarr` and `/sonarr`. Add Bazarr in Services, and the Subtitles page shows what to enter. Bazarr needs to see the library folders at the same paths and be able to write there. It follows one Radarr and one Sonarr, so if yours follows real ones, run a second Bazarr. When a video is replaced by another release or removed, its subtitles go too, so that Bazarr finds matching ones. Turn that off in the Bazarr settings if you add your own.
 
 ## Searching by hand
@@ -56,14 +56,31 @@ Cachearr looks at how long a file runs and which language it's in. If the length
 
 ### When releases number episodes differently
 
-Your library always follows TMDB: its titles, its seasons and its episode numbers. Many releases follow another site or a streaming service, where a long episode is split in two, a two-parter is one episode, or the season starts with a movie. After one such difference, every later number is off.
+Your library follows one [episode order](#episode-order). Many releases follow another site or a streaming service, where a long episode is split in two, a two-parter is one episode, or the season starts with a movie. After one such difference, every later number is off.
 
-Cachearr compares up to four lists: TMDB's own, the other orders that TMDB keeps (such as "Disney+" or "DVD"), TVmaze's, and TheTVDB's if you add [your own key](services.md#thetvdb). It looks at the titles in the file names, how many files there are, and how big they are, and uses the one list that fits. Then it names everything the TMDB way:
+Cachearr compares up to four lists: TMDB's own, the other orders that TMDB keeps (such as "Disney+" or "DVD"), TVmaze's, and TheTVDB's if you add [your own key](services.md#thetvdb). It looks at the titles in the file names, how many files there are, and how big they are, and uses the one list that fits. Then it names everything the way your library does:
 
 - One file with two episodes becomes `S01E01-E02`.
 - One episode in two files becomes `- pt1` and `- pt2`.
 
 If two lists fit equally well, the episode is linked anyway and says **Check this one**.
+
+### Episode order
+
+TMDB and TheTVDB count some episodes differently. For example, the first episode of Star Trek: Voyager is one long episode on TMDB and two on TheTVDB, so every later number in that season differs by one. Most shows are the same on both.
+
+Cachearr numbers and names your episodes like TMDB. If you prefer TheTVDB, open **Services** in Settings, then **Metadata**, and look for **Episode Order**. It applies to your whole TV library, and needs [your own TheTVDB key](services.md#thetvdb). TMDB still gives the titles of shows, their descriptions and posters.
+
+**If you have shows already**, Cachearr first compares them and changes nothing. You see which shows get other numbers, each file's old and new name, and what's left to do:
+
+1. Set the TV library in each media server to the new order. Cachearr tells you where, and doesn't switch before it's done.
+2. Choose **Review and switch**. Cachearr copies its database to `cachearr.db.before-switch.bak`, then renames the links. Your videos stay as they are, and nothing is downloaded again.
+3. Cachearr puts back what people watched and where they stopped, once the media server has found the new names. That can take a while.
+
+To undo it, switch back the same way. Every name returns to what it was.
+
+- **Watched marks:** in Emby and Jellyfin they're moved for everyone. Plex allows it only for the server's owner, and Silo only for the account whose key you entered, without profiles that have a PIN. If others use your server, Cachearr names them and asks you twice before it switches.
+- **Shows that can't be switched** keep TMDB's numbers: those TheTVDB doesn't have, or where it isn't clear which episode is which. Cachearr lists them with the reason, and you can try them again later.
 
 ### Scores from IMDb and Rotten Tomatoes
 

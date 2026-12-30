@@ -30,6 +30,7 @@ type held struct {
 	size  int64
 	parts []piece // all of them, or none if there's one file
 	sure  bool    // the whole release showed what it is
+	named string  // the order its name follows, if that isn't the show's
 	doubt string  // why someone should check it
 }
 
