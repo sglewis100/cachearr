@@ -148,12 +148,20 @@ Choose **Movies**, then **Add movie**. Add one or several, then close the window
 | Indexers | Prowlarr, Jackett, NZBHydra2, Rats Search |
 | Mount | Decypharr, rdt-client, TorBox WebDAV |
 | Media server | Silo, Plex, Emby, Jellyfin |
+| Titles and artwork | TMDB (needed, free key) |
+| Extra details | TheTVDB for episode numbers, OMDb for IMDb and Rotten Tomatoes scores (both optional, with your own key) |
 | Subtitles | Bazarr |
 | Notifications | Email, ntfy, webhooks, and Apprise for more than a hundred others such as Discord, Slack and Telegram |
 
 One of each is enough, and notifications and subtitles are optional.
 
-**How well tested is it?** So far, only Silo, Decypharr, Bazarr and the indexers have been used fully with real servers. Plex, Emby and Jellyfin have picked up new titles and removals for real, and Cachearr has noticed what's playing on all four media servers. Emby shows new titles after about 90 seconds, which is its own default delay. Email and ntfy notifications work for real. TorBox WebDAV works for real with cached torrents, but slowly: new releases take several minutes to show up, and files read several times slower than through Decypharr, so use Decypharr if you can. rdt-client works for real with TorBox, with the same delay, since it needs that mount too. So do webhooks and Apprise. Usenet, through TorBox or your own provider, is tested against stand-ins only.
+**How well tested is it?** It depends on the service:
+
+- **Used every day on a real server:** Silo, Decypharr, Prowlarr, Bazarr, and Usenet from your own provider through Decypharr.
+- **Less tested:** Plex, Emby and Jellyfin. They have picked up new titles and removals for real, and Cachearr noticed what was playing on each. Emby shows new titles after about 90 seconds, which is its own default delay.
+- **Work for real:** the other indexers, and email, ntfy, webhooks and Apprise.
+- **Slow:** TorBox WebDAV, and rdt-client with TorBox, which needs that mount too. New releases take several minutes to show up, and files read several times slower than through Decypharr. Use Decypharr if you can.
+- **Not tried for real yet:** TorBox's own Usenet.
 
 ## Guides
 
@@ -163,6 +171,8 @@ One of each is enough, and notifications and subtitles are optional.
 | [Set up each service](docs/services.md) | Decypharr, Prowlarr, Plex, Jellyfin and all the others |
 | [Using Cachearr](docs/guide.md) | Requests, imports, names, notifications, backups, upgrades and graphics cards |
 | [API and MCP server](docs/api.md) | Using Cachearr from scripts, dashboards and AI apps such as Claude |
+| [Version history](CHANGELOG.md) | What changed in each version |
+| [Security](SECURITY.md) | How to report a security problem privately |
 | [Reverse proxy](docs/reverse-proxy.md) | Reaching Cachearr from outside, with nginx, SWAG, Nginx Proxy Manager, Traefik or Caddy |
 
 If you'd rather write the Docker files yourself:
@@ -184,7 +194,7 @@ If you'd rather write the Docker files yourself:
 
 Cachearr collects no usage data. It contacts only the services you connect, and the indexers in Prowlarr or NZBHydra2 when they send it there for a file.
 
-This product uses the TMDB API but is not endorsed or certified by TMDB. Exact air times come from [TVmaze](https://www.tvmaze.com) (CC BY-SA). It needs no key, and Cachearr sends it only a show's public ID number.
+This product uses the TMDB API but is not endorsed or certified by TMDB. Exact air times come from [TVmaze](https://www.tvmaze.com) (CC BY-SA). It needs no key, and Cachearr sends it only a show's public ID number. With your own keys, episode numbers also come from [TheTVDB](https://www.thetvdb.com), and scores from [OMDb](https://www.omdbapi.com). Cachearr isn't endorsed by either.
 
 ## Develop
 
