@@ -4,9 +4,9 @@ What changed in each version of Cachearr, newest first.
 
 > **Why can't I download versions before 0.8.5?** They were made while Cachearr was private, and they lack the safer setup and sign-in that came with 0.8.5. Their images and downloads were removed so that nobody installs one by accident. The notes below stay for reference, and the older code is still in the repository's commit history.
 
-## Unreleased
+## 0.8.6 (2026-12-29)
 
-- The guides say how to set a TV library to TMDB's episode order in Plex, Emby, Jellyfin and Silo. With another order, some episodes get the wrong title or picture.
+- The setup wizard and the guides say how to set a TV library to TMDB's episode order in Plex, Emby, Jellyfin and Silo. With another order, some episodes get the wrong title or picture.
 - They also say to turn off Emby's Image Capture and Jellyfin's Screen Grabber, which make pictures by reading your videos.
 
 ## 0.8.5 (2026-12-29)
