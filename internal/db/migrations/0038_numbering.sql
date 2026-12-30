@@ -29,3 +29,6 @@ CREATE TABLE numbering_marks (
 -- History still can't be changed, except for which episodes something was about when those are renumbered.
 DROP TRIGGER events_no_update;
 CREATE TRIGGER events_no_update BEFORE UPDATE OF id, at, actor, action, subject, detail, ref, actor_name, subject_name ON events BEGIN SELECT RAISE(ABORT, 'history cannot be changed'); END;
+
+-- Without this, taking an episode out looks through the files of every show.
+CREATE INDEX episode_copies_of ON episode_copies(show_id, season, number);

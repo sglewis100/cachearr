@@ -8,7 +8,7 @@ import { MyNotices, MyPage } from "./notices";
 import { Restore, SetupCode } from "./appbackups";
 import { usePending } from "./requests";
 import { can, date, gb, SetupNote } from "./movies";
-import { code, type Listed } from "./shows";
+import { code, episodePath, type Listed } from "./shows";
 import { Paused, type Files } from "./health";
 import { Unfinished } from "./wizard";
 import { Lines, type Day } from "./lines";
@@ -123,7 +123,7 @@ export function Home({ me, go }: { me: User; go: (p: string) => void }) {
     coming: shows.data && (
       <section>
         <h2>Coming Up</h2>
-        {coming.length ? <ul className="rows">{coming.map((e) => <li key={e.id}><span><a href={`/shows/${e.id}`} onClick={follow(`/shows/${e.id}`, go)}>{e.show}</a> {code(e)}</span><time className="muted">{date(e.aired)}</time></li>)}</ul>
+        {coming.length ? <ul className="rows">{coming.map((e) => <li key={e.id}><span><a href={episodePath(e.id, code(e))} onClick={follow(episodePath(e.id, code(e)), go)}>{e.show}</a> {code(e)}</span><time className="muted">{date(e.aired)}</time></li>)}</ul>
           : <p className="muted">No new episodes are scheduled.</p>}
       </section>
     ),
@@ -198,7 +198,7 @@ function NowPlaying({ go }: { go: (p: string) => void }) {
       {data && !some && <p className="muted">{data.length ? "Nothing is currently playing." : "Connect a media server under Services to see what's playing."}</p>}
       {data && some && <ul className="rows two">
         {data.flatMap((s) => s.items.map((x, n) => {
-          const to = x.movie ? `/movies/${x.movie}` : x.show ? `/shows/${x.show}` : "", title = x.title || "A title it didn't name";
+          const to = x.movie ? `/movies/${x.movie}` : x.show ? episodePath(x.show, x.episode ? code(x) : "") : "", title = x.title || "A title it didn't name";
           return <li key={s.server + n}><span>{to ? <a href={to} onClick={follow(to, go)}>{title}</a> : title}{x.episode && ` ${code(x)}`}{!to && <span className="muted"> (not in Cachearr)</span>}</span><span className="muted">On {s.server}</span></li>;
         }))}
         {data.map((s) => s.trouble && <li key={s.server}><span className="muted">{s.trouble}</span></li>)}

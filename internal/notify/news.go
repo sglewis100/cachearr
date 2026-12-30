@@ -68,7 +68,16 @@ type item struct {
 type event struct {
 	id, at                              int64
 	actor, action, subject, detail, ref string
+	part                                string // the episodes it's about
 	actorName, subjectName              string
+}
+
+// place is what an address needs to open the episode, if it's about one.
+func (e event) place() string {
+	if at := events.Place(e.part); at != "" {
+		return "?episode=" + at
+	}
+	return ""
 }
 
 // News from the library reads the same for movies and shows.
@@ -100,7 +109,7 @@ func (s *Service) read(ctx context.Context, tx *sql.Tx, e event) ([]item, error)
 				return nil, err
 			}
 		}
-		out := []item{{kind: x.kind, title: fmt.Sprintf(x.title, e.subject), text: e.detail, path: "/" + area + "s/" + e.ref, by: by}}
+		out := []item{{kind: x.kind, title: fmt.Sprintf(x.title, e.subject), text: e.detail, path: "/" + area + "s/" + e.ref + e.place(), by: by}}
 		if x.kind != "ready" {
 			return out, nil
 		}
@@ -114,7 +123,7 @@ func (s *Service) read(ctx context.Context, tx *sql.Tx, e event) ([]item, error)
 		}
 		people, err := s.arrived(ctx, tx, e.ref)
 		for _, p := range people {
-			out = append(out, item{kind: mine + "ready", title: e.subject + " is ready to watch", text: arrival(area), path: "/" + area + "s/" + e.ref, user: p})
+			out = append(out, item{kind: mine + "ready", title: e.subject + " is ready to watch", text: arrival(area), path: "/" + area + "s/" + e.ref + e.place(), user: p})
 		}
 		return out, err
 	case "request":

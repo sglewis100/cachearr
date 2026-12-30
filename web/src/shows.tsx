@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, useApi, type Activity, type LibrarySettings, type User } from "./api";
 import { Browse } from "./browse";
 import { inOrder, type Entry } from "./filter";
@@ -29,6 +29,8 @@ type Found1 = Result & { covers: string };
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 export const code = (e: { season: number; number: number }) => `S${String(e.season).padStart(2, "0")}E${String(e.number).padStart(2, "0")}`;
+// The address that opens an episode on its show's page. What names it may be a range, as in "S01E02-E03", or a whole season.
+export const episodePath = (show: string, named: string) => { const m = /^S(\d+)(?:E(\d+))?/.exec(named); return `/shows/${show}${m ? `?episode=${Number(m[1])}x${Number(m[2] ?? 0)}` : ""}`; };
 // What to start an interactive search with. Sites number specials differently, so those go by their names.
 const wordsFor = (name: string, season: Season, number: number) => !season.number ? [name, season.episodes.find((e) => e.number === number)?.title].filter(Boolean).join(" ") : `${name} ${number ? code({ season: season.number, number }) : `S${String(season.number).padStart(2, "0")}`}`;
 const seasonName = (n: number) => (n ? `Season ${n}` : "Specials");
@@ -366,16 +368,17 @@ function Mixups({ show, season, list, reload, onOpen }: { show: string; season: 
   );
 }
 
-function SeasonBlock({ start, ...shared }: Shared & { start: number }) { // start: the episode to open right away, or 0
+function SeasonBlock({ start, ...shared }: Shared & { start: number }) { // start: the episode to open right away, 0 for only the season, or -1
   const { season, show, keep, manage, reload } = shared;
-  const [open, setOpen] = useState(start > 0);
-  const [episode, setEpisode] = useState(start);
+  const [open, setOpen] = useState(start >= 0);
+  const [episode, setEpisode] = useState(Math.max(start, 0));
+  const here = useRef<HTMLLIElement>(null);
   const [order, setOrder] = useOrder("episodes", "up");
   const act = useAction();
   const list = season.episodes, ready = list.filter((e) => e.status === "ready").length, missing = list.filter((e) => e.status === "missing").length, bad = list.filter((e) => e.copy?.health === "broken" || e.copy?.health === "wrong").length, odd = list.filter((e) => e.copy && !e.copy.health && (e.copy.doubt || manage && mixedUp(season).some((x) => x.number === e.number))).length;
-  useEffect(() => { if (start) history.replaceState(null, "", location.pathname); }, []); // so loading the page again doesn't open it again
+  useEffect(() => { if (start < 0) return; history.replaceState(null, "", location.pathname); here.current?.scrollIntoView(); }, []); // so loading the page again doesn't open it again
   return (
-    <li className="season">
+    <li className="season" ref={here}>
       <h3><button aria-expanded={open} onClick={() => setOpen(!open)}><span>{seasonName(season.number)}</span>
         <span className={`status ${season.working >= 0 ? "accent" : bad ? "error" : missing || odd ? "warning" : ready === list.length ? "ok" : "unknown"}`}>{season.working >= 0 ? "Working on it" : `${ready} of ${list.length} ready${bad ? `, ${bad} broken` : ""}${odd ? `, ${odd} to check` : ""}${missing ? `, ${missing} missing` : ""}`}</span></button></h3>
       {open && <div className="season-body">
@@ -447,7 +450,7 @@ export function ShowPage({ id, me, go }: { id: string; me: User; go: (p: string)
         </div>
       </div>
       <section><div className="season-bar"><h2>Seasons</h2>{s.seasons.length > 1 && <Choice label="Seasons Sort" value={order} onChange={setOrder} options={orders} />}</div>
-        {s.seasons.length ? <ul className="seasons">{inOrder(s.seasons, order).map((x) => <SeasonBlock key={x.number} start={x.number === first[0] ? first[1]! : 0} show={id} title={i.title} words={s.words} seasons={s.seasons} keep={s.keep} target={s.target} season={x} manage={manage} me={me} go={go} look={s.look} reload={reload} />)}</ul> : <p className="muted">TMDB doesn't list any episodes yet. Cachearr checks twice a day.</p>}
+        {s.seasons.length ? <ul className="seasons">{inOrder(s.seasons, order).map((x) => <SeasonBlock key={x.number} start={x.number === first[0] ? first[1] ?? 0 : -1} show={id} title={i.title} words={s.words} seasons={s.seasons} keep={s.keep} target={s.target} season={x} manage={manage} me={me} go={go} look={s.look} reload={reload} />)}</ul> : <p className="muted">TMDB doesn't list any episodes yet. Cachearr checks twice a day.</p>}
         <p className="help">Exact air times come from <a href="https://www.tvmaze.com" target="_blank" rel="noreferrer">TVmaze</a>.</p>
       </section>
       {!!i.cast?.length && <section><h2>Cast</h2><ul className="cast">{i.cast.map((p, n) => <li key={n}><Face photo={p.photo} /><span><strong>{p.name}</strong>{p.role && <span className="muted">{p.role}</span>}</span></li>)}</ul></section>}

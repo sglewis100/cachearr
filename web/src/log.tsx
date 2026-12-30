@@ -13,7 +13,7 @@ export const Name = ({ text, path, go }: { text: string; path?: string | false; 
 // One entry. People lead to their settings for those who manage users, and titles to their page.
 export function Line({ e, users, titles, go }: { e: Activity; users: boolean; titles: boolean; go: (p: string) => void }) {
   const { before, name, after } = around(e);
-  return <span><strong><Name text={actor(e)} path={users && !!e.actorId && `/settings/users/${e.actorId}`} go={go} /></strong> {before}<Name text={name} path={e.action.startsWith("user.") ? users && !!e.subjectId && `/settings/users/${e.subjectId}` : titles && !!e.title && `/${e.title}`} go={go} />{after}</span>;
+  return <span><strong><Name text={actor(e)} path={users && !!e.actorId && `/settings/users/${e.actorId}`} go={go} /></strong> {before}<Name text={name} path={e.action.startsWith("user.") ? users && !!e.subjectId && `/settings/users/${e.subjectId}` : titles && !!e.title && `/${e.title}${e.episode ? `?episode=${e.episode}` : ""}`} go={go} />{after}</span>;
 }
 
 // What happened to a title, newest first as given, with a search and a sort.

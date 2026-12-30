@@ -109,7 +109,7 @@ func did(e event) []item {
 		of = " for " + e.whom()
 	}
 	if strings.HasSuffix(d.path, "s/") {
-		d.path += e.ref
+		d.path += e.ref + e.place()
 	}
 	return []item{{kind: d.kind, title: e.who() + " " + strings.NewReplacer("{s}", e.whom(), "{d}", e.detail, "{of}", of).Replace(d.say), path: d.path, doer: e.actor}}
 }

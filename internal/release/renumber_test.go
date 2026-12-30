@@ -74,6 +74,18 @@ func TestRenumber(t *testing.T) {
 			[]string{"0.1 1991-01-01 Making of the Show", "1.1 1990-01-01 Pilot"},
 			[]string{"0.4 1995-01-01 Making of the Show", "0.5 1996-01-01 Reunion", "1.1 1990-01-01 Pilot"},
 			"0.4=0.1, 1.1=1.1"},
+		{"a special that's listed twice",
+			[]string{"0.8 2022-01-01 Eve of the Robots", "1.1 1990-01-01 Pilot"},
+			[]string{"0.5 2022-01-01 Eve of the Robots", "0.8 2022-01-01 Eve of the Robots", "1.1 1990-01-01 Pilot"},
+			"0.8=0.8, 1.1=1.1"},
+		{"the only one left, by another title",
+			[]string{"1.1 1990-01-01 Kermit", "1.2 1990-01-08 Mark H", "1.3 1990-01-15 Piggy"},
+			[]string{"1.1 1990-01-02 The Stars of Space", "1.2 1990-01-09 Kermit", "1.3 1990-01-16 Piggy", "1.4 1999-01-01 Gonzo"},
+			"1.2=1.1, 1.3=1.3"},
+		{"the only one left on both sides",
+			[]string{"1.1 1990-01-01 Kermit", "1.2 1990-01-08 Mark H", "1.3 1990-01-15 Piggy"},
+			[]string{"1.1 1990-01-02 The Stars of Space", "1.2 1990-01-09 Kermit", "1.3 1990-01-16 Piggy"},
+			"1.1=1.2, 1.2=1.1, 1.3=1.3"},
 	} {
 		if got := said(info, x.ours, x.theirs); got != x.want {
 			t.Errorf("%s:\n got %s\nwant %s", x.name, got, x.want)

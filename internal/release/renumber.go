@@ -67,6 +67,9 @@ func Renumber(info *adapter.Show, ours []Slot, theirs []adapter.Numbered) map[Re
 			}
 		}
 		for k, at := range b {
+			if len(a[k]) == 1 && len(at) > 1 && slices.Contains(at, a[k][0]) {
+				at = a[k] // it's listed twice there, once with our number
+			}
 			if len(at) == 1 && len(a[k]) == 1 {
 				set(at[0], Hold{Refs: a[k]})
 			}
@@ -97,6 +100,24 @@ func Renumber(info *adapter.Show, ours []Slot, theirs []adapter.Numbered) map[Re
 			set(at, Hold{Refs: []Ref{at}})
 		}
 	}
+	// If one episode of a season is left on each side, and they aired within two weeks, it's the same one
+	// by another title.
+	a, b := map[int][]Slot{}, map[int][]adapter.Numbered{}
+	for _, x := range s.Slots {
+		if !taken[x.Ref] && x.Season > 0 {
+			a[x.Season] = append(a[x.Season], x)
+		}
+	}
+	for _, e := range theirs {
+		if _, done := out[Ref{e.Season, e.Number}]; !done && e.Season > 0 {
+			b[e.Season] = append(b[e.Season], e)
+		}
+	}
+	for season, x := range a {
+		if y := b[season]; len(x) == 1 && len(y) == 1 && x[0].Date != "" && within(x[0].Date, y[0].Aired, 14) {
+			set(Ref{season, y[0].Number}, Hold{Refs: []Ref{x[0].Ref}})
+		}
+	}
 	// Being called "(2)" doesn't make something a part, if nothing else is a part of the same episode.
 	holds := map[Ref][]Ref{}
 	for at, h := range out {
@@ -120,12 +141,13 @@ func Renumber(info *adapter.Show, ours []Slot, theirs []adapter.Numbered) map[Re
 }
 
 // closeDays reports whether two dates are within three days of each other, or both unknown.
-func closeDays(a, b string) bool {
+func closeDays(a, b string) bool { return within(a, b, 3) }
+
+func within(a, b string, days int) bool {
 	x, err := time.Parse(time.DateOnly, a)
 	y, err2 := time.Parse(time.DateOnly, b)
 	if err != nil || err2 != nil {
 		return a == b
 	}
-	gap := x.Sub(y).Abs()
-	return gap <= 72*time.Hour
+	return x.Sub(y).Abs() <= time.Duration(days)*24*time.Hour
 }

@@ -31,6 +31,13 @@ function line(list: CalendarDate[]) {
   return `${list.length} episodes`;
 }
 
+// Where a line leads: to the episode, to the season of several, or to the title.
+function page(list: CalendarDate[]) {
+  const a = list[0]!;
+  if (a.kind === "movie") return `/movies/${a.id}`;
+  return `/shows/${a.id}${list.every((d) => d.season === a.season) ? `?episode=${a.season}x${list.length === 1 ? a.number : 0}` : ""}`;
+}
+
 // What to show on each day. A show's episodes on one day share a line, and so do a movie's releases.
 export function byDay(list: CalendarDate[], only: "" | "movie" | "episode") {
   const groups = new Map<string, CalendarDate[]>();
@@ -42,7 +49,7 @@ export function byDay(list: CalendarDate[], only: "" | "movie" | "episode") {
   const days = new Map<string, Entry[]>();
   for (const [key, g] of groups) {
     const a = g[0]!, some = (s: CalendarDate["status"]) => g.some((d) => d.status === s);
-    days.set(a.day, [...(days.get(a.day) ?? []), { key, path: `/${a.kind === "movie" ? "movies" : "shows"}/${a.id}`, title: a.title, line: line(g), kind: a.kind, status: some("missing") ? "missing" : some("waiting") ? "waiting" : "ready" }]);
+    days.set(a.day, [...(days.get(a.day) ?? []), { key, path: page(g), title: a.title, line: line(g), kind: a.kind, status: some("missing") ? "missing" : some("waiting") ? "waiting" : "ready" }]);
   }
   return days;
 }

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api, useApi, type User } from "./api";
 import { CheckAll } from "./folder";
 import { can } from "./movies";
+import { episodePath } from "./shows";
 import { Check, Choice, Confirm, Dialog, follow, Input, moment, Problem, useAction } from "./ui";
 import { same, SaveLine, useUnsaved } from "./unsaved";
 import { listed, pace } from "./words";
@@ -46,14 +47,14 @@ export function FileHealth({ me, go }: { me: User; go: (p: string) => void }) {
       </section>
       {f.problems.length > 0 && <section>
         <h2>Needs Attention</h2>
-        <ul className="rows">{f.problems.map((p) => { const to = `/${p.show ? "shows" : "movies"}/${p.id}`; return (
+        <ul className="rows">{f.problems.map((p) => { const to = p.show ? episodePath(p.id, p.part) : `/movies/${p.id}`; return (
           <li key={p.id + p.part}><span><a href={to} onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); go(to); }}>{p.title}</a>{p.part && ` ${p.part}`}<br /><span className="muted">{p.text} Since {moment(p.since)}.</span></span><span className={`status ${faults[p.state][1]}`}>{faults[p.state][0]}</span></li>
         ); })}</ul>
       </section>}
       {f.doubts.length > 0 && <section>
         <h2>Worth Checking</h2>
-        <p className="muted">These play, but something about them doesn't fit. Open the show, look at the episode, and say whether it's the right one.</p>
-        <ul className="rows">{f.doubts.map((d) => { const to = `/shows/${d.id}`; return <li key={d.id + d.part}><span><a href={to} onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); go(to); }}>{d.title}</a> {d.part}<br /><span className="muted">{d.text}</span></span></li>; })}</ul>
+        <p className="muted">These play, but something about them doesn't fit. Open one and say whether it's the right episode.</p>
+        <ul className="rows">{f.doubts.map((d) => { const to = episodePath(d.id, d.part); return <li key={d.id + d.part}><span><a href={to} onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); go(to); }}>{d.title}</a> {d.part}<br /><span className="muted">{d.text}</span></span></li>; })}</ul>
       </section>}
       <CheckAll go={go} />
       <Copies files={f} me={me} reload={reload} />

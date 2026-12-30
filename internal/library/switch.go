@@ -471,16 +471,16 @@ func (w *switching) move(ctx context.Context, tx *sql.Tx, table string, same []s
 			joined[f.new[0]] = f
 		}
 	}
-	seen := map[string]bool{}
-	put := func(r keptRow, id any) error {
+	seen := map[string]release.Ref{} // the same thing about two episodes that are one now is said once
+	put := func(r keptRow, id any, from release.Ref) error {
 		key := dotted(r.ref())
 		for _, c := range same {
 			key += fmt.Sprintf("|%v", r[c])
 		}
-		if seen[key] {
+		if other, ok := seen[key]; ok && other != from {
 			return nil
 		}
-		seen[key] = true
+		seen[key] = from
 		if _, ok := r["id"]; ok {
 			r["id"] = id
 		}
@@ -545,7 +545,7 @@ func (w *switching) move(ctx context.Context, tx *sql.Tx, table string, same []s
 					}
 				}
 			}
-			if err := put(c, id); err != nil {
+			if err := put(c, id, ref); err != nil {
 				return err
 			}
 		}
@@ -563,7 +563,7 @@ func (w *switching) move(ctx context.Context, tx *sql.Tx, table string, same []s
 		}
 		if len(parts) == len(joined[at].parts) {
 			list[0]["parts"], list[0]["size"] = packed(parts), size
-			if err := put(list[0], list[0]["id"]); err != nil {
+			if err := put(list[0], list[0]["id"], at); err != nil {
 				return err
 			}
 		}
@@ -661,7 +661,7 @@ const onlyHalf = "It may hold only a part of this episode, which was several epi
 
 // moveEvents keeps each episode's history with it.
 func (w *switching) moveEvents(ctx context.Context, tx *sql.Tx, kept *left, was map[int64]string) error {
-	rows, err := rowsOf(ctx, tx, "SELECT id,part FROM events WHERE ref=? AND part<>''", w.x.ID)
+	rows, err := rowsOf(ctx, tx, "SELECT id,part FROM events WHERE ref=? AND ref<>'' AND part<>''", w.x.ID)
 	if err != nil {
 		return err
 	}

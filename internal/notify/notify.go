@@ -299,7 +299,7 @@ func (s *Service) collect(ctx context.Context) (bool, error) {
 	}
 	defer tx.Rollback()
 	const batch = 500
-	rows, err := tx.QueryContext(ctx, "SELECT id,at,actor,action,subject,detail,ref,actor_name,subject_name FROM events WHERE id>? ORDER BY id LIMIT ?", from, batch)
+	rows, err := tx.QueryContext(ctx, "SELECT id,at,actor,action,subject,detail,ref,part,actor_name,subject_name FROM events WHERE id>? ORDER BY id LIMIT ?", from, batch)
 	if err != nil {
 		return false, err
 	}
@@ -308,7 +308,7 @@ func (s *Service) collect(ctx context.Context) (bool, error) {
 	count := 0
 	for rows.Next() {
 		var e event
-		if err := rows.Scan(&e.id, &e.at, &e.actor, &e.action, &e.subject, &e.detail, &e.ref, &e.actorName, &e.subjectName); err != nil {
+		if err := rows.Scan(&e.id, &e.at, &e.actor, &e.action, &e.subject, &e.detail, &e.ref, &e.part, &e.actorName, &e.subjectName); err != nil {
 			rows.Close()
 			return false, err
 		}
@@ -543,8 +543,13 @@ func compose(list []notice, address string, now time.Time) adapter.Message {
 		if !slices.Contains(m.Events, x.kind) {
 			m.Events = append(m.Events, x.kind)
 		}
-		if x.path != path {
-			path = "/"
+		if x.path != path { // the show, if it's about more than one of its episodes
+			a, _, _ := strings.Cut(path, "?")
+			if b, _, _ := strings.Cut(x.path, "?"); a == b {
+				path = a
+			} else {
+				path = "/"
+			}
 		}
 		if n := slices.IndexFunc(all, func(l *line) bool { return l.title == x.title }); n >= 0 {
 			if all[n].kind == x.kind { // otherwise it's the same news, as someone's request and as the library's

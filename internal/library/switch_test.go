@@ -1,6 +1,7 @@
 package library
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"io/fs"
 	"maps"
@@ -45,6 +46,9 @@ func (h *home) everything() map[string]string {
 		for _, r := range rows {
 			delete(r, "refreshed_at")
 			delete(r, "updated_at")
+			if h.Times == nil {
+				delete(r, "air_at")
+			}
 			var row []string
 			for _, k := range slices.Sorted(maps.Keys(r)) {
 				row = append(row, fmt.Sprintf("%s=%v", k, r[k]))
@@ -58,20 +62,24 @@ func (h *home) everything() map[string]string {
 	if err != nil {
 		h.t.Fatal(err)
 	}
+	var past strings.Builder
 	for _, r := range rows {
-		out["events"] += fmt.Sprintln(r["id"], r["part"])
+		fmt.Fprintln(&past, r["id"], r["part"])
 	}
+	out["events"] = past.String()
+	var files strings.Builder
 	filepath.WalkDir(h.w.ShowRoot, func(path string, d fs.DirEntry, err error) error {
 		if err == nil && !d.IsDir() {
 			to, bad := os.Readlink(path)
 			if bad != nil {
 				b, _ := os.ReadFile(path)
-				to = string(b)
+				to = fmt.Sprintf("%x", sha256.Sum256(b))
 			}
-			out["files"] += strings.TrimPrefix(path, h.w.ShowRoot) + " -> " + to + "\n"
+			files.WriteString(strings.TrimPrefix(path, h.w.ShowRoot) + " -> " + to + "\n")
 		}
 		return nil
 	})
+	out["files"] = files.String()
 	return out
 }
 

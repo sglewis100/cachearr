@@ -25,7 +25,31 @@ type Event struct {
 	ActorID   string `json:"actorId,omitempty"`
 	SubjectID string `json:"subjectId,omitempty"`
 	Title     string `json:"title,omitempty"`
-	Part      string `json:"-"` // which of a show's episodes it's about
+	// The one episode it's about as "1x2", or "1x0" for several of a season.
+	Episode string `json:"episode,omitempty"`
+	Part    string `json:"-"` // all of them
+}
+
+// Place sums up the episodes something is about in one address: an episode as "1x2", the season of several
+// as "1x0", or nothing if there's no such place.
+func Place(part string) string {
+	list := strings.Fields(part)
+	if len(list) == 0 {
+		return ""
+	}
+	season, number, ok := strings.Cut(list[0], "x")
+	if !ok {
+		return ""
+	}
+	for _, x := range list[1:] {
+		s, n, _ := strings.Cut(x, "x")
+		if s != season {
+			return ""
+		} else if n != number {
+			number = "0"
+		}
+	}
+	return season + "x" + number
 }
 
 type execer interface {
@@ -165,6 +189,9 @@ func query(ctx context.Context, d *sql.DB, q string, args ...any) ([]Event, erro
 		var e Event
 		if err := rows.Scan(&e.ID, &e.At, &e.Actor, &e.Action, &e.Subject, &e.Detail, &e.Part, &e.ActorName, &e.SubjectName, &e.ActorID, &e.SubjectID, &e.Title); err != nil {
 			return nil, err
+		}
+		if strings.HasPrefix(e.Title, "shows/") {
+			e.Episode = Place(e.Part)
 		}
 		out = append(out, e)
 	}
