@@ -60,6 +60,9 @@ func (s *Server) reach(ctx context.Context) (reach, error) {
 	return now, nil
 }
 
+// tailscale is its IPv6 range, which looks like a home network's. Its IPv4 range doesn't.
+var tailscale = netip.MustParsePrefix("fd7a:115c:a1e0::/48")
+
 // passedOn are headers that only a proxy adds.
 var passedOn = []string{"X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Real-Ip", "Forwarded", "Via", "Cf-Connecting-Ip"}
 
@@ -88,7 +91,7 @@ func (s *Server) onLAN(r *http.Request) (local, unknown bool, _ error) {
 		// Docker or a router put its own address there, as Docker does for visitors over IPv6.
 		return false, true, nil
 	}
-	return at.IsPrivate() || at.IsLoopback() || at.IsLinkLocalUnicast(), false, nil
+	return (at.IsPrivate() || at.IsLoopback() || at.IsLinkLocalUnicast()) && !tailscale.Contains(at), false, nil
 }
 
 // mayReach says why a request isn't let in, going by where it came from.

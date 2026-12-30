@@ -53,7 +53,7 @@ function PickMount({ title, busy, error, onPick, onBack }: { title: string; busy
   return (
     <>
       <p>Everything in your debrid accounts is in your mounts. Find the folder that has the files, and Cachearr shows what's in it. Nothing changes until you confirm.</p>
-      <Input label="Words in the folder's name" type="search" value={text} onChange={setText} autoFocus />
+      <Input label="Words in the folder's name" type="search" most={250} value={text} onChange={setText} autoFocus />
       {(trouble || error) && <Problem>{trouble || error}</Problem>}
       {data?.trouble.map((t) => <Problem key={t}>{t}</Problem>)}
       <p role="status" className="muted">{busy ? <><span className="spinner" aria-hidden="true" />Reading a little of each file. This can take a moment.</> : !query ? "Type a word or two." : !data ? "Looking…" : !data.total ? "No folder has these words. Try fewer of them." : data.total > list.length ? `Showing ${list.length} of ${data.total} folders. Add a word to narrow it down.` : `${data.total} ${data.total === 1 ? "folder" : "folders"}`}</p>

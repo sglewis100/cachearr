@@ -24,10 +24,10 @@ export class ApiError extends Error {
 
 export const signedOut = new EventTarget();
 
-export async function api<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+export async function api<T>(method: string, path: string, body?: unknown, signal?: AbortSignal, more?: Record<string, string>): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(path, { method, headers: body === undefined ? {} : { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body), signal });
+    res = await fetch(path, { method, headers: { ...more, ...(body !== undefined && { "Content-Type": "application/json" }) }, body: body === undefined ? undefined : JSON.stringify(body), signal });
   } catch {
     throw new ApiError("Couldn't reach Cachearr. Check that it's running.", 0);
   }

@@ -9,7 +9,7 @@ import { Interactive } from "./find";
 import { Retitle } from "./retitle";
 import { useRefresh } from "./refresh";
 import { Log, orders } from "./log";
-import { Added, can, Copied, date, Face, gb, Name, Points, Poster, Quality, Releases, Scores, SetupNote, Shelf, tongue, type Result } from "./movies";
+import { Added, can, Copied, date, Face, gb, Name, Points, Poster, Quality, Releases, Scores, SetupNote, Shelf, tongue, type Result, type ScoresOf } from "./movies";
 import { Ask } from "./requests";
 import { Check, Choice, Confirm, Dialog, Input, moment, Problem, useAction } from "./ui";
 import { listed, outcome, tally, upcoming, counts } from "./words";
@@ -264,6 +264,23 @@ const mixedUp = (season: Season) => [...(season.order?.wrong ?? []), ...(season.
 const mixup = (x: Mixup) => x.is ? `The file's name looks like ${x.is}.` : "It was matched by its number only, and releases number this season in different ways.";
 const confirmed = (show: string, season: number, number: number) => api("POST", `/api/shows/${show}/confirm`, { season, number });
 
+type More = { more: { directors: string[]; writers: string[]; guests: { name: string; role?: string }[]; score: number; votes: number } | null; scores: ScoresOf };
+
+// Who made an episode and what people think of it. It's looked up only when someone opens it.
+function EpisodeAbout({ show, e }: { show: string; e: Episode }) {
+  const [open, setOpen] = useState(false);
+  const { data, error } = useApi<More>(open ? `/api/shows/${show}/episodes/${e.season}/${e.number}` : "", "none");
+  const m = data?.more, guests = m?.guests.map((p) => (p.role ? `${p.name} (${p.role})` : p.name)).join(", ");
+  const rows = m ? ([["Director", m.directors.join(", ")], ["Writer", m.writers.join(", ")], ["Guest cast", guests]] as const).filter(([, v]) => v) : [];
+  return (
+    <details onToggle={(x) => setOpen((was) => was || x.currentTarget.open)}><summary>Cast, Crew and Scores</summary>
+      {error ? <Problem>{error}</Problem> : !data ? <p role="status"><span className="spinner" aria-hidden="true" />Getting the details.</p>
+        : !rows.length && !m?.votes && !data.scores ? <p className="muted">Nothing is known about this episode's cast, crew or scores yet.</p>
+        : <><Scores i={m ?? {}} known={data.scores} /><dl className="facts">{rows.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl></>}
+    </details>
+  );
+}
+
 function EpisodeRow({ e, open, setOpen, ...shared }: Shared & { e: Episode; open: boolean; setOpen: (open: boolean) => void }) {
   const [asking, setAsking] = useState(false);
   const [taking, setTaking] = useState(false);
@@ -285,6 +302,7 @@ function EpisodeRow({ e, open, setOpen, ...shared }: Shared & { e: Episode; open
       {open && <Dialog read title={`${code(e)}: ${e.title || `Episode ${e.number}`}`} onClose={() => setOpen(false)}><div className="episode-more">
         <p><span className={`status ${tone}`}>{label}</span> {e.copy?.health && `${e.copy.trouble} `}<span className="muted">{e.aired ? date(e.aired) : "No air date yet"}{e.runtime > 0 && ` · ${e.runtime} min`}</span></p>
         {e.overview && <p className="overview">{e.overview}</p>}
+        <EpisodeAbout show={show} e={e} />
         {e.copy && doubt && <div className="doubt"><p><strong>Is this the right file?</strong> {doubt}</p><Clues copy={e.copy} here={e} />{manage && <><p className="muted">Play some of it with Preview, below. If it's wrong, choose Fix and report it, and Cachearr looks for another.</p><div className="buttons"><button disabled={act.busy} onClick={() => act.run(async () => { await confirmed(show, e.season, e.number); await reload(); })}>{act.busy ? "Saving…" : "It's the right one"}</button></div></>}</div>}
         {soon && e.wanted && <p className="muted">Cachearr will start looking after it airs, from {moment(e.airAt)}.</p>}
         {e.older && <p className="muted">{e.copy ? `Older than the ${latest} this show keeps, so it will be removed once newer ones have files.` : `Older than the ${latest} this show keeps.`}</p>}

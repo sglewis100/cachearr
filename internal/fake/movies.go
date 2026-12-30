@@ -269,6 +269,15 @@ func (w *World) Handler() http.Handler {
 		}
 		send(rw, 200, x)
 	})
+	on("tmdb", "GET /3/tv/{id}/season/{season}/episode/{number}", key, func(rw http.ResponseWriter, r *http.Request) {
+		if r.PathValue("id") != strconv.Itoa(openShow) {
+			send(rw, 404, obj{"success": false})
+			return
+		}
+		send(rw, 200, obj{"vote_average": 7.5, "vote_count": 12, "external_ids": obj{"imdb_id": "tt0000777"},
+			"crew":        []any{obj{"name": "Dee Rector", "job": "Director"}, obj{"name": "Wry Ter", "job": "Teleplay"}, obj{"name": "Wry Ter", "job": "Story"}, obj{"name": "Cam Era", "job": "Editor"}},
+			"guest_stars": []any{obj{"name": "Guest Star", "character": "The Visitor", "profile_path": nil}}})
+	})
 	on("tmdb", "GET /3/find/{id}", key, func(rw http.ResponseWriter, r *http.Request) {
 		out := []any{}
 		if r.PathValue("id") == "7777" && r.URL.Query().Get("external_source") == "tvdb_id" {

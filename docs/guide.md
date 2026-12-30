@@ -82,6 +82,8 @@ Connect them under Services in Settings, then choose titles under Import. You ca
 
 ## Names and folders
 
+**Cachearr manages the folders of its movies and shows.** Files you add there yourself, such as your own artwork, may be replaced or removed. Keep them somewhere else.
+
 Under Naming in Settings you choose how folders and files are called, for movies and for shows. The usual names work in Plex, Emby, Jellyfin and Silo. You can pick another profile, build your own with a live preview, or copy the names your Sonarr and Radarr use. New files get the chosen names. For files you already have, Cachearr shows every old and new name and renames them only when you confirm. Only links are renamed, never what's in your debrid account.
 
 **Change title**, on the page of a movie or show, lets you choose another of the names TMDB has for it. Cachearr shows that name and searches for it first. The folder and files keep their names until you rename them under Naming.
@@ -151,7 +153,7 @@ Cachearr can back up its own data: the library list, users, settings, history an
 1. Under Services, then Backup Storage, add a folder or S3 storage (Amazon S3, or anything that speaks the same language). You can add several, such as a local folder and S3. The example Docker files give Cachearr `/backup` for this. For another folder, add a volume that its container can write to. Keep it on another disk or machine than Cachearr's own data.
 2. Under App Backups in Settings, choose a backup password. Then give each place its own schedule and number of backups to keep, such as daily keeping 7 in a local folder and weekly keeping 12 on S3. For two schedules in the same storage, add it twice with different folders.
 
-Backups are encrypted with AES-256-GCM, with a key made from the backup password by Argon2id. **Don't lose that password.** Without it nobody can open the backups. Keep a copy outside Cachearr. If you change it, older backups still need the old one.
+Backups are encrypted with AES-256-GCM, with a key made from the backup password by Argon2id. **Don't lose that password.** Without it nobody can open the backups. Setting it, downloading a backup and restoring one also ask for the password you sign in with, because a backup holds all your keys. Keep a copy outside Cachearr. If you change it, older backups still need the old one.
 
 Restore from the App Backups page, or on a new install from its welcome screen, with a backup file and the password. A backup can be restored by the same version of Cachearr or a newer one. What it replaces stays in the data folder as `cachearr.db.before-restore.bak` and `secret.key.before-restore.bak`; those hold your data unencrypted or the key to it, so delete them when you don't need them.
 
@@ -177,7 +179,18 @@ Choose a skin, and day, night or automatic, in My Profile. To make your own, cho
 Each user can turn on two-step sign-in under **My Profile**. If the only admin loses both their app and their recovery keys, turn it off from the server:
 
 ```bash
-docker compose exec cachearr cachearr reset-two-factor <username>
+docker exec cachearr cachearr reset-two-factor <username>
+```
+
+**Too many wrong passwords?** After 5, Cachearr makes you wait 30 seconds before each new try. After 10 it's a minute, and after 20 it's 5 minutes. Wrong passwords stop counting after an hour. They count for the username and for the address they come from. Two groups are treated differently:
+
+- **People on your home network** never wait. If you use a reverse proxy, that works only once [Cachearr knows your proxy](reverse-proxy.md#tell-cachearr-about-your-proxy).
+- **A browser that signed in to that account before** has its own count, so a stranger who guesses at your username can't lock you out.
+
+Wrong two-step codes count for everyone. To end the wait at once, run this on the server, then sign in within 15 minutes:
+
+```bash
+docker exec cachearr cachearr unlock <username>
 ```
 
 **A password manager that doesn't fill the form?** Proton Pass in Safari can stop filling on `http://` pages when the saved login also holds a 2FA code and "Auto-copy 2FA code" is on. Turn that setting off, remove the code from the saved login, or open Cachearr over `https://` with a [reverse proxy](reverse-proxy.md).

@@ -80,6 +80,7 @@ export const words: Record<string, (e: Activity) => string> = {
   "user.password_changed": () => "changed their password",
   "user.two_factor_on": () => "turned on two-step sign-in",
   "user.two_factor_off": (e) => (e.actor === e.subject ? "turned off two-step sign-in" : `turned off two-step sign-in for ${person(e.subject, e.subjectName)}`),
+  "user.unlocked": (e) => `ended the wait after wrong passwords for ${person(e.subject, e.subjectName)}`,
   "user.recovery_key_used": () => "used a recovery key",
   "user.recovery_keys_renewed": () => "got new recovery keys",
   "user.key_added": (e) => `made the API key ${e.detail}`,
@@ -209,7 +210,7 @@ export function around(e: Activity): { before: string; name: string; after: stri
 // Kinds of activity to choose from, by the start of their actions. The first that fits counts.
 const kindsOf: [string, RegExp][] = [
   ["Requests", /^request\./],
-  ["Signing in and passwords", /^user\.(signed|password|two_factor|recovery|key)/],
+  ["Signing in and passwords", /^user\.(signed|password|two_factor|recovery|key|unlocked)/],
   ["Users", /^user\./],
   ["Titles added, changed or removed", /^import\.|^(movie|show)\.(added|imported|removed|refreshed|retitled|profile_changed|kind_changed|keep_changed|followed|unfollowed|kept|unkept|wanted|unwanted|trimmed|found|dropped|taken_out)$/],
   ["Broken files and repairs", /^health\.|\.(broken|recovered|reported|relinked|switched|repair_failed|backup_lost)$/],

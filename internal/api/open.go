@@ -63,6 +63,9 @@ var opened = []open{
 	{"GET", "/api/shows/{id}", inLibrary, "One show, with every season and episode.", true, nil, nil, ""},
 	{"GET", "/api/shows/{id}/related", inLibrary, "Similar shows.", true, nil, nil, ""},
 	{"GET", "/api/shows/{id}/scores", inLibrary, "Its scores on IMDb and Rotten Tomatoes, if OMDb is connected.", true, nil, nil, ""},
+	{"GET", "/api/shows/{id}/episodes/{season}/{episode}", inLibrary, "One episode's description, director, writers, guest cast and scores. Its IMDb score needs OMDb.", true, nil, nil, ""},
+	{"GET", "/api/movies/{id}/preview", inLibrary, "What a movie's file says about itself: picture, audio and subtitles. It's read from the mount, so it can take a few seconds.", true, nil, nil, "Its length in seconds, width, height, codec and range, with a list each for audio and subtitles."},
+	{"GET", "/api/shows/{id}/preview", inLibrary, "The same for an episode's file.", true, []param{forSeason, {"episode", "number", true, "The episode."}}, nil, ""},
 	{"GET", "/api/shows/{id}/history", inLibrary, "What happened to a show, or to one episode.", true, []param{{"season", "number", true, "The season, or 0 for the whole show."}, {"episode", "number", true, "The episode, or 0 for the whole show."}}, nil, ""},
 	{"GET", "/api/shows/{id}/results", inLibrary, "What the latest search for a season or an episode found.", true, []param{forSeason, {"episode", "number", true, "The episode, or 0 for the search of the whole season."}}, nil, "A list of releases with their score, and why each was or wasn't used."},
 

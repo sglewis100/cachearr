@@ -27,7 +27,7 @@ type world struct {
 func (w *world) code() string { return totp(w.sec, w.clock.Load()/stepSeconds) }
 func (w *world) later()       { w.clock.Add(stepSeconds) }
 func (w *world) signIn(code, ip string) error {
-	_, _, err := w.SignIn(w.t.Context(), "sam", pw, code, ip)
+	_, _, err := w.SignIn(w.t.Context(), "sam", pw, code, ip, "")
 	return err
 }
 func (w *world) reload() *User {
@@ -51,7 +51,7 @@ func enrolled(t *testing.T) *world {
 	if w.u, err = w.Setup(t.Context(), "sam", pw); err != nil {
 		t.Fatal(err)
 	}
-	token, _, _ := w.SignIn(t.Context(), "sam", pw, "", "a")
+	token, _, _ := w.SignIn(t.Context(), "sam", pw, "", "a", "")
 	if _, err := w.StartTwoFactor(t.Context(), w.u, "a", "wrong password"); err == nil {
 		t.Fatal("setup needs the password")
 	}
@@ -132,10 +132,10 @@ func TestRecoveryKeysWorkOnce(t *testing.T) {
 		if i == 0 {
 			k = strings.ToLower(strings.ReplaceAll(k, "-", " "))
 		}
-		if err := w.signIn(k, "a"); err != nil {
+		if err := w.signIn(k, ""); err != nil {
 			t.Fatalf("key %d: %v", i, err)
 		}
-		if err := w.signIn(k, "a"); err == nil {
+		if err := w.signIn(k, ""); err == nil {
 			t.Fatalf("key %d worked twice", i)
 		}
 	}
@@ -167,10 +167,9 @@ func TestOneKeyUsedAtTheSameMoment(t *testing.T) {
 func TestGuessingCodesIsSlowed(t *testing.T) {
 	w := enrolled(t)
 	var we *WaitError
-	for i := range 11 { // a new address each time, and the password step in between
-		ip := string(rune('a' + i))
-		w.signIn("", ip)
-		if err := w.signIn("000000", ip); errors.As(err, &we) != (i == 10) {
+	for i := range 11 { // codes count even for people at home, whose passwords don't
+		w.signIn("", "")
+		if err := w.signIn("000000", ""); errors.As(err, &we) != (i == 10) {
 			t.Fatalf("try %d: %v", i, err)
 		}
 	}

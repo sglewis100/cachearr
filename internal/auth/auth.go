@@ -125,12 +125,12 @@ func (s *Service) SetupRequired(ctx context.Context) (bool, error) {
 	return n == 0, err
 }
 
-var nameRE = regexp.MustCompile(`^[\p{L}\p{N}][\p{L}\p{N} ._@-]{1,63}$`)
+var nameRE = regexp.MustCompile(`^[\p{L}\p{N}][\p{L}\p{N} ._@-]{1,49}$`)
 
 func validName(n string) (string, error) {
 	n = strings.TrimSpace(n)
 	if !nameRE.MatchString(n) {
-		return "", Invalid("username", "Use 2 to 64 letters, numbers, spaces, dots, dashes, underscores or @.")
+		return "", Invalid("username", "Use 2 to 50 letters, numbers, spaces, dots, dashes, underscores or @.")
 	}
 	return n, nil
 }
@@ -215,13 +215,11 @@ func hashToken(t string) string {
 
 // SignIn returns a session token. Only its hash is stored. ErrNeedsCode means the password
 // was right and the same call must be made again with an authenticator code or recovery key.
-func (s *Service) SignIn(ctx context.Context, username, password, code, ip string) (string, *User, error) {
+//
+// The address is empty for someone on the local network, and known is the mark of a browser that was here before.
+func (s *Service) SignIn(ctx context.Context, username, password, code, ip, known string) (string, *User, error) {
 	username = strings.TrimSpace(username)
-	ls := []limit{{"u|" + ip + "|" + strings.ToLower(username), 5}, {"ip|" + ip, 25}}
-	if w := s.throttle.begin(ls...); w > 0 {
-		return "", nil, &WaitError{w}
-	}
-	if len(password) > 256 {
+	if len([]rune(username)) > 64 || len(password) > 256 { // nobody has one, so don't keep it in mind
 		return "", nil, ErrSignIn
 	}
 	var id, name, hash string
@@ -229,6 +227,10 @@ func (s *Service) SignIn(ctx context.Context, username, password, code, ip strin
 	err := s.db.QueryRowContext(ctx, "SELECT id,username,password_hash,disabled,totp_secret IS NOT NULL FROM users WHERE username=?", username).Scan(&id, &name, &hash, &disabled, &twoFactor)
 	missing := errors.Is(err, sql.ErrNoRows)
 	if err != nil && !missing {
+		return "", nil, err
+	}
+	ls := s.tries(username, id, ip, known)
+	if err := s.begin(ctx, username, id, ls...); err != nil {
 		return "", nil, err
 	}
 	if missing {
@@ -239,14 +241,14 @@ func (s *Service) SignIn(ctx context.Context, username, password, code, ip strin
 	}
 	// Wrong codes are also counted per account, so guessing from many addresses is slowed too.
 	// Only someone with the right password gets this far, so strangers can't lock anyone out.
-	guess := limit{"code|" + id, 10}
+	guess := perCode(id)
 	if twoFactor {
 		if strings.TrimSpace(code) == "" {
 			s.throttle.refund(ls[0].key, ls[1].key)
 			return "", nil, ErrNeedsCode
 		}
-		if w := s.throttle.begin(guess); w > 0 {
-			return "", nil, &WaitError{w}
+		if err := s.begin(ctx, username, id, guess); err != nil {
+			return "", nil, err
 		}
 	}
 	token := rand.Text() + rand.Text()
@@ -551,9 +553,9 @@ func (s *Service) ChangePassword(ctx context.Context, u *User, token, ip, curren
 	if err := validPassword(next); err != nil {
 		return err
 	}
-	l := limit{"pw|" + ip + "|" + u.ID, 5}
-	if w := s.throttle.begin(l); w > 0 {
-		return &WaitError{w}
+	l := perUser(u.ID, ip)
+	if err := s.begin(ctx, u.Username, u.ID, l); err != nil {
+		return err
 	}
 	var hash string
 	if err := s.db.QueryRowContext(ctx, "SELECT password_hash FROM users WHERE id=?", u.ID).Scan(&hash); err != nil {

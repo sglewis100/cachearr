@@ -2,6 +2,7 @@
 package integrations
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"database/sql"
@@ -176,7 +177,7 @@ func merge(d adapter.Definition, saved *Integration, in adapter.Values) adapter.
 	}
 	moved := false
 	for _, f := range d.Fields {
-		if v, given := in[f.Key]; (f.Type == adapter.URL || f.Address) && given && strings.TrimSpace(v) != saved.Settings[f.Key] {
+		if v, given := in[f.Key]; (f.Type == adapter.URL || f.Address) && given && strings.TrimSpace(v) != cmp.Or(saved.Settings[f.Key], saved.secrets[f.Key]) {
 			moved = true
 		}
 	}

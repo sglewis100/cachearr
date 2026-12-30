@@ -45,6 +45,7 @@ var deeds = map[string]deed{
 	"user.password_changed":      {"account", "changed their password", "/settings/users"},
 	"user.two_factor_on":         {"account", "turned on two-step sign-in", "/settings/users"},
 	"user.two_factor_off":        {"account", "turned off two-step sign-in{of}", "/settings/users"},
+	"user.unlocked":              {"account", "ended the wait after wrong passwords for {s}", "/settings/users"},
 	"user.recovery_key_used":     {"account", "used a recovery key to sign in", "/settings/users"},
 	"user.recovery_keys_renewed": {"account", "got new recovery keys", "/settings/users"},
 	"user.key_added":             {"account", "made the API key {d}", "/settings/users"},

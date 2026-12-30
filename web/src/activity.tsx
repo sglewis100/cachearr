@@ -39,7 +39,7 @@ export function Activity({ me, go }: { me: User; go: (p: string) => void }) {
       <header className="head"><div><h1>Activity</h1><p>A permanent record of what people and Cachearr have done.</p></div></header>
       <section className="browse" aria-label="Search and filter activity">
         <div className="filters">
-          <Input label="Search" type="search" value={f.text} onChange={(text) => set({ text })} />
+          <Input label="Search" type="search" most={250} value={f.text} onChange={(text) => set({ text })} />
           <Choice label="Who" value={f.who} onChange={(who) => set({ who })} options={[{ value: "", label: "Everyone" }, ...(people.data ?? []).map((p) => ({ value: p.username, label: former(p.username, p.name, !!p.deleted) }))]} />
           <Choice label="Type" value={f.kind} onChange={(kind) => set({ kind })} options={[{ value: "", label: "Everything" }, ...activityKinds.map((k) => ({ value: k, label: k }))]} />
           <Choice label="When" value={f.when} onChange={(when) => set({ when })} options={[{ value: "", label: "Any time" }, { value: "1", label: "Last hour" }, { value: "24", label: "Last 24 hours" }, { value: "168", label: "Last 7 days" }, { value: "720", label: "Last 30 days" }, { value: "own", label: "Between two times" }]} />

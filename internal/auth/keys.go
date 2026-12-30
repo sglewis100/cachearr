@@ -106,7 +106,7 @@ func (s *Service) FromKey(ctx context.Context, text, ip string) (*User, bool, er
 		err = s.db.QueryRowContext(ctx, "SELECT k.id,k.user_id,k.can_write,k.used_at FROM api_keys k JOIN users u ON u.id=k.user_id WHERE k.key_hash=? AND u.disabled=0", hashToken(text)).Scan(&id, &user, &write, &used)
 	}
 	if errors.Is(err, sql.ErrNoRows) {
-		if w := s.throttle.begin(limit{"key|" + ip, 25}); w > 0 {
+		if w := s.throttle.begin(limit{key: "key|" + network(ip), free: 25}); w > 0 {
 			return nil, false, &WaitError{w}
 		}
 		return nil, false, ErrKey

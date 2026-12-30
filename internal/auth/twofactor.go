@@ -113,9 +113,9 @@ func used(r sql.Result, err error) error {
 
 // prove checks the user's password, and a code when two-step is on, before a sensitive change.
 func (s *Service) prove(ctx context.Context, u *User, ip, password, code string, change func(*sql.Tx) error) error {
-	ls := []limit{{"pw|" + ip + "|" + u.ID, 5}, {"code|" + u.ID, 10}}
-	if w := s.throttle.begin(ls...); w > 0 {
-		return &WaitError{w}
+	ls := []limit{perUser(u.ID, ip), perCode(u.ID)}
+	if err := s.begin(ctx, u.Username, u.ID, ls...); err != nil {
+		return err
 	}
 	var hash string
 	if err := s.db.QueryRowContext(ctx, "SELECT password_hash FROM users WHERE id=?", u.ID).Scan(&hash); err != nil {
@@ -133,6 +133,9 @@ func (s *Service) prove(ctx context.Context, u *User, ip, password, code string,
 			if err := s.spend(ctx, tx, u.ID, u.Username, code); err != nil {
 				return err
 			}
+		}
+		if change == nil {
+			return nil
 		}
 		return change(tx)
 	})
@@ -174,9 +177,9 @@ func (s *Service) StartTwoFactor(ctx context.Context, u *User, ip, password stri
 // ConfirmTwoFactor turns two-step on once the user proves their app works, and returns the
 // recovery keys. Only hashes are kept, so this is the one time they can be shown.
 func (s *Service) ConfirmTwoFactor(ctx context.Context, u *User, token, code string) ([]string, error) {
-	l := limit{"code|" + u.ID, 10}
-	if w := s.throttle.begin(l); w > 0 {
-		return nil, &WaitError{w}
+	l := perCode(u.ID)
+	if err := s.begin(ctx, u.Username, u.ID, l); err != nil {
+		return nil, err
 	}
 	var keys []string
 	err := s.inTx(ctx, func(tx *sql.Tx) error {

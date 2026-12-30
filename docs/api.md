@@ -147,6 +147,20 @@ Similar shows.
 **`GET /api/shows/{id}/scores`**\
 Its scores on IMDb and Rotten Tomatoes, if OMDb is connected.
 
+**`GET /api/shows/{id}/episodes/{season}/{episode}`**\
+One episode's description, director, writers, guest cast and scores. Its IMDb score needs OMDb.
+
+**`GET /api/movies/{id}/preview`**\
+What a movie's file says about itself: picture, audio and subtitles. It's read from the mount, so it can take a few seconds. Gives: its length in seconds, width, height, codec and range, with a list each for audio and subtitles.
+
+**`GET /api/shows/{id}/preview`**\
+The same for an episode's file.
+
+| In the address | Type | |
+| --- | --- | --- |
+| `season` | number | The season. Specials are season 0. |
+| `episode` | number | The episode. |
+
 **`GET /api/shows/{id}/history`**\
 What happened to a show, or to one episode.
 
@@ -519,7 +533,7 @@ A read-only key is the safe way to start: the AI can answer questions and can't 
 | Tool | Key | What it does |
 | --- | --- | --- |
 | `search_library` | Read only | Finds movies and TV shows in the library, with how much of each is ready to watch. Without a query it lists everything, a page at a time. |
-| `get_title` | Read only | Everything about one movie or show in the library: its file or episodes, what's missing and why, and when it's searched for next. For a show, name a season to see its episodes. |
+| `get_title` | Read only | Everything about one movie or show in the library: plot, cast, people behind it, scores, its file or episodes, what's missing and why, and when it's searched for next. For a show, name a season to see its episodes. Next, use episode_details for one episode, and file_details for audio and subtitles. |
 | `find_title` | Read only | Finds movies or TV shows on TMDB, for adding or requesting one. Those with an id are in the library already. |
 | `add_title` | Read and write | Adds a movie or a show to the library and starts looking for it. |
 | `search_now` | Read and write | Searches right away for a movie, an episode, a season, or everything a show is missing. It runs in the background. |
@@ -555,6 +569,8 @@ A read-only key is the safe way to start: the AI can answer questions and can't 
 | `activity` | Read only | What people and Cachearr have done, newest first. |
 | `quality_profiles` | Read only | The quality profiles that a title can have. |
 | `title_details` | Read only | Everything about a movie or show that may not be in the library yet, with its scores if OMDb is connected. |
+| `episode_details` | Read only | Everything about one episode: plot, director, writers, guest cast and scores. get_title has the show's regular cast. |
+| `file_details` | Read only | The picture, audio tracks and subtitles in a movie's or episode's file. It's read from the mount, so it can take a few seconds. |
 | `rename_title` | Read and write | Shows a movie or show under another of the names TMDB has for it, and searches for that one first. get_title lists them. Folders and files keep their names. |
 | `check_library` | Read only | Compares every title's folder with what's on record, and lists those with files Cachearr doesn't know or that are missing. Nothing changes. Next, use check_folder on one. |
 | `find_in_mounts` | Read only | Finds release folders in the debrid mounts by the words in their names, to link files from. Next, use check_folder with a folder's path. |

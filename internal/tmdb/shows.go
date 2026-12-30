@@ -327,3 +327,46 @@ func seasonNamed(name string) (int, bool) {
 	}
 	return 0, strings.Contains(strings.ToLower(name), "special")
 }
+
+func (c *client) Episode(ctx context.Context, show, season, number int) (*adapter.EpisodeMore, error) {
+	var e struct {
+		Score float64 `json:"vote_average"`
+		Votes int     `json:"vote_count"`
+		Crew  []struct {
+			Name string `json:"name"`
+			Job  string `json:"job"`
+		} `json:"crew"`
+		Guests []struct {
+			Name  string `json:"name"`
+			Role  string `json:"character"`
+			Photo string `json:"profile_path"`
+		} `json:"guest_stars"`
+		IDs struct {
+			IMDB string `json:"imdb_id"`
+		} `json:"external_ids"`
+	}
+	status, err := c.api.JSON(ctx, "GET", fmt.Sprintf("/3/tv/%d/season/%d/episode/%d?append_to_response=external_ids", show, season, number), nil, &e)
+	if status == http.StatusNotFound {
+		return nil, nil
+	}
+	if err := c.api.Need(status, err); err != nil {
+		return nil, err
+	}
+	o := &adapter.EpisodeMore{IMDB: e.IDs.IMDB, Score: e.Score, Votes: e.Votes, Directors: []string{}, Writers: []string{}, Guests: []adapter.Person{}}
+	for _, p := range e.Crew {
+		switch p.Job {
+		case "Director":
+			if !slices.Contains(o.Directors, p.Name) {
+				o.Directors = append(o.Directors, p.Name)
+			}
+		case "Writer", "Teleplay", "Screenplay", "Story":
+			if !slices.Contains(o.Writers, p.Name) {
+				o.Writers = append(o.Writers, p.Name)
+			}
+		}
+	}
+	for _, p := range e.Guests[:min(len(e.Guests), 20)] {
+		o.Guests = append(o.Guests, adapter.Person{Name: p.Name, Role: p.Role, Photo: strings.TrimPrefix(p.Photo, "/")})
+	}
+	return o, nil
+}

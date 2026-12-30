@@ -23,8 +23,8 @@ func Register(r *adapter.Registry) {
 			New: func(v adapter.Values) (adapter.Service, error) { return open(v), nil }})
 	}
 	add("webhook", "Webhook", "Sends JSON to any address, such as Home Assistant or n8n.", []adapter.Field{
-		{Key: "webhook", Label: "Address", Type: adapter.Secret, Required: true, Help: "A full address, starting with http:// or https://."},
-		{Key: "authorization", Label: "Authorization header", Type: adapter.Secret, Help: "Optional. Sent as it is, for example Bearer and a token."},
+		{Key: "webhook", Label: "Address", Type: adapter.Secret, Address: true, Required: true, Help: "A full address, starting with http:// or https://."},
+		{Key: "authorization", Label: "Authorization header", Type: adapter.Secret, Help: "Optional. Sent as it is, for example Bearer and a token. A new address clears it, so enter it again."},
 	}, func(v adapter.Values) adapter.Service {
 		return newWebhook(v["webhook"], v["authorization"])
 	})

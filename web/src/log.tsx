@@ -27,7 +27,7 @@ export function Log({ entries, me, go }: { entries: Activity[]; me: User; go: (p
   if (!entries.length) return <p className="muted">Nothing has happened yet.</p>;
   return (
     <div className="history">
-      <div className="history-bar"><Input label="Search history" type="search" value={text} onChange={setText} /><Choice label="Sort" value={order} onChange={setOrder} options={orders} /></div>
+      <div className="history-bar"><Input label="Search history" type="search" most={250} value={text} onChange={setText} /><Choice label="Sort" value={order} onChange={setOrder} options={orders} /></div>
       <p role="status" className="muted">{!list.length ? "No entries match." : list.length < entries.length ? `${list.length} of ${entries.length} entries` : entries.length === 1 ? "1 entry" : `${entries.length} entries`}</p>
       <ul className="rows">{list.map((x) => <li key={x.e.id}><Line e={x.e} users={can(me, "users.manage")} titles={false} go={go} /><time className="muted">{x.when}</time></li>)}</ul>
     </div>

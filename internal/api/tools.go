@@ -290,7 +290,7 @@ var basic = []*tool{
 			f["total"] = total
 			return f, nil
 		}},
-	{"get_title", "Look at a title", "Everything about one movie or show in the library: its file or episodes, what's missing and why, and when it's searched for next. For a show, name a season to see its episodes.", []string{"GET /api/movies/{id}", "GET /api/shows/{id}"},
+	{"get_title", "Look at a title", "Everything about one movie or show in the library: plot, cast, people behind it, scores, its file or episodes, what's missing and why, and when it's searched for next. For a show, name a season to see its episodes. Next, use episode_details for one episode, and file_details for audio and subtitles.", []string{"GET /api/movies/{id}", "GET /api/shows/{id}", "GET /api/movies/{id}/scores", "GET /api/shows/{id}/scores"},
 		[]arg{aKind, anID, aSeason}, false,
 		func(c *caller, a args) (any, error) {
 			var d map[string]any
@@ -298,8 +298,14 @@ var basic = []*tool{
 				return nil, err
 			}
 			i := inner(d, "info")
-			x := pick(i, "title", "year", "tmdbId:tmdb_id", "imdbId:imdb_id", "overview", "genres", "rating", "runtime:minutes", "directors", "creators", "networks", "cinema", "digital", "physical", "first:first_aired", "stage", "listedTitle:tmdb_title", "aliases:other_titles")
+			x := about(i)
 			x["kind"], x["id"], x["profile"] = a["kind"], d["id"], d["profile"]
+			if !a.has("season") {
+				var more map[string]any
+				if err := c.call(c.r.Context(), "GET", a.path()+"/scores", nil, &more); err == nil { // the rest is worth having without
+					addScores(x, inner(more, "scores"))
+				}
+			}
 			if a.text("kind") == "movie" {
 				for k, v := range pick(d, "status", "note", "searchedAt:last_searched", "nextAt:next_search") {
 					x[k] = v
@@ -743,4 +749,25 @@ var basic = []*tool{
 			err := c.call(c.r.Context(), "GET", "/api/profiles", nil, &list)
 			return found{"profiles": firstOf(list, most, func(m map[string]any) any { return pick(m, "id", "name", "description") })}, err
 		}},
+}
+
+// about is what's known about a movie or show itself.
+func about(i map[string]any) map[string]any {
+	x := pick(i, "title", "year", "tmdbId:tmdb_id", "imdbId:imdb_id", "tagline", "overview", "genres", "rating", "runtime:minutes", "directors", "writers", "producers", "creators", "networks", "language", "countries", "keywords", "budget:budget_in_dollars",
+		"cinema", "digital", "physical", "first:first_aired", "stage", "score:tmdb_score_of_10", "votes:tmdb_votes", "originalTitle:original_title", "listedTitle:tmdb_title", "aliases:other_titles")
+	if l := listOf(i, "cast"); len(l) > 0 {
+		x["cast"] = firstOf(l, 15, aPerson)
+	}
+	if c := inner(i, "collection"); c != nil {
+		x["collection"] = c["name"]
+	}
+	return x
+}
+
+func aPerson(p map[string]any) any { return pick(p, "name", "role") }
+
+func addScores(x, s map[string]any) {
+	if s != nil {
+		x["scores"] = pick(s, "imdb", "votes:imdb_votes", "critics:rotten_tomatoes_percent")
+	}
 }

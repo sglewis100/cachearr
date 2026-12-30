@@ -121,6 +121,16 @@ type Episode struct {
 	Runtime  int
 }
 
+// EpisodeMore is what's looked up about an episode only when someone asks.
+type EpisodeMore struct {
+	IMDB      string   `json:"imdbId,omitempty"`
+	Directors []string `json:"directors"`
+	Writers   []string `json:"writers"`
+	Guests    []Person `json:"guests"`
+	Score     float64  `json:"score"` // of 10
+	Votes     int      `json:"votes"`
+}
+
 // Order is another way to number a show's episodes than TMDB's own.
 type Order struct {
 	Source   string     `json:"source"` // who keeps it
@@ -159,6 +169,8 @@ type MetadataSource interface {
 	FindShow(ctx context.Context, tvdb int) (int, error)
 	// Orders returns the other orders that TMDB keeps for a show.
 	Orders(ctx context.Context, id int) ([]Order, error)
+	// Episode returns nil if the service doesn't have it.
+	Episode(ctx context.Context, show, season, number int) (*EpisodeMore, error)
 	// Namesake gives what tells a show apart from others of its name, or nil if it's gone.
 	Namesake(ctx context.Context, id int) (*Namesake, error)
 	RecommendedShows(ctx context.Context, id int) ([]Show, error)

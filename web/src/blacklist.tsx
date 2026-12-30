@@ -28,7 +28,7 @@ export function Blacklist({ go }: { go: (p: string) => void }) {
         <li><strong>A service refused or removed it.</strong> Cachearr never adds it to that service again, which keeps your account in good standing. This can't be changed.</li>
       </ul></details>
       <section className="browse" aria-label="Search and filter the blacklist"><div className="filters">
-        <Input label="Search" type="search" value={text} onChange={setText} />
+        <Input label="Search" type="search" most={250} value={text} onChange={setText} />
         <Choice label="Show" value={kind} onChange={setKind} options={[{ value: "open", label: `Can be allowed again${c ? ` (${(c.now + c.wrong).toLocaleString()})` : ""}` }, { value: "now", label: `Failed, left alone for a while${c ? ` (${c.now.toLocaleString()})` : ""}` }, { value: "wrong", label: `Reported as wrong${c ? ` (${c.wrong.toLocaleString()})` : ""}` }, { value: "good", label: `Refused or removed by a service${c ? ` (${c.good.toLocaleString()})` : ""}` }, { value: "", label: "Everything" }]} />
       </div></section>
       {error && <Problem>{error}</Problem>}

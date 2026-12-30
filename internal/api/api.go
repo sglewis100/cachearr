@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"path"
 	"regexp"
 	"slices"
@@ -51,9 +52,13 @@ type Server struct {
 	Log          *slog.Logger
 	Web          fs.FS
 	Version      string
+	SetupCode    string // needed to create the first admin
+	SetupDone    func() // when there is one
 
 	proxies proxies
 	reaches reachKept
+	tickets tickets
+	nets    func(netip.Addr) bool // for tests
 }
 
 // Access for routes that aren't tied to one permission.
@@ -84,7 +89,7 @@ func (s *Server) routes() []route {
 	return []route{
 		{"GET", "/api/health", public, s.health},
 		{"GET", "/api/status", public, s.status},
-		{"POST", "/api/setup", public, s.setup},
+		{"POST", "/api/setup", public, s.fresh(s.setup)},
 		{"POST", "/api/session", public, s.signIn},
 		{"DELETE", "/api/session", signedIn, s.signOut},
 		{"GET", "/api/me", signedIn, func(_ http.ResponseWriter, r *request) (any, error) { return r.user, nil }},
@@ -116,7 +121,7 @@ func (s *Server) routes() []route {
 			if err != nil {
 				return nil, err
 			}
-			text, k, err := s.Auth.AddKey(r.Context(), r.user, s.visitor(r.Request), b.Current, b.Code, b.Name, b.Write)
+			text, k, err := s.Auth.AddKey(r.Context(), r.user, s.guesser(r.Request), b.Current, b.Code, b.Name, b.Write)
 			return map[string]any{"text": text, "key": k}, err
 		}},
 		{"DELETE", "/api/me/keys/{id}", signedIn, func(_ http.ResponseWriter, r *request) (any, error) {
@@ -270,6 +275,14 @@ func (s *Server) routes() []route {
 		{"GET", "/api/shows/{id}/scores", auth.ViewLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
 			x, err := s.Library.ScoresOf(r.Context(), "shows", r.PathValue("id"))
 			return map[string]any{"scores": x}, err
+		}},
+		{"GET", "/api/shows/{id}/episodes/{season}/{episode}", auth.ViewLibrary, func(_ http.ResponseWriter, r *request) (any, error) {
+			season, err1 := strconv.Atoi(r.PathValue("season"))
+			episode, err2 := strconv.Atoi(r.PathValue("episode"))
+			if err1 != nil || err2 != nil || season < 0 || episode < 1 {
+				return nil, errBadRequest
+			}
+			return s.Library.Episode(r.Context(), r.PathValue("id"), season, episode)
 		}},
 		{"GET", "/api/describe/{kind}/{tmdb}", auth.CreateRequests, func(_ http.ResponseWriter, r *request) (any, error) {
 			kind := map[string]string{"movies": "movie", "shows": "show"}[r.PathValue("kind")]
@@ -457,9 +470,13 @@ func (s *Server) routes() []route {
 		{"GET", "/api/app-backups", auth.ManageIntegrations, func(_ http.ResponseWriter, r *request) (any, error) { return s.Copies.State(r.Context()) }},
 		{"PUT", "/api/app-backups", auth.ManageIntegrations, func(_ http.ResponseWriter, r *request) (any, error) {
 			b, err := read[struct {
+				proof
 				Password string `json:"password"`
 			}](r)
 			if err != nil {
+				return nil, err
+			}
+			if err := s.proven(r, b.proof); err != nil {
 				return nil, err
 			}
 			return done{true}, s.Copies.Password(r.Context(), r.user.Username, b.Password)
@@ -478,14 +495,21 @@ func (s *Server) routes() []route {
 			return done{true}, s.Copies.Make(r.Context(), r.user.Username, r.PathValue("id"))
 		}},
 		{"GET", "/api/app-backups/files", auth.ManageIntegrations, func(_ http.ResponseWriter, r *request) (any, error) { return s.Copies.Files(r.Context()) }},
+		{"POST", "/api/app-backups/files/{place}/{name}", auth.ManageIntegrations, s.allowDownload},
 		{"GET", "/api/app-backups/files/{place}/{name}", auth.ManageIntegrations, s.download},
 		{"POST", "/api/app-backups/upload", auth.ManageIntegrations, s.upload},
 		{"POST", "/api/app-backups/restore", auth.ManageIntegrations, func(_ http.ResponseWriter, r *request) (any, error) {
-			b, err := read[appbackup.Pick](r)
+			b, err := read[struct {
+				proof
+				appbackup.Pick
+			}](r)
 			if err != nil {
 				return nil, err
 			}
-			return done{true}, s.Copies.Restore(r.Context(), r.user.Username, b)
+			if err := s.proven(r, b.proof); err != nil {
+				return nil, err
+			}
+			return done{true}, s.Copies.Restore(r.Context(), r.user.Username, b.Pick)
 		}},
 		// Before there's an admin, whoever sets Cachearr up can bring back a backup instead.
 		{"POST", "/api/setup/upload", public, s.fresh(s.upload)},
@@ -678,7 +702,7 @@ func (s *Server) routes() []route {
 			for _, w := range f.Words {
 				total += len(w.Actions)
 			}
-			if len(f.Words) > 20 || total > 5000 {
+			if len(f.Words) > 20 || total > 5000 || slices.ContainsFunc(f.Words, func(w events.Word) bool { return len(w.Text) > searchMost }) {
 				return nil, errBadRequest
 			}
 			return events.Find(r.Context(), s.DB, f, 50)
@@ -740,6 +764,10 @@ var errBadRequest = errors.New("The request couldn't be read.")
 func (s *Server) serve(rt route) http.HandlerFunc {
 	return func(w http.ResponseWriter, hr *http.Request) {
 		r := &request{Request: hr}
+		if len(hr.URL.Query().Get("q")) > searchMost {
+			s.fail(w, r, errBadRequest)
+			return
+		}
 		if c, err := hr.Cookie(cookie); err == nil {
 			r.token = c.Value
 		}
@@ -837,6 +865,10 @@ func (s *Server) fresh(do handler) handler {
 		} else if !need {
 			return nil, auth.ErrSetupDone
 		}
+		// Whoever can read the log or run a command on the server is who's setting it up.
+		if err := s.Auth.CheckSetup(s.SetupCode, r.Header.Get("X-Setup-Code"), s.guesser(r.Request)); err != nil {
+			return nil, err
+		}
 		return do(w, r)
 	}
 }
@@ -847,6 +879,9 @@ func (s *Server) upload(w http.ResponseWriter, r *request) (any, error) {
 
 func (s *Server) download(w http.ResponseWriter, r *request) (any, error) {
 	name := r.PathValue("name")
+	if !s.tickets.use(r.URL.Query().Get("ticket"), r.user.ID+"/"+r.PathValue("place")+"/"+name) {
+		return nil, &library.Stop{Message: "Choose Download again. That link worked only once."}
+	}
 	f, err := s.Copies.Open(r.Context(), r.PathValue("place"), name)
 	if err != nil {
 		return nil, err
@@ -1013,8 +1048,8 @@ func (s *Server) setDefaults(_ http.ResponseWriter, r *request) (any, error) {
 	return a, tx.Commit()
 }
 
-func setCookie(w http.ResponseWriter, r *http.Request, token string, age int) {
-	http.SetCookie(w, &http.Cookie{Name: cookie, Value: token, Path: "/", MaxAge: age, HttpOnly: true, SameSite: http.SameSiteLaxMode,
+func setCookie(w http.ResponseWriter, r *http.Request, name, value string, age int) {
+	http.SetCookie(w, &http.Cookie{Name: name, Value: value, Path: "/", MaxAge: age, HttpOnly: true, SameSite: http.SameSiteLaxMode,
 		Secure: r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https"})
 }
 
@@ -1029,14 +1064,19 @@ type signInInput struct {
 }
 
 func (s *Server) start(w http.ResponseWriter, r *request, c signInInput) (any, error) {
-	token, u, err := s.Auth.SignIn(r.Context(), c.Username, c.Password, c.Code, s.visitor(r.Request))
+	known := ""
+	if k, err := r.Cookie(knownCookie); err == nil {
+		known = k.Value
+	}
+	token, u, err := s.Auth.SignIn(r.Context(), c.Username, c.Password, c.Code, s.guesser(r.Request), known)
 	if errors.Is(err, auth.ErrNeedsCode) {
 		return map[string]bool{"needsCode": true}, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	setCookie(w, r.Request, token, 365*24*3600) // the server decides when a session really ends
+	setCookie(w, r.Request, cookie, token, 365*24*3600) // the server decides when a session really ends
+	setCookie(w, r.Request, knownCookie, s.Auth.Remember(u.ID), 365*24*3600)
 	return u, nil
 }
 
@@ -1047,6 +1087,9 @@ func (s *Server) setup(w http.ResponseWriter, r *request) (any, error) {
 	}
 	if _, err := s.Auth.Setup(r.Context(), c.Username, c.Password); err != nil {
 		return nil, err
+	}
+	if s.SetupDone != nil {
+		s.SetupDone()
 	}
 	if err := s.saveWizard(r.Context(), progress{Step: "debrid"}); err != nil {
 		return nil, err
@@ -1094,7 +1137,7 @@ func (s *Server) signOut(w http.ResponseWriter, r *request) (any, error) {
 	if err := s.Auth.SignOut(r.Context(), r.token); err != nil {
 		return nil, err
 	}
-	setCookie(w, r.Request, "", -1)
+	setCookie(w, r.Request, cookie, "", -1)
 	return done{true}, nil
 }
 
@@ -1120,7 +1163,7 @@ func (s *Server) changePassword(_ http.ResponseWriter, r *request) (any, error) 
 	if err != nil {
 		return nil, err
 	}
-	return done{true}, s.Auth.ChangePassword(r.Context(), r.user, r.token, s.visitor(r.Request), b.Current, b.Next)
+	return done{true}, s.Auth.ChangePassword(r.Context(), r.user, r.token, s.guesser(r.Request), b.Current, b.Next)
 }
 
 type proof struct {
@@ -1128,12 +1171,16 @@ type proof struct {
 	Code    string `json:"code"`    // authenticator code or recovery key
 }
 
+func (s *Server) proven(r *request, p proof) error {
+	return s.Auth.Prove(r.Context(), r.user, s.guesser(r.Request), p.Current, p.Code)
+}
+
 func (s *Server) startTwoFactor(_ http.ResponseWriter, r *request) (any, error) {
 	p, err := read[proof](r)
 	if err != nil {
 		return nil, err
 	}
-	return s.Auth.StartTwoFactor(r.Context(), r.user, s.visitor(r.Request), p.Current)
+	return s.Auth.StartTwoFactor(r.Context(), r.user, s.guesser(r.Request), p.Current)
 }
 
 func (s *Server) confirmTwoFactor(_ http.ResponseWriter, r *request) (any, error) {
@@ -1150,7 +1197,7 @@ func (s *Server) renewKeys(_ http.ResponseWriter, r *request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	keys, err := s.Auth.RenewRecoveryKeys(r.Context(), r.user, s.visitor(r.Request), p.Current, p.Code)
+	keys, err := s.Auth.RenewRecoveryKeys(r.Context(), r.user, s.guesser(r.Request), p.Current, p.Code)
 	return map[string][]string{"keys": keys}, err
 }
 
@@ -1159,7 +1206,7 @@ func (s *Server) stopTwoFactor(_ http.ResponseWriter, r *request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return done{true}, s.Auth.StopTwoFactor(r.Context(), r.user, s.visitor(r.Request), p.Current, p.Code)
+	return done{true}, s.Auth.StopTwoFactor(r.Context(), r.user, s.guesser(r.Request), p.Current, p.Code)
 }
 
 func (s *Server) createUser(_ http.ResponseWriter, r *request) (any, error) {

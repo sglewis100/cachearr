@@ -57,6 +57,23 @@ func TestSavedKeyIsNotSentToANewAddress(t *testing.T) {
 	}
 }
 
+// Some addresses are secret themselves, as a webhook's can be.
+func TestSavedKeyIsNotSentToANewSecretAddress(t *testing.T) {
+	s, _ := setup(t)
+	s.reg.Register(adapter.Definition{Kind: adapter.Indexer, Type: "hook", Name: "Hook",
+		Fields: []adapter.Field{{Key: "url", Label: "Address", Type: adapter.Secret, Address: true, Required: true}, {Key: "key", Label: "Key", Type: adapter.Secret}},
+		New:    func(v adapter.Values) (adapter.Service, error) { return stub{v, nil}, nil }})
+	i, err := s.Save(t.Context(), "a", "", Input{Type: "hook", Values: adapter.Values{"url": "http://one", "key": "k"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for to, want := range map[string]string{"http://one": "http://one k", "http://evil": "http://evil "} {
+		if h, err := s.Test(t.Context(), i.ID, Input{Values: adapter.Values{"url": to}}); err != nil || h.Message != want {
+			t.Errorf("%s: %q %v, want %q", to, h.Message, err, want)
+		}
+	}
+}
+
 func TestLateResultIsDropped(t *testing.T) {
 	s, hook := setup(t)
 	i, _ := s.Save(t.Context(), "a", "", Input{Type: "stub", Values: adapter.Values{"url": "http://one", "key": "k"}})

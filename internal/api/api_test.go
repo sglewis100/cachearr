@@ -83,7 +83,7 @@ func newApp(t *testing.T) *app {
 	s := &Server{Notify: notify.New(d, box, reg, conn, users, hub, log), Requests: requests.New(d, lib, hub), DB: d, Auth: users, Registry: reg, Hub: hub, Arr: arr.New(d, box, lib, hub, log, func(ctx context.Context) (bool, error) {
 		list, err := conn.Ready(ctx, adapter.Subtitles)
 		return len(list) > 0, err
-	}), Log: log, Version: "test",
+	}), Log: log, Version: "test", SetupCode: "ABCD-EFGH",
 		Integrations: conn, Library: lib, Imports: imports.New(d, conn, lib, hub, log), Copies: appbackup.New(d, box, conn, hub, log, t.TempDir(), "test"),
 		Web: fstest.MapFS{"index.html": {Data: []byte("<html>app")}, "assets/a-1.js": {Data: []byte("js")}}}
 	a := &app{t: t, db: d, s: s, w: w, svc: svc.URL, log: buf, srv: httptest.NewServer(s.Handler())}
@@ -110,6 +110,9 @@ func (b *browser) do(method, path string, body any, headers ...string) (int, str
 		r = bytes.NewReader(x)
 	}
 	req, _ := http.NewRequest(method, b.a.srv.URL+path, r)
+	if strings.HasPrefix(path, "/api/setup") {
+		req.Header.Set("X-Setup-Code", "abcd efgh") // as someone may type it
+	}
 	for i := 0; i+1 < len(headers); i += 2 {
 		req.Header.Set(headers[i], headers[i+1])
 	}
@@ -350,7 +353,7 @@ func TestGuessingIsSlowed(t *testing.T) {
 		b.want(401, "POST", "/api/session", o{"username": "boss", "password": "guess guess"})
 	}
 	b.want(429, "POST", "/api/session", o{"username": "boss", "password": pw})
-	b.want(401, "POST", "/api/session", o{"username": "nobody", "password": pw}) // others aren't blocked yet
+	b.want(429, "POST", "/api/session", o{"username": "nobody", "password": pw}) // the address waits too
 }
 
 // Behind a trusted proxy, one visitor's guesses don't slow down the others. Nobody else is believed about
@@ -359,15 +362,17 @@ func TestGuessingBehindAProxy(t *testing.T) {
 	a := newApp(t)
 	admin := a.admin()
 	b := a.browser()
+	who := "nobody"
 	try := func(want int, password, from string) {
 		t.Helper()
-		if code, text := b.do("POST", "/api/session", o{"username": "boss", "password": password}, "X-Forwarded-For", from); code != want {
+		if code, text := b.do("POST", "/api/session", o{"username": who, "password": password}, "X-Forwarded-For", from); code != want {
 			t.Fatalf("%s from %q: %d, want %d: %s", password, from, code, want, text)
 		}
 	}
 	for n := range 5 { // a new claim each time, but it's the same address
 		try(401, "guess guess", fmt.Sprintf("203.0.113.%d", n))
 	}
+	who = "boss"
 	try(429, pw, "203.0.113.77")
 	if v := admin.want(200, "PUT", "/api/settings/proxies", o{"proxies": []string{" 127.0.0.1 ", "::1", "127.0.0.1"}}); len(v["proxies"].([]any)) != 2 || v["you"] != "127.0.0.1" {
 		t.Error(v)
@@ -377,7 +382,13 @@ func TestGuessingBehindAProxy(t *testing.T) {
 		try(401, "guess guess", "198.51.100.9, 203.0.113.5") // only the last was written by the proxy
 	}
 	try(429, pw, "198.51.100.200, 203.0.113.5")
-	try(200, pw, "203.0.113.6")
+	try(429, pw, "203.0.113.6") // guesses at one account count together, wherever they come from
+	if code, text := b.do("POST", "/api/session", o{"username": "someone", "password": pw}, "X-Forwarded-For", "203.0.113.6"); code != 401 {
+		t.Error("other accounts and addresses go on:", code, text)
+	}
+	if code, text := admin.do("POST", "/api/session", o{"username": "boss", "password": pw}, "X-Forwarded-For", "203.0.113.6"); code != 200 {
+		t.Error("a browser that was here before isn't kept waiting by strangers:", code, text)
+	}
 	for _, bad := range []string{"0.0.0.0/0", "300.1.1.1", "http://swag", "a b"} {
 		admin.want(422, "PUT", "/api/settings/proxies", o{"proxies": []string{bad}})
 	}

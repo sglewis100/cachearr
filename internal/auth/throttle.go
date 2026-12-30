@@ -1,18 +1,32 @@
 package auth
 
 import (
+	"net/netip"
 	"sync"
 	"time"
 )
 
+const (
+	passwordWindow = time.Hour      // how long a wrong password counts
+	codeWindow     = 24 * time.Hour // longer for two-step codes, which have only six digits
+	mostTries      = 10000          // kept in memory at once
+)
+
 type tries struct {
-	count int
-	until time.Time
-	last  time.Time
+	at     []time.Time // the latest ones, oldest first
+	until  time.Time
+	window time.Duration
 }
 
-// throttle slows repeated sign-in failures: once the free tries are used, each further
-// failure doubles the wait, up to 15 minutes.
+func (e *tries) expire(now time.Time) {
+	n := 0
+	for n < len(e.at) && now.Sub(e.at[n]) > e.window {
+		n++
+	}
+	e.at = e.at[n:]
+}
+
+// throttle slows down guessing. Each try counts for a while, and the more there are, the longer the wait.
 type throttle struct {
 	mu  sync.Mutex
 	m   map[string]*tries
@@ -22,8 +36,38 @@ type throttle struct {
 func newThrottle() *throttle { return &throttle{m: map[string]*tries{}, now: time.Now} }
 
 type limit struct {
-	key  string
-	free int
+	key  string // empty if it isn't counted
+	free int    // tries before the first wait
+	code bool
+}
+
+// wait is how long to pause after n tries.
+func (l limit) wait(n int) time.Duration {
+	over := n - l.free
+	switch {
+	case over < 0:
+		return 0
+	case l.code:
+		return min(30*time.Second<<min(over, 6), 15*time.Minute)
+	case over < 5:
+		return 30 * time.Second
+	case over < 15:
+		return time.Minute
+	}
+	return 5 * time.Minute
+}
+
+// network is what counts as one visitor. One person can have a whole IPv6 network, so that counts as one.
+func network(ip string) string {
+	a, err := netip.ParseAddr(ip)
+	if err != nil || a.Unmap().Is4() {
+		return ip
+	}
+	p, err := a.WithZone("").Prefix(64)
+	if err != nil {
+		return ip
+	}
+	return p.String()
 }
 
 // begin counts a try before the password is checked, so parallel guesses can't slip through.
@@ -32,31 +76,60 @@ func (t *throttle) begin(ls ...limit) time.Duration {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	now := t.now()
-	if len(t.m) > 10000 {
-		for k, v := range t.m {
-			if now.Sub(v.last) > time.Hour {
-				delete(t.m, k)
-			}
-		}
-	}
 	for _, l := range ls {
-		if e := t.m[l.key]; e != nil && now.Before(e.until) {
+		if e := t.m[l.key]; l.key != "" && e != nil && now.Before(e.until) {
 			return e.until.Sub(now)
 		}
 	}
 	for _, l := range ls {
+		if l.key == "" {
+			continue
+		}
 		e := t.m[l.key]
-		if e == nil || now.Sub(e.last) > time.Hour {
-			e = &tries{}
+		if e == nil {
+			t.room(now)
+			e = &tries{window: passwordWindow}
+			if l.code {
+				e.window = codeWindow
+			}
 			t.m[l.key] = e
 		}
-		e.count++
-		e.last = now
-		if over := e.count - l.free; over >= 0 {
-			e.until = now.Add(min(30*time.Second<<min(over, 6), 15*time.Minute))
+		e.expire(now)
+		if e.at = append(e.at, now); len(e.at) > 50 {
+			e.at = e.at[1:]
 		}
+		e.until = now.Add(l.wait(len(e.at)))
 	}
 	return 0
+}
+
+// room keeps the list from growing without end. If it's full of recent tries, the oldest makes way.
+func (t *throttle) room(now time.Time) {
+	if len(t.m) < mostTries {
+		return
+	}
+	oldest, at := "", now
+	for k, e := range t.m {
+		if e.expire(now); len(e.at) == 0 {
+			delete(t.m, k)
+		} else if last := e.at[len(e.at)-1]; oldest == "" || last.Before(at) {
+			oldest, at = k, last
+		}
+	}
+	if len(t.m) >= mostTries {
+		delete(t.m, oldest)
+	}
+}
+
+// forget drops everything counted under these keys.
+func (t *throttle) forget(which func(key string) bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for k := range t.m {
+		if which(k) {
+			delete(t.m, k)
+		}
+	}
 }
 
 // succeeded forgets failures for the account, and takes back this try from the address.
@@ -77,8 +150,8 @@ func (t *throttle) refund(keys ...string) {
 
 func (t *throttle) takeBack(keys []string) {
 	for _, k := range keys {
-		if e := t.m[k]; e != nil {
-			e.count--
+		if e := t.m[k]; e != nil && len(e.at) > 0 {
+			e.at = e.at[:len(e.at)-1]
 			e.until = time.Time{}
 		}
 	}

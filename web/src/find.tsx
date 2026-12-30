@@ -94,7 +94,7 @@ function List({ kind, season, rows, busy, pending, failed, problem, onLook }: { 
   return (
     <div className="found-releases">
       <div className="release-bar">
-        <Input label="Search these results" type="search" value={f.text} onChange={set("text")} />
+        <Input label="Search these results" type="search" most={250} value={f.text} onChange={set("text")} />
         <Choice label="Sort" value={f.order} onChange={set("order")} options={[{ value: "", label: "Best first" }, { value: "size", label: "Largest first" }, { value: "small", label: "Smallest first" }, { value: "new", label: "Newest first" }, { value: "name", label: "Name" }]} />
         <Choice label="Show" value={f.state} onChange={set("state")} options={[{ value: "", label: "Everything" }, { value: "cached", label: "Cached" }, { value: "untried", label: "Not tried yet" }, { value: "uncached", label: "Not cached" }]} />
         <Choice label="Type" value={f.type} onChange={set("type")} options={[{ value: "", label: "Any type" }, { value: "torrent", label: "Torrent only" }, { value: "usenet", label: "Usenet only" }]} />

@@ -41,6 +41,18 @@ func TestEverydayForApps(t *testing.T) {
 	id := admin.want(200, "POST", "/api/shows", o{"tmdbId": 777, "profile": "best4k", "get": "none"})["id"].(string)
 	must(ai, "title_details", o{"kind": "show", "tmdb_id": 777}, id)
 
+	must(ai, "episode_details", o{"id": id, "season": 1, "episode": 1}, `"directors":["Dee Rector"]`)
+	if x := must(ai, "episode_details", o{"id": id, "season": 1, "episode": 1}, `"writers":["Wry Ter"]`); !strings.Contains(x, `"role":"The Visitor"`) || !strings.Contains(x, `"tmdb_score_of_10":7.5`) {
+		t.Error(x)
+	}
+	if x, bad := ai.tool("episode_details", o{"id": id, "season": 1, "episode": 99}); !bad {
+		t.Error("there's no such episode:", x)
+	}
+	if x, bad := ai.tool("file_details", o{"kind": "show", "id": id, "season": 1, "episode": 1}); !bad {
+		t.Error("there's no file yet:", x)
+	}
+	must(ai, "get_title", o{"kind": "show", "id": id}, `"cast"`)
+
 	x := must(ai, "find_in_mounts", o{"query": "open show pack"}, pack)
 	x = must(ai, "check_folder", o{"kind": "show", "id": id, "folder": pack}, `"seems_to_be":"S01E02"`)
 	code := between(x, `"check":"`, `"`)

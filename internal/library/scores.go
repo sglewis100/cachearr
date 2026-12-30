@@ -85,3 +85,40 @@ func (s *Service) ScoresOf(ctx context.Context, kind, id string) (*adapter.Score
 	}
 	return s.Scores(ctx, m.Info.IMDB)
 }
+
+// EpisodeDetails is an episode's description, people and scores.
+type EpisodeDetails struct {
+	Season   int                  `json:"season"`
+	Number   int                  `json:"number"`
+	Title    string               `json:"title"`
+	Overview string               `json:"overview"`
+	Aired    string               `json:"aired"`
+	Runtime  int                  `json:"runtime"`
+	More     *adapter.EpisodeMore `json:"more"`
+	Scores   *adapter.Scores      `json:"scores"`
+}
+
+// Episode looks up the rest about an episode when someone asks for it. None of it is kept, except scores.
+func (s *Service) Episode(ctx context.Context, id string, season, number int) (*EpisodeDetails, error) {
+	x, err := s.show(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	d := &EpisodeDetails{Season: season, Number: number}
+	err = s.db.QueryRowContext(ctx, "SELECT title,overview,aired,runtime FROM episodes WHERE show_id=? AND season=? AND number=?", id, season, number).Scan(&d.Title, &d.Overview, &d.Aired, &d.Runtime)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, &Stop{"That show has no such episode."}
+	}
+	if err != nil {
+		return nil, err
+	}
+	meta, err := s.metadata(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if d.More, err = meta.Episode(ctx, x.Info.TMDB, season, number); err != nil || d.More == nil {
+		return d, err
+	}
+	d.Scores, err = s.Scores(ctx, d.More.IMDB)
+	return d, err
+}

@@ -44,13 +44,13 @@ export function Problem({ children }: { children: ReactNode }) {
 
 // With a name and no value, the browser keeps what's typed and the form reads it when it's sent. Passwords and codes
 // work this way, because password managers fill several boxes at once, and redrawing one would empty the others.
-type InputProps = { label: string; name?: string; value?: string; start?: string; onChange?: (v: string) => void; type?: string; error?: string; help?: ReactNode; autoComplete?: string; placeholder?: string; autoFocus?: boolean };
-export function Input({ label, name, value, start, onChange, type = "text", error, help, autoComplete = "off", placeholder, autoFocus }: InputProps) {
+type InputProps = { most?: number; label: string; name?: string; value?: string; start?: string; onChange?: (v: string) => void; type?: string; error?: string; help?: ReactNode; autoComplete?: string; placeholder?: string; autoFocus?: boolean };
+export function Input({ label, name, value, start, onChange, type = "text", error, help, autoComplete = "off", placeholder, autoFocus, most = type === "search" ? 100 : undefined }: InputProps) {
   const own = useId(), id = name ?? own;
   return (
     <div className="field">
       <label htmlFor={id}>{label}</label>
-      <input id={id} name={name} type={type} value={value} defaultValue={start} onChange={onChange && ((e) => onChange(e.target.value))} autoComplete={autoComplete} placeholder={placeholder} autoFocus={autoFocus}
+      <input id={id} name={name} type={type} value={value} defaultValue={start} onChange={onChange && ((e) => onChange(e.target.value))} autoComplete={autoComplete} placeholder={placeholder} autoFocus={autoFocus} maxLength={most}
         aria-invalid={!!error} aria-describedby={error || help ? id + "d" : undefined} spellCheck={false} />
       {(error || help) && <div id={id + "d"}>{error && <p className="problem">{error}</p>}{help && <p className="help">{help}</p>}</div>}
     </div>

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError, message, useApi } from "./api";
+import { ProofFields, unproven } from "./proof";
 import { SaveLine, useUnsaved } from "./unsaved";
 import { Choice, Dialog, Input, moment, Problem, useAction } from "./ui";
 
@@ -83,15 +84,15 @@ function Schedule({ place, zone, onClose, onSaved }: { place: Place; zone: strin
 }
 
 function Password({ has, reload }: { has: boolean; reload: () => Promise<unknown> }) {
-  const [password, setPassword] = useState(""), [again, setAgain] = useState("");
+  const [password, setPassword] = useState(""), [again, setAgain] = useState(""), [proof, setProof] = useState(unproven);
   const [changing, setChanging] = useState(false), [saved, setSaved] = useState(false), [mismatch, setMismatch] = useState("");
   const act = useAction();
   const dirty = password !== "" || again !== "";
-  const clear = () => { setPassword(""); setAgain(""); setMismatch(""); setChanging(false); };
+  const clear = () => { setProof(unproven); setPassword(""); setAgain(""); setMismatch(""); setChanging(false); };
   const save = () => {
     setMismatch("");
     if (password !== again) { setMismatch("The passwords don't match."); return Promise.resolve(false); }
-    return act.run(async () => { await api("PUT", "/api/app-backups", { password }); clear(); setSaved(true); await reload(); });
+    return act.run(async () => { await api("PUT", "/api/app-backups", { password, ...proof }); clear(); setSaved(true); await reload(); });
   };
   useUnsaved(dirty, save);
   return (
@@ -104,6 +105,7 @@ function Password({ has, reload }: { has: boolean; reload: () => Promise<unknown
         <div className="note warning"><strong>Don't lose this password.</strong><p>Without it nobody can open the backups, not even you. Keep a copy somewhere outside Cachearr, such as in a password manager.{has && " Backups you already have still need the old password, so keep that one too."}</p></div>
         <Input label={has ? "New password" : "Password"} type="password" autoComplete="new-password" value={password} onChange={setPassword} error={act.fields.password} help="At least 10 characters. It isn't anyone's sign-in password, and all places share it." />
         <Input label="Password again" type="password" autoComplete="new-password" value={again} onChange={setAgain} error={mismatch} />
+        <ProofFields value={proof} onChange={setProof} fields={act.fields} />
         {act.error && <Problem>{act.error}</Problem>}
         <SaveLine dirty={dirty} saved={saved} busy={act.busy} />
         {has && <div><button type="button" onClick={clear}>Keep the current password</button></div>}
@@ -116,9 +118,10 @@ type Source = { place: string; name: string; at: number };
 
 function Browse({ onClose }: { onClose: () => void }) {
   const { data, error } = useApi<Shelf[]>("/api/app-backups/files", "appbackup");
-  const [id, setID] = useState(""), [picked, setPicked] = useState<Source>(), [file, setFile] = useState(false);
+  const [id, setID] = useState(""), [picked, setPicked] = useState<Source>(), [file, setFile] = useState(false), [taking, setTaking] = useState<Source>();
   const shelf = data?.find((s) => s.id === id) ?? data?.[0];
   if (picked || file) return <Restore source={picked} upload="/api/app-backups/upload" send="/api/app-backups/restore" onClose={onClose} />;
+  if (taking) return <Download source={taking} onClose={() => setTaking(undefined)} />;
   return (
     <Dialog title="Choose a Backup" wide onClose={onClose}>
       <div className="import-dialog">
@@ -131,7 +134,7 @@ function Browse({ onClose }: { onClose: () => void }) {
           <li key={f.name}>
             <div><strong>{moment(f.at)}</strong><p className="muted">{mb(f.size)}{!f.mine && ", made by another Cachearr"}</p></div>
             <div className="buttons">
-              <a className="button" href={`/api/app-backups/files/${shelf.id}/${f.name}`} download aria-label={`Download the backup of ${moment(f.at)}`}>Download</a>
+              <button aria-label={`Download the backup of ${moment(f.at)}`} onClick={() => setTaking({ place: shelf.id, name: f.name, at: f.at })}>Download</button>
               <button aria-label={`Restore the backup of ${moment(f.at)}`} onClick={() => setPicked({ place: shelf.id, name: f.name, at: f.at })}>Restore</button>
             </div>
           </li>
@@ -141,6 +144,30 @@ function Browse({ onClose }: { onClose: () => void }) {
     </Dialog>
   );
 }
+
+function Download({ source, onClose }: { source: Source; onClose: () => void }) {
+  const [proof, setProof] = useState(unproven);
+  const act = useAction();
+  const path = `/api/app-backups/files/${source.place}/${source.name}`;
+  return (
+    <Dialog title={`Download the backup of ${moment(source.at)}?`} onClose={onClose}>
+      <form noValidate onSubmit={act.submit(async () => {
+        const { ticket } = await api<{ ticket: string }>("POST", path, proof);
+        const a = document.createElement("a"); a.href = `${path}?ticket=${ticket}`; a.download = source.name; a.click();
+        onClose();
+      })}>
+        <p>It holds your saved keys and everyone's accounts, encrypted with the backup password.</p>
+        <ProofFields value={proof} onChange={setProof} fields={act.fields} autoFocus />
+        {act.error && !Object.keys(act.fields).length && <Problem>{act.error}</Problem>}
+        <div className="buttons"><button type="submit" className="primary" disabled={act.busy || !proof.current}>{act.busy ? "Checking…" : "Download"}</button><button type="button" onClick={onClose}>Back</button></div>
+      </form>
+    </Dialog>
+  );
+}
+
+// A new Cachearr shows this code only to people who can use its server.
+export const SetupCode = (p: { name?: string; value?: string; onChange?: (v: string) => void; error?: string; autoFocus?: boolean }) =>
+  <Input label="Setup code" most={20} {...p} help="The setup script shows it. You can also see it in the container's log, or run this on the server: docker exec cachearr cachearr setup-code" />;
 
 // Cachearr is away for a moment while it starts again. It's back when nobody is signed in.
 async function back() {
@@ -155,20 +182,22 @@ async function back() {
 export function Restore({ source, upload, send, fresh, onClose }: { source?: Source; upload: string; send: string; fresh?: boolean; onClose: () => void }) {
   const [file, setFile] = useState<File>(), [about, setAbout] = useState<{ at: number; version: string }>();
   const [password, setPassword] = useState(""), [doing, setDoing] = useState(""), [problem, setProblem] = useState("");
+  const [proof, setProof] = useState(unproven), [code, setCode] = useState("");
   const sent = useRef<File>(undefined);
   useEffect(() => { setAbout(undefined); }, [file]);
   const run = async () => {
     setProblem("");
+    const door: Record<string, string> = fresh ? { "X-Setup-Code": code.replace(/[^\x21-\x7e]/g, "") } : {};
     try {
       if (!source && file && sent.current !== file) {
         setDoing("Sending the file.");
-        const r = await fetch(upload, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file }).catch(() => { throw new ApiError("Couldn't send the file. Check that Cachearr is running.", 0); });
+        const r = await fetch(upload, { method: "POST", headers: { ...door, "Content-Type": "application/octet-stream" }, body: file }).catch(() => { throw new ApiError("Couldn't send the file. Check that Cachearr is running.", 0); });
         const x = await r.json().catch(() => null);
         if (!r.ok) throw new Error(x?.error ?? "Couldn't send the file.");
         sent.current = file; setAbout(x);
       }
       setDoing("Checking the backup.");
-      await api("POST", send, source ? { place: source.place, name: source.name, password } : { password });
+      await api("POST", send, { ...(source && { place: source.place, name: source.name }), password, ...(!fresh && proof) }, undefined, door);
       setDoing("Restoring. Cachearr is starting again, and you'll need to sign in.");
       await back();
     } catch (e) { setProblem(message(e)); setDoing(""); }
@@ -178,11 +207,13 @@ export function Restore({ source, upload, send, fresh, onClose }: { source?: Sou
     <Dialog title={when ? `Restore the backup of ${moment(when)}?` : "Restore a Backup"} onClose={() => { if (!doing) onClose(); }}>
       <form onSubmit={(e) => { e.preventDefault(); void run(); }}>
         {!fresh && <p>Everything changed since then is undone, including users, settings and titles you added or removed. Everyone has to sign in again. The data you have now stays in Cachearr's data folder, in case you want it back.</p>}
+        {fresh && <SetupCode value={code} onChange={setCode} autoFocus />}
         {!source && <div className="field"><label htmlFor="backup-file">Backup file</label><input id="backup-file" type="file" accept=".cachearr" disabled={!!doing} onChange={(e) => setFile(e.target.files?.[0])} /></div>}
         <Input label="Backup password" type="password" value={password} onChange={setPassword} help="The one this backup was made with." autoFocus={!!source} />
+        {!fresh && <ProofFields value={proof} onChange={setProof} />}
         <div role="status">{doing && <p><span className="spinner" aria-hidden="true" />{doing}</p>}</div>
         {problem && <Problem>{problem}</Problem>}
-        <div className="buttons"><button type="submit" className={fresh ? "primary" : "danger"} disabled={!!doing || !password || !source && !file}>Restore</button><button type="button" disabled={!!doing} onClick={onClose}>Cancel</button></div>
+        <div className="buttons"><button type="submit" className={fresh ? "primary" : "danger"} disabled={!!doing || !password || !(fresh ? code : proof.current) || !source && !file}>Restore</button><button type="button" disabled={!!doing} onClick={onClose}>Cancel</button></div>
       </form>
     </Dialog>
   );

@@ -31,12 +31,46 @@ var everyday = []*tool{
 			if err := c.call(c.r.Context(), "GET", fmt.Sprintf("/api/describe/%ss/%d", a.text("kind"), a.number("tmdb_id")), nil, &d); err != nil {
 				return nil, err
 			}
-			x := pick(inner(d, "info"), "title", "year", "tmdbId:tmdb_id", "imdbId:imdb_id", "overview", "genres", "rating", "runtime:minutes", "directors", "creators", "networks", "cinema", "digital", "physical", "first:first_aired", "stage", "aliases:other_titles")
+			x := about(inner(d, "info"))
 			if d["id"] != "" {
 				x["library_id"] = d["id"]
 			}
-			if s := inner(d, "scores"); s != nil {
-				x["scores"] = pick(s, "imdb", "votes:imdb_votes", "critics:rotten_tomatoes_percent")
+			addScores(x, inner(d, "scores"))
+			return x, nil
+		}},
+	{"episode_details", "Look at an episode", "Everything about one episode: plot, director, writers, guest cast and scores. get_title has the show's regular cast.", []string{"GET /api/shows/{id}/episodes/{season}/{episode}"},
+		[]arg{aShow, must1(aSeason), must1(anEp)}, false,
+		func(c *caller, a args) (any, error) {
+			var d map[string]any
+			if err := c.call(c.r.Context(), "GET", fmt.Sprintf("/api/shows/%s/episodes/%d/%d", url.PathEscape(a.text("id")), a.number("season"), a.number("episode")), nil, &d); err != nil {
+				return nil, err
+			}
+			x, more := pick(d, "season", "number", "title", "overview", "aired", "runtime:minutes"), inner(d, "more")
+			for k, v := range pick(more, "directors", "writers", "imdbId:imdb_id", "score:tmdb_score_of_10", "votes:tmdb_votes") {
+				x[k] = v
+			}
+			x["guest_cast"] = firstOf(listOf(more, "guests"), 20, aPerson)
+			addScores(x, inner(d, "scores"))
+			return x, nil
+		}},
+	{"file_details", "Look inside a file", "The picture, audio tracks and subtitles in a movie's or episode's file. It's read from the mount, so it can take a few seconds.", []string{"GET /api/movies/{id}/preview", "GET /api/shows/{id}/preview"},
+		[]arg{aKind, anID, aSeason, anEp}, false,
+		func(c *caller, a args) (any, error) {
+			path := a.path() + "/preview"
+			if a.text("kind") == "show" {
+				path += fmt.Sprintf("?season=%d&episode=%d", a.number("season"), a.number("episode"))
+			}
+			var d map[string]any
+			if err := c.call(c.r.Context(), "GET", path, nil, &d); err != nil {
+				return nil, err
+			}
+			x := pick(d, "title:release", "width", "height", "codec", "range:hdr")
+			if n, ok := d["seconds"].(float64); ok {
+				x["minutes"] = int(n/60 + 0.5)
+			}
+			for _, k := range []string{"audio", "subtitles"} {
+				l := listOf(d, k)
+				x[k] = firstOf(l, len(l), func(t map[string]any) any { return pick(t, "language", "title", "codec", "channels") })
 			}
 			return x, nil
 		}},

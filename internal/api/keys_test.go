@@ -119,7 +119,7 @@ func TestGuideIsRight(t *testing.T) {
 			}
 			q = append(q, p.Name+"="+v)
 		}
-		path := strings.NewReplacer("{id}", "nope", "{kind}", "movies", "{tmdb}", "1").Replace(x.Path)
+		path := strings.NewReplacer("{id}", "nope", "{kind}", "movies", "{tmdb}", "1", "{season}", "1", "{episode}", "1").Replace(x.Path)
 		if len(q) > 0 {
 			path += "?" + strings.Join(q, "&")
 		}

@@ -45,7 +45,7 @@ export function Finder({ me, go }: { me: User; go: (p: string) => void }) {
   const choose = (n: Item) => { setText(""); setOpen(false); box.current?.blur(); go(n.path); };
   return (
     <div className="finder" role="search">
-      <input ref={box} type="search" aria-label="Search titles" placeholder="Search titles" value={text} autoComplete="off" autoCapitalize="none" spellCheck={false}
+      <input ref={box} type="search" maxLength={100} aria-label="Search titles" placeholder="Search titles" value={text} autoComplete="off" autoCapitalize="none" spellCheck={false}
         role="combobox" aria-autocomplete="list" aria-expanded={shown} aria-controls={id} aria-activedescendant={shown && items[at] ? `${id}${at}` : undefined}
         onFocus={() => { void load(); setOpen(true); }} onBlur={() => setOpen(false)} onChange={(e) => { setText(e.target.value); setAt(0); setOpen(true); }}
         onKeyDown={(e) => {

@@ -91,7 +91,7 @@ It asks one question at a time. **Not sure? Press Enter.** That picks the usual 
 
 ### 3. Open Cachearr
 
-When the script asks **Start it now**, press Enter. It then shows Cachearr's address, such as `http://192.168.1.50:8484`. Open it in a browser and create your account **right away**, because the first person to open the page becomes the admin.
+When the script asks **Start it now**, press Enter. It then shows Cachearr's address, such as `http://192.168.1.50:8484`, and a **setup code**. Open the address in a browser, enter the code and create your account. The code makes sure that only you can become the admin.
 
 ### 4. Follow the setup wizard
 

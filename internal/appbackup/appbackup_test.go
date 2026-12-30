@@ -303,7 +303,7 @@ func TestRestore(t *testing.T) {
 	if _, err := users.Setup(t.Context(), "sam", "sams own password"); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := users.SignIn(t.Context(), "sam", "sams own password", "", "::1"); err != nil {
+	if _, _, err := users.SignIn(t.Context(), "sam", "sams own password", "", "::1", ""); err != nil {
 		t.Fatal(err)
 	}
 	id := h.place(h.dir)

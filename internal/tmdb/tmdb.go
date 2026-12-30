@@ -175,6 +175,9 @@ func (m movie) convert() adapter.Movie {
 	if len(o.Writers) == 0 {
 		o.Writers = m.crew("Writer")
 	}
+	if len(o.Writers) == 0 {
+		o.Writers = m.crew("Writer")
+	}
 	for n, p := range m.Credits.Cast { // TMDB lists the leads first
 		if n == 15 {
 			break

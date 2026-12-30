@@ -809,7 +809,9 @@ need() {
   title "Start it"
   say "While Cachearr's image is private, sign in to GitHub first: docker login ghcr.io"
   say "   cd $dir && docker compose up -d"
-  say "Then open http://$host:$CACHEARR_PORT in a browser and create the admin account right away. The setup wizard takes it from there."
+  say "Then get your setup code:"
+  say "   docker exec $me cachearr setup-code"
+  say "Open http://$host:$CACHEARR_PORT in a browser, enter the code and create the admin account. The setup wizard takes it from there."
   if [ "$host" = your-server ]; then say "In place of your-server, use this server's name or IP address."; fi
 
   if [ -n "$pages" ]; then
@@ -848,7 +850,22 @@ if ! has_new torbox_mount && ! { has_new plex && [ -z "$claim" ]; }; then
   if yes_no "Start it now" y; then
     if (cd "$dir" && docker compose up -d); then
       say
-      say "${g}It's running.$n Open http://$host:$CACHEARR_PORT in a browser and create the admin account. If the page doesn't open yet, wait a few seconds and reload it."
+      code=
+      for _ in $(seq 30); do # it can take a moment to start
+        code=$(docker exec "$me" cachearr setup-code 2>/dev/null </dev/null) && break
+        code=
+        sleep 1
+      done
+      say "${g}It's running.$n Open http://$host:$CACHEARR_PORT in a browser. If the page doesn't open yet, wait a few seconds and reload it."
+      if [ -n "$code" ]; then
+        say "Enter this setup code there and create the admin account:"
+        say
+        say "   $b$code$n"
+        say
+        say "To see the code again: docker exec $me cachearr setup-code"
+      else
+        say "It may ask for a setup code. To see it: docker exec $me cachearr setup-code"
+      fi
     else
       say
       say "${y}It didn't start.$n Your answers are saved, so there's no need to run this script again."

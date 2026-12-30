@@ -12,7 +12,7 @@ Whichever you use:
 
 ## Tell Cachearr about your proxy
 
-Cachearr slows down repeated wrong passwords, by account and by address. Behind a proxy, everyone seems to have the proxy's address, so someone guessing passwords can briefly slow down sign-in for others. To count by each visitor's own address:
+Cachearr slows down repeated wrong passwords, by account and by address. Behind a proxy, everyone seems to have the proxy's address, so someone guessing passwords can briefly slow down sign-in for others. People at home, who normally never wait, are slowed down too, because Cachearr can't tell where they are. To count by each visitor's own address:
 
 1. Open Cachearr through your proxy and go to **Settings**, then **Users**.
 2. Under **Reverse Proxy**, enter your proxy's container name, such as `swag`, and save. If Cachearr noticed the proxy, there's a button that fills it in.

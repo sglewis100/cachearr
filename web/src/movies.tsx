@@ -268,7 +268,7 @@ export function Releases<R extends Result & { covers?: string }>({ results, usin
   return (
     <div className="found-releases">
       <div className="release-bar">
-        <Input label="Search these results" type="search" value={f.text} onChange={set("text")} />
+        <Input label="Search these results" type="search" most={250} value={f.text} onChange={set("text")} />
         <Choice label="Provider" value={f.provider} onChange={set("provider")} options={[{ value: "", label: "All providers" }, ...from.map((x) => ({ value: x, label: x }))]} />
         <Choice label="Show" value={f.state} onChange={set("state")} options={[{ value: "good", label: "Suitable" }, { value: "cached", label: "Cached" }, { value: "untried", label: "Not tried yet" }, { value: "uncached", label: "Not cached" }, { value: "rejected", label: "Turned down" }, { value: "all", label: "Everything" }]} />
         <Choice label="Quality" value={f.quality} onChange={set("quality")} options={[{ value: "", label: "Any quality" }, { value: "4k", label: "4K" }, { value: "1080p", label: "1080p" }, { value: "720p", label: "720p" }, { value: "other", label: "Other" }]} />

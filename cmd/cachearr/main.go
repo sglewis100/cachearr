@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -81,13 +82,26 @@ func main() {
 		case "version":
 			fmt.Println(version)
 			return
+		case "setup-code":
+			b, err := os.ReadFile(filepath.Join(env("CACHEARR_DATA", "/data"), setupFile))
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "Cachearr doesn't need a setup code: it has an admin already, or hasn't started yet.")
+				os.Exit(1)
+			}
+			fmt.Println(strings.TrimSpace(string(b)))
+			return
+		case "unlock":
+			if len(os.Args) == 3 {
+				os.Exit(account(os.Args[2], (*auth.Service).Unlock, "%s can try to sign in again now.\n"))
+			}
+			fallthrough
 		case "reset-two-factor":
 			if len(os.Args) == 3 {
-				os.Exit(resetTwoFactor(os.Args[2]))
+				os.Exit(account(os.Args[2], (*auth.Service).ResetTwoFactor, "Two-step sign-in is off for %s. Their password still works.\n"))
 			}
 			fallthrough
 		default:
-			fmt.Fprintln(os.Stderr, "usage: cachearr [healthcheck | version | reset-two-factor <username>]")
+			fmt.Fprintln(os.Stderr, "usage: cachearr [healthcheck | version | setup-code | unlock <username> | reset-two-factor <username>]")
 			os.Exit(2)
 		}
 	}
@@ -107,8 +121,32 @@ func main() {
 	}
 }
 
-// resetTwoFactor is the way back in when the only admin has lost their device and recovery keys.
-func resetTwoFactor(username string) int {
+const setupFile = "setup.code"
+
+// setupCode is what someone has to enter to create the first admin, so a stranger who finds the page can't.
+// It stays the same until there is one.
+func setupCode(ctx context.Context, users *auth.Service, data string) (string, error) {
+	path := filepath.Join(data, setupFile)
+	need, err := users.SetupRequired(ctx)
+	if err != nil {
+		return "", err
+	}
+	if !need {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		return "", nil
+	}
+	if b, err := os.ReadFile(path); err == nil && len(strings.TrimSpace(string(b))) == 9 {
+		return strings.TrimSpace(string(b)), nil
+	}
+	t := rand.Text()
+	code := t[:4] + "-" + t[4:8]
+	return code, os.WriteFile(path, []byte(code+"\n"), 0o600)
+}
+
+// account changes something about a user from the command line, for people who can't sign in.
+func account(username string, do func(*auth.Service, context.Context, string) error, said string) int {
 	path := filepath.Join(env("CACHEARR_DATA", "/data"), "cachearr.db")
 	if _, err := os.Stat(path); err != nil {
 		fmt.Fprintln(os.Stderr, "no Cachearr database at", path)
@@ -118,13 +156,13 @@ func resetTwoFactor(username string) int {
 	d, err := db.Open(ctx, path)
 	if err == nil {
 		defer d.Close()
-		err = auth.New(d, nil).ResetTwoFactor(ctx, username)
+		err = do(auth.New(d, nil), ctx, username)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	fmt.Println("Two-step sign-in is off for", username+". Their password still works.")
+	fmt.Printf(said, username)
 	return 0
 }
 
@@ -229,12 +267,16 @@ func run(ctx context.Context, log *slog.Logger, addr, data string) (again bool, 
 	queue.Every(time.Hour, jobs.Job{Type: "previews", Key: "previews"})
 	queue.Every(6*time.Hour, jobs.Job{Type: "maintenance", Key: "maintenance"})
 
+	code, err := setupCode(ctx, users, data)
+	if err != nil {
+		return false, fmt.Errorf("setup code: %w", err)
+	}
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return false, err
 	}
 	server := &http.Server{ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, BaseContext: func(net.Listener) context.Context { return ctx },
-		Handler: (&api.Server{DB: d, Auth: users, Integrations: services, Library: movies, Requests: requests.New(d, movies, hub), Notify: news, Imports: incoming, Copies: copies, Registry: reg, Hub: hub, Arr: imitation, Log: log, Web: web.Files(), Version: version}).Handler()}
+		Handler: (&api.Server{DB: d, Auth: users, Integrations: services, Library: movies, Requests: requests.New(d, movies, hub), Notify: news, Imports: incoming, Copies: copies, Registry: reg, Hub: hub, Arr: imitation, Log: log, Web: web.Files(), Version: version, SetupCode: code, SetupDone: func() { os.Remove(filepath.Join(data, setupFile)) }}).Handler()}
 	brought := make(chan struct{})
 	go func() { defer close(brought); incoming.Run(ctx) }()
 	copied := make(chan struct{})
@@ -246,6 +288,9 @@ func run(ctx context.Context, log *slog.Logger, addr, data string) (again bool, 
 	served := make(chan error, 1)
 	go func() { err := server.Serve(ln); cancel(); served <- err }()
 	log.Info("Cachearr is ready", "address", ln.Addr().String(), "version", version)
+	if code != "" {
+		log.Info("open Cachearr in a browser and enter this setup code to create the admin", "code", code)
+	}
 	<-ctx.Done()
 	log.Info("stopping")
 	grace, done := context.WithTimeout(context.Background(), 10*time.Second)

@@ -125,7 +125,13 @@ docker compose up -d
 
 The first start downloads a few programs, so it can take some minutes. At the end, each one says `Started`.
 
-Now open Cachearr in a browser. The script shows the address, such as `http://192.168.1.50:8484`. **Create the admin account right away.** Until then, anyone who can reach the page can create it.
+Now open Cachearr in a browser. The script shows the address, such as `http://192.168.1.50:8484`. It asks for a **setup code**, so that nobody else who finds the page can become the admin. This shows the code:
+
+```bash
+docker exec cachearr cachearr setup-code
+```
+
+It's also in the container's log. Enter it and create the admin account. After that, the code is gone and never needed again.
 
 ## 5. Follow the setup wizard
 

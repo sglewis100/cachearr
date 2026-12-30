@@ -66,7 +66,7 @@ function UserForm({ user, self, roles, onClose, onSaved }: { user?: User; self: 
   return (
     <Dialog title={user ? `Edit ${user.username}` : "Add a User"} onClose={onClose}>
       <form noValidate onSubmit={act.submit(save)}>
-        {!user && <Input label="Username" value={username} onChange={setUsername} error={act.fields.username} autoFocus />}
+        {!user && <Input label="Username" most={50} value={username} onChange={setUsername} error={act.fields.username} autoFocus />}
         <Input label="Name" value={name} onChange={setName} error={act.fields.name} help="Optional. Shown with the username in the activity log." />
         <Input label="Email address" type="email" value={email} onChange={setEmail} error={act.fields.email} help="Optional. For notifications about their requests." />
         {!self && <Input label={user ? "New password" : "Password"} type="password" autoComplete="new-password" value={password} onChange={setPassword} error={act.fields.password}

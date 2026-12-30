@@ -5,7 +5,7 @@ import { MySkins } from "./skineditor";
 import { skins, type Appearance, type Colors, type Custom, type Mode } from "./skins";
 import { TwoFactor } from "./twofactor";
 import { MyNotices, MyPage } from "./notices";
-import { Restore } from "./appbackups";
+import { Restore, SetupCode } from "./appbackups";
 import { usePending } from "./requests";
 import { can, date, gb, SetupNote } from "./movies";
 import { code, type Listed } from "./shows";
@@ -21,8 +21,8 @@ export function Entry({ setup, onDone }: { setup: boolean; onDone: (u: User) => 
   const [mismatch, setMismatch] = useState("");
   const [needsCode, setNeedsCode] = useState(false), [restoring, setRestoring] = useState(false);
   const act = useAction();
-  const send = async (body: { username: string; password: string; code?: string }) => {
-    const r = await api<User & { needsCode?: boolean }>("POST", setup ? "/api/setup" : "/api/session", body);
+  const send = async (body: { username: string; password: string; code?: string }, setupCode = "") => {
+    const r = await api<User & { needsCode?: boolean }>("POST", setup ? "/api/setup" : "/api/session", body, undefined, setup ? { "X-Setup-Code": setupCode } : undefined);
     if (r.needsCode) { setWho(body); setNeedsCode(true); } else onDone(r);
   };
   if (needsCode)
@@ -48,12 +48,13 @@ export function Entry({ setup, onDone }: { setup: boolean; onDone: (u: User) => 
         const username = String(d.get("username")), password = String(d.get("password"));
         setMismatch("");
         if (setup && password !== d.get("password-again")) return setMismatch("The passwords don't match.");
-        await send({ username, password });
+        await send({ username, password }, String(d.get("setup-code") ?? "").replace(/[^\x21-\x7e]/g, ""));
       })}>
-        <Input label="Username" name="username" start={who.username} autoComplete="username" error={act.fields.username} autoFocus />
+        {setup && <SetupCode name="setup-code" error={act.fields.setupCode} autoFocus />}
+        <Input label="Username" name="username" most={setup ? 50 : 64} start={who.username} autoComplete="username" error={act.fields.username} autoFocus={!setup} />
         <Input label="Password" name="password" type="password" autoComplete={setup ? "new-password" : "current-password"} error={act.fields.password} help={setup ? "At least 10 characters." : undefined} />
         {setup && <Input label="Password again" name="password-again" type="password" autoComplete="new-password" error={mismatch} />}
-        {act.error && <Problem>{act.error}</Problem>}
+        {act.error && !act.fields.setupCode && <Problem>{act.error}</Problem>}
         <button type="submit" className="primary" disabled={act.busy}>{setup ? "Create account" : "Sign in"}</button>
         {setup && <button type="button" aria-haspopup="dialog" onClick={() => setRestoring(true)}>Restore a backup instead</button>}
       </form>
