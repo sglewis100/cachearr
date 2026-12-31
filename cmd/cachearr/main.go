@@ -50,6 +50,7 @@ import (
 	"cachearr/internal/secret"
 	"cachearr/internal/servarr"
 	"cachearr/internal/silo"
+	"cachearr/internal/sportarr"
 	"cachearr/internal/storage"
 	"cachearr/internal/tmdb"
 	"cachearr/internal/trackers"
@@ -284,6 +285,7 @@ func run(ctx context.Context, log *slog.Logger, addr, data string) (again bool, 
 		return false, fmt.Errorf("notification services: %w", err)
 	}
 	movies.Times = tvmaze.New(fakes["tvmaze"]).Times
+	movies.Sportarr = sportarr.New(fakes["sportarr"])
 	queue.Changed = func() { hub.Publish("tasks") }
 	queue.Handle("maintenance", func(ctx context.Context, _ json.RawMessage) error {
 		movies.Clips.Tidy()

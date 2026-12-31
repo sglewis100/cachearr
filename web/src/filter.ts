@@ -85,6 +85,14 @@ export function asked(query: string): Filter | undefined {
   return some ? f : undefined;
 }
 
+// The status chosen in the library. Movies, TV shows and sports share it until the browser tab is closed.
+export function keptStatus(text: string | null, known: string[]) {
+  try { const s = (JSON.parse(text ?? "{}") as Partial<Filter>).status ?? ""; return known.includes(s) ? s : ""; } catch { return ""; }
+}
+export function withStatus(text: string | null, status: string) {
+  try { return JSON.stringify({ ...none, ...JSON.parse(text ?? "{}"), status }); } catch { return JSON.stringify({ ...none, status }); }
+}
+
 // Searching the requests people made.
 export type Asked = { kind: string; tmdbId: number; title: string; year: number; username: string; name: string; mine?: boolean; status: string; state: string };
 export const anyRequest = { text: "", who: "", state: "" };

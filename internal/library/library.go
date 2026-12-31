@@ -28,6 +28,7 @@ import (
 	"cachearr/internal/preview"
 	"cachearr/internal/release"
 	"cachearr/internal/remote"
+	"cachearr/internal/sportarr"
 	"cachearr/internal/tvmaze"
 )
 
@@ -57,6 +58,8 @@ type Settings struct {
 	Shows     string `json:"shows"` // the folder for TV shows
 	Profile   string `json:"profile"`
 	Available string `json:"available"` // when to start looking: cinema, digital or physical
+	SportsOn  bool   `json:"sportsOn"`
+	Sports    string `json:"sports"` // the folder for sports, "" while they're off
 }
 
 type Service struct {
@@ -101,6 +104,13 @@ type Service struct {
 	Pause     time.Duration                                                 // before reading a file again that failed
 	scoresAt  time.Time                                                     // when scores may be asked for again after a failure, guarded by mu
 	proven    map[string]time.Time                                          // files that Check folder read a moment ago, guarded by mu
+
+	Sportarr    *sportarr.Client // sports schedules
+	UsualSports string
+	reading     sync.Mutex // held while schedules are read
+	sorting     sync.Mutex // held while a league's events are sorted
+	catalogued  sync.Mutex // held while the names of all leagues are read
+	linking     sync.Mutex // held while an episode number is picked for an event
 }
 
 // work is the one thing being done to a movie. Removing the movie cancels it.
@@ -111,7 +121,7 @@ type work struct {
 }
 
 func New(db *sql.DB, conn *integrations.Service, q *jobs.Queue, hub *live.Hub, log *slog.Logger, art string) *Service {
-	s := &Service{db: db, conn: conn, queue: q, hub: hub, log: log, art: art, Now: time.Now, Usual: DefaultFolder, UsualShows: DefaultShows, Wait: 2 * time.Minute, Pause: 5 * time.Second, Fresh: 4 * time.Second, Clips: preview.New(filepath.Join(filepath.Dir(art), "preview")), busy: map[string]*work{}, whole: map[string]bool{}, looks: map[string]Look{}, early: map[string]*ahead{}, learned: map[string]*release.Series{}, related: map[int]lists{}, proven: map[string]time.Time{}}
+	s := &Service{db: db, conn: conn, queue: q, hub: hub, log: log, art: art, Now: time.Now, Usual: DefaultFolder, UsualShows: DefaultShows, UsualSports: DefaultSports, Wait: 2 * time.Minute, Pause: 5 * time.Second, Fresh: 4 * time.Second, Clips: preview.New(filepath.Join(filepath.Dir(art), "preview")), busy: map[string]*work{}, whole: map[string]bool{}, looks: map[string]Look{}, early: map[string]*ahead{}, learned: map[string]*release.Series{}, related: map[int]lists{}, proven: map[string]time.Time{}}
 	s.Probe = s.Clips.Look
 	q.Handle(jobSearch, func(ctx context.Context, p json.RawMessage) error {
 		var a request
@@ -125,6 +135,7 @@ func New(db *sql.DB, conn *integrations.Service, q *jobs.Queue, hub *live.Hub, l
 		return err
 	})
 	s.handleShows()
+	s.handleSports(q)
 	q.Handle(jobDue, func(ctx context.Context, _ json.RawMessage) error { return s.due(ctx) })
 	q.Handle(jobRefresh, func(ctx context.Context, _ json.RawMessage) error {
 		if err := s.tidyNZBs(ctx); err != nil {
@@ -225,6 +236,9 @@ func (s *Service) savedSettings(ctx context.Context) (Settings, error) {
 	if c.Shows == "" {
 		c.Shows = usual(s.UsualShows)
 	}
+	if c.SportsOn && c.Sports == "" {
+		c.Sports = usual(s.UsualSports)
+	}
 	return c, nil
 }
 
@@ -242,14 +256,14 @@ func usual(dir string) string {
 
 func (s *Service) SaveSettings(ctx context.Context, actor string, c Settings) (Settings, error) {
 	bad := integrations.FieldErrors{}
-	c.Folder, c.Shows = strings.TrimSpace(c.Folder), strings.TrimSpace(c.Shows)
+	c.Folder, c.Shows, c.Sports = strings.TrimSpace(c.Folder), strings.TrimSpace(c.Shows), strings.TrimSpace(c.Sports)
 	folder := func(key string, dir *string) {
 		if !filepath.IsAbs(*dir) || strings.ContainsFunc(*dir, func(r rune) bool { return r < 32 }) {
 			bad[key] = "Enter a full path, starting with /."
 			return
 		}
 		*dir = filepath.Clean(*dir)
-		if key == "shows" && filepath.Dir(*dir) == filepath.Dir(c.Folder) { // right beside the movies
+		if key != "folder" && filepath.Dir(*dir) == filepath.Dir(c.Folder) { // right beside the movies
 			usual(*dir)
 		}
 		if msg := s.usable(ctx, *dir); msg != "" {
@@ -265,6 +279,26 @@ func (s *Service) SaveSettings(ctx context.Context, actor string, c Settings) (S
 		folder("shows", &c.Shows)
 		if a, b := c.Folder+"/", c.Shows+"/"; bad["shows"] == "" && (strings.HasPrefix(a, b) || strings.HasPrefix(b, a)) {
 			bad["shows"] = "Movies and shows need separate folders, neither inside the other."
+		}
+	}
+	if c.SportsOn && c.Sports == "" {
+		bad["sports"] = "Enter a folder."
+	} else if c.SportsOn {
+		folder("sports", &c.Sports)
+		for _, other := range []string{c.Folder, c.Shows} {
+			if a, b := other+"/", c.Sports+"/"; other != "" && bad["sports"] == "" && (strings.HasPrefix(a, b) || strings.HasPrefix(b, a)) {
+				bad["sports"] = "Sports need a folder of their own, not inside another one."
+			}
+		}
+		if old, err := s.savedSettings(ctx); err != nil {
+			return c, err
+		} else if old.Sports != "" && old.Sports != c.Sports && bad["sports"] == "" {
+			var n int
+			if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM sport_files").Scan(&n); err != nil {
+				return c, err
+			} else if n > 0 {
+				bad["sports"] = "Cachearr already keeps events in " + old.Sports + ". Remove those before choosing another folder."
+			}
 		}
 	}
 	if _, ok, err := s.findProfile(ctx, c.Profile); err != nil {
@@ -302,6 +336,8 @@ func (s *Service) SaveSettings(ctx context.Context, actor string, c Settings) (S
 	}
 	s.hub.Publish(Topic)
 	s.hub.Publish(ShowTopic)
+	s.hub.Publish(SportTopic)
+	s.hub.Publish(integrations.Topic) // every page that depends on these settings, such as the Sports tab
 	return c, errors.Join(s.queue.Add(ctx, jobs.Job{Type: jobDue, Key: jobDue}), s.queue.Add(ctx, jobs.Job{Type: jobShowDue, Key: jobShowDue}))
 }
 
@@ -356,24 +392,33 @@ func missing(c Settings, got map[adapter.Kind]int, served bool) string {
 
 // Missing says what an admin still has to set up, or "" when everything is ready.
 func (s *Service) Missing(ctx context.Context) (string, error) {
-	return s.lacking(ctx, false)
+	return s.lacking(ctx, "movies")
 }
 
 // MissingShows is the same for TV shows.
 func (s *Service) MissingShows(ctx context.Context) (string, error) {
-	return s.lacking(ctx, true)
+	return s.lacking(ctx, "shows")
 }
 
-func (s *Service) lacking(ctx context.Context, shows bool) (string, error) {
+// MissingSports is the same for sports, which need no TMDB.
+func (s *Service) MissingSports(ctx context.Context) (string, error) {
+	return s.lacking(ctx, "sports")
+}
+
+func (s *Service) lacking(ctx context.Context, what string) (string, error) {
 	c, err := s.Settings(ctx)
 	if err != nil {
 		return "", err
 	}
-	if shows {
-		if c.Shows == "" {
+	switch what {
+	case "shows":
+		if c.Folder = c.Shows; c.Shows == "" {
 			return "Choose a shows folder in Settings.", nil
 		}
-		c.Folder = c.Shows
+	case "sports":
+		if c.Folder = c.Sports; c.Sports == "" {
+			return "Choose a sports folder in Settings.", nil
+		}
 	}
 	got, served, off := map[adapter.Kind]int{}, false, false
 	var mounts tools
@@ -397,6 +442,9 @@ func (s *Service) lacking(ctx context.Context, shows bool) (string, error) {
 			served = served || k == adapter.Debrid && (mounts.mountFor(r.Type) != nil || mounts.usenetFor(&r) != nil)
 			off = off || k == adapter.Debrid && mounts.usenetOn(r.Type) != nil
 		}
+	}
+	if what == "sports" {
+		got[adapter.Metadata] = 1
 	}
 	msg := missing(c, got, served)
 	if msg != "" && missing(c, got, true) == "" && off {

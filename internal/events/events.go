@@ -81,7 +81,7 @@ const columns = `id,at,actor,action,subject,detail,part,
 	COALESCE(NULLIF(subject_name,''),(SELECT name FROM users WHERE action LIKE 'user.%' AND username=subject AND created_at<=at),'') AS whom,
 	COALESCE((SELECT id FROM users WHERE actor<>'` + System + `' AND username=actor AND created_at<=at),'') AS actor_id,
 	COALESCE((SELECT id FROM users WHERE action LIKE 'user.%' AND username=subject AND created_at<=at),'') AS subject_id,
-	COALESCE((SELECT 'movies/'||id FROM movies WHERE id=ref),(SELECT 'shows/'||id FROM shows WHERE id=ref),
+	COALESCE((SELECT 'movies/'||id FROM movies WHERE id=ref),(SELECT 'shows/'||id FROM shows WHERE id=ref),(SELECT 'sports/events/'||id FROM sport_events WHERE id=ref),
 		(SELECT 'movies/'||m.id FROM requests r JOIN movies m ON m.id=r.title_id WHERE r.id=ref),
 		(SELECT 'shows/'||s.id FROM requests r JOIN shows s ON s.id=r.title_id WHERE r.id=ref),
 		CASE WHEN action LIKE 'integration.%' THEN ` + servicePage + ` END,'') AS title`

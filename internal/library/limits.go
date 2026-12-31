@@ -39,7 +39,7 @@ func (s *Service) allowance(ctx context.Context, d *integrations.Ready) (*allowa
 	if a.used, err = s.used(ctx, d.Type); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, "SELECT hash FROM copies WHERE service_id=?1 UNION SELECT hash FROM episode_copies WHERE service_id=?1 UNION SELECT hash FROM backups WHERE service_id=?1", d.ID)
+	rows, err := s.db.QueryContext(ctx, "SELECT hash FROM copies WHERE service_id=?1 UNION SELECT hash FROM episode_copies WHERE service_id=?1 UNION SELECT hash FROM backups WHERE service_id=?1 UNION SELECT hash FROM sport_files WHERE service_id=?1", d.ID)
 	if err != nil {
 		return nil, err
 	}

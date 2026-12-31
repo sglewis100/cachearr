@@ -167,8 +167,10 @@ func (s *Service) Sync(ctx context.Context) error {
 			}
 		}
 		jobs.Trouble(ctx, strings.Join(all, " "), "/settings/services/media-servers")
-	case found == 0 && sent == 0 && waiting == 0:
+	case found == 0 && sent == 0 && waiting == 0 && len(links) == 0:
 		jobs.Quiet(ctx)
+	case found == 0 && sent == 0 && waiting == 0: // or an older result would look like this run's
+		jobs.Say(ctx, "Nothing new")
 	default:
 		text := fmt.Sprintf("%d new, %d sent to trackers", found, sent)
 		if waiting > 0 {

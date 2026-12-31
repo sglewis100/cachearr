@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { anyManaged, anyNews, asked, findManaged, findNews, type Managed, anyRelease, apply, extras, none, type Entry, has, inOrder, pick, providers, anyRequest, findRequests, justMe, waitingTitles } from "./filter";
+import { anyManaged, anyNews, asked, findManaged, findNews, type Managed, anyRelease, apply, extras, none, type Entry, has, inOrder, pick, providers, anyRequest, findRequests, justMe, waitingTitles, keptStatus, withStatus } from "./filter";
 
 const entry = (title: string, x: Partial<Entry> = {}): Entry => ({ id: title, title, names: [], year: 2000, minutes: 100, genres: [], rating: "", votes: 0, status: "missing", added: 0, addedBy: "sam", ...x });
 const file = { service: "TorBox", resolution: 2160, hdr: true, size: 54e9, score: 95, manual: false };
@@ -111,4 +111,12 @@ test("finds titles from Sonarr and Radarr", () => {
   expect([ids({ monitored: "no" }), ids({ resolution: "4k" }), ids({ resolution: "lower" }), ids({ tag: "kids" }), ids({ genre: "Drama" })]).toEqual([[3], [2], [1], [2], [1]]);
   expect([ids({ from: "2005" }), ids({ to: "2005" }), ids({ text: "zebra 2000" })]).toEqual([[2], [1], [1]]);
   expect(ids({ sort: "newest" })).toEqual([2, 1, 3]);
+});
+
+test("sports share the status of movies and shows", () => {
+  const saved = JSON.stringify({ ...none, status: "missing", genres: ["Drama"] });
+  expect(keptStatus(saved, ["ready", "missing"])).toBe("missing");
+  expect(keptStatus(withStatus(saved, "better"), ["ready", "missing"])).toBe("");
+  expect(JSON.parse(withStatus(saved, "ready"))).toMatchObject({ status: "ready", genres: ["Drama"] });
+  expect([keptStatus(null, ["ready"]), keptStatus("{", ["ready"]), JSON.parse(withStatus(null, "ready")).status]).toEqual(["", "", "ready"]);
 });

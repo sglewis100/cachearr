@@ -1,0 +1,620 @@
+[
+{
+"name": "Olympics.2024.Swimming.Highlights",
+"sport": "Swimming",
+"highlights": true,
+"stages": "Stage not named",
+"who": ""
+},
+{
+"name": "Paris.Olympics.2024.Tonight.at.the.Games.Day.15.1080p.HDTV.H264-DARKSPORT",
+"sport": "Daily highlights",
+"highlights": true,
+"stages": "Day 15",
+"who": ""
+},
+{
+"name": "Paris.Olympics.2024.BBC.Live.Coverage.Day.5.Highlights",
+"sport": "Daily highlights",
+"highlights": true,
+"stages": "Day 5",
+"who": ""
+},
+{
+"name": "Tokyo.Olympics.2020.2021.08.04.Womens.Skateboarding.Park.Final.Highlights.720p.HDTV.x264-DARKSPORT",
+"sport": "Skateboarding",
+"highlights": true,
+"stages": "Final",
+"who": "Women"
+},
+{
+"name": "Olympic Games Paris 2024 - Opening Ceremony 2160p 4K (samenvatting 40min)",
+"sport": "Opening and closing ceremonies",
+"highlights": true,
+"stages": "Stage not named",
+"who": ""
+},
+{
+"name": "Milano.Cortina.Winter.Olympics.2026.BBC.Live.Coverage.Day.16.Part.01.720p.HEVC.x265-MeGusta",
+"sport": "Whole-day coverage",
+"highlights": false,
+"stages": "Day 16, part 1",
+"who": ""
+},
+{
+"name": "Paris.Olympics.2024.RTE.Live.Coverage.2024.08.10.Day.17.Part.03.1080p.RTE.WEB-DL.AAC2.0.H.264-BTN",
+"sport": "Whole-day coverage",
+"highlights": false,
+"stages": "Day 17, part 3",
+"who": ""
+},
+{
+"name": "Olympics.2024.Day.5.NBC.Primetime.1080p",
+"sport": "Whole-day coverage",
+"highlights": false,
+"stages": "Day 5",
+"who": ""
+},
+{
+"name": "Olympics.2024.Paris.Table.Tennis.Mens.Singles.Final.1080p.WEB.h264-GRP",
+"sport": "Table tennis",
+"highlights": false,
+"stages": "Final",
+"who": "Men"
+},
+{
+"name": "Paris 2024 Olympics Wrestling Greco-Roman 60kg Finals 1080p",
+"sport": "Wrestling",
+"highlights": false,
+"stages": "Final",
+"who": ""
+},
+{
+"name": "2024.Summer.Olympics.Track.Cycling.Womens.Keirin.Final.720p",
+"sport": "Track cycling",
+"highlights": false,
+"stages": "Final",
+"who": "Women"
+},
+{
+"name": "Olympics 2024 Cycling Mens Road Race 2160p",
+"sport": "Road cycling",
+"highlights": false,
+"stages": "Stage not named",
+"who": "Men"
+},
+{
+"name": "Olympics.2024.Cycling.Womens.Individual.Time.Trial.1080p",
+"sport": "Road cycling",
+"highlights": false,
+"stages": "Stage not named",
+"who": "Women"
+},
+{
+"name": "Olympic.Games.Paris.2024.Swimming.Mens.200m.Butterfly.Final",
+"sport": "Swimming",
+"highlights": false,
+"stages": "Final",
+"who": "Men"
+},
+{
+"name": "Olympic.Games.Paris.2024.Athletics.Mens.100m.Final.1080p",
+"sport": "Athletics (track and field)",
+"highlights": false,
+"stages": "Final",
+"who": "Men"
+},
+{
+"name": "Olympics.2024.Mountain.Bike.Womens.Cross.Country",
+"sport": "Mountain bike",
+"highlights": false,
+"stages": "Stage not named",
+"who": "Women"
+},
+{
+"name": "Olympics 2028 Flag Football Mens Final",
+"sport": "Flag football",
+"highlights": false,
+"stages": "Final",
+"who": "Men"
+},
+{
+"name": "LA28.Squash.Womens.Gold.Medal.Match",
+"sport": "Squash",
+"highlights": false,
+"stages": "Final",
+"who": "Women"
+},
+{
+"name": "Olympics.2028.Cricket.T20.Mens.Final",
+"sport": "Cricket (T20)",
+"highlights": false,
+"stages": "Final",
+"who": "Men"
+},
+{
+"name": "Olympics.2028.Lacrosse.Mens.Semi.Final",
+"sport": "Lacrosse (sixes)",
+"highlights": false,
+"stages": "Semifinal",
+"who": "Men"
+},
+{
+"name": "Olympics.2028.Rowing.Beach.Sprints.Finals",
+"sport": "Coastal rowing (beach sprints)",
+"highlights": false,
+"stages": "Final",
+"who": ""
+},
+{
+"name": "Olympics.2024.Football.Mens.Final.France.vs.Spain",
+"sport": "Soccer",
+"highlights": false,
+"stages": "Final",
+"who": "Men"
+},
+{
+"name": "Olympics.2024.Beach.Volleyball.Womens.Final",
+"sport": "Beach volleyball",
+"highlights": false,
+"stages": "Final",
+"who": "Women"
+},
+{
+"name": "Olympics 2024 3x3 Basketball Mens Final",
+"sport": "3x3 basketball",
+"highlights": false,
+"stages": "Final",
+"who": "Men"
+},
+{
+"name": "Olympics 2024 Mens Basketball Gold Medal Game France vs USA",
+"sport": "Basketball",
+"highlights": false,
+"stages": "Final",
+"who": "Men"
+},
+{
+"name": "Winter.Olympics.2026.Ice.Hockey.Mens.Final.Canada.vs.USA.1080p",
+"sport": "Ice hockey",
+"highlights": false,
+"stages": "Final",
+"who": "Men"
+},
+{
+"name": "Winter.Olympics.2026.Short.Track.Speed.Skating.Womens.500m.Finals",
+"sport": "Short track speed skating",
+"highlights": false,
+"stages": "Final",
+"who": "Women"
+},
+{
+"name": "Milano.Cortina.2026.Snowboard.Slopestyle.Final",
+"sport": "Snowboarding",
+"highlights": false,
+"stages": "Final",
+"who": ""
+},
+{
+"name": "Winter Olympics 2026 Mens Giant Slalom Run 2",
+"sport": "Alpine skiing",
+"highlights": false,
+"stages": "Stage not named",
+"who": "Men"
+},
+{
+"name": "Winter.Olympics.2030.Freeride.Womens.Ski",
+"sport": "Freeride",
+"highlights": false,
+"stages": "Stage not named",
+"who": "Women"
+},
+{
+"name": "Winter.Olympics.2026.Cross-Country.Skiing.Mens.50km",
+"sport": "Cross-country skiing",
+"highlights": false,
+"stages": "Stage not named",
+"who": "Men"
+},
+{
+"name": "Olympics.2024.Opening.Ceremony.2160p",
+"sport": "Opening and closing ceremonies",
+"highlights": false,
+"stages": "Stage not named",
+"who": ""
+},
+{
+"name": "Olympics.2024.Canoe.Slalom.Mens.Kayak.Cross.Final",
+"sport": "Canoe slalom",
+"highlights": false,
+"stages": "Final",
+"who": "Men"
+},
+{
+"name": "Olympics.2024.Gymnastics.Womens.Vault.Final",
+"sport": "Artistic gymnastics",
+"highlights": false,
+"stages": "Final",
+"who": "Women"
+},
+{
+"name": "Olympics.2024.Rhythmic.Gymnastics.Final",
+"sport": "Rhythmic gymnastics",
+"highlights": false,
+"stages": "Final",
+"who": ""
+},
+{
+"name": "Olympics.2024.Marathon.Swimming.Womens.10km",
+"sport": "Open water swimming",
+"highlights": false,
+"stages": "Stage not named",
+"who": "Women"
+},
+{
+"name": "Olympics.2024.Athletics.Womens.Marathon",
+"sport": "Athletics (track and field)",
+"highlights": false,
+"stages": "Stage not named",
+"who": "Women"
+},
+{
+"name": "Olympics.2024.Womens.Pole.Vault.Final",
+"sport": "Athletics (track and field)",
+"highlights": false,
+"stages": "Final",
+"who": "Women"
+},
+{
+"name": "Olympics.2024.BMX.Freestyle.Park.Mens.Final",
+"sport": "BMX freestyle",
+"highlights": false,
+"stages": "Final",
+"who": "Men"
+},
+{
+"name": "Olympics.2024.BMX.Racing.Finals",
+"sport": "BMX racing",
+"highlights": false,
+"stages": "Final",
+"who": ""
+},
+{
+"name": "Olympics.2020.Tokyo.Karate.Kata.Final",
+"sport": "Karate",
+"highlights": false,
+"stages": "Final",
+"who": ""
+},
+{
+"name": "Olympics.2024.Equestrian.Jumping.Individual.Final",
+"sport": "Equestrian",
+"highlights": false,
+"stages": "Final",
+"who": ""
+},
+{
+"name": "Olympics.2024.Field.Hockey.Mens.Final",
+"sport": "Field hockey",
+"highlights": false,
+"stages": "Final",
+"who": "Men"
+},
+{
+"name": "Olympics.2024.Artistic.Swimming.Duet",
+"sport": "Artistic swimming",
+"highlights": false,
+"stages": "Stage not named",
+"who": ""
+},
+{
+"name": "Olympics.2024.Modern.Pentathlon.Final",
+"sport": "Modern pentathlon",
+"highlights": false,
+"stages": "Final",
+"who": ""
+},
+{
+"name": "Olympics.2024.Mens.High.Jump.Final",
+"sport": "Athletics (track and field)",
+"highlights": false,
+"stages": "Final",
+"who": "Men"
+},
+{
+"name": "Olympics.2024.Triathlon.Mixed.Relay",
+"sport": "Triathlon",
+"highlights": false,
+"stages": "Stage not named",
+"who": "Mixed"
+},
+{
+"name": "Olympics.2024.Diving.Womens.10m.Platform.Final",
+"sport": "Diving",
+"highlights": false,
+"stages": "Final",
+"who": "Women"
+},
+{
+"name": "Olympics.2024.Rugby.Sevens.Final",
+"sport": "Rugby sevens",
+"highlights": false,
+"stages": "Final",
+"who": ""
+},
+{
+"name": "Winter.Olympics.2026.Freestyle.Skiing.Mens.Moguls.Final",
+"sport": "Freestyle skiing",
+"highlights": false,
+"stages": "Final",
+"who": "Men"
+},
+{
+"name": "Winter.Olympics.2026.Biathlon.Mens.15km.Mass.Start",
+"sport": "Biathlon",
+"highlights": false,
+"stages": "Stage not named",
+"who": "Men"
+},
+{
+"name": "Winter.Olympics.2026.Ski.Mountaineering.Sprint",
+"sport": "Ski mountaineering",
+"highlights": false,
+"stages": "Stage not named",
+"who": ""
+},
+{
+"name": "Olympics.2024.Tennis.Mens.Singles.Final.Djokovic.vs.Alcaraz",
+"sport": "Tennis",
+"highlights": false,
+"stages": "Final",
+"who": "Men"
+},
+{
+"name": "Olympics.2024.Swimming.Womens.4x100m.Medley.Relay.Final",
+"sport": "Swimming",
+"highlights": false,
+"stages": "Final",
+"who": "Women"
+},
+{
+"name": "Olympics.2024.Mens.1500m.Freestyle.Final",
+"sport": "Swimming",
+"highlights": false,
+"stages": "Final",
+"who": "Men"
+},
+{
+"name": "Olympics.2024.Mens.100m.Freestyle.Final",
+"sport": "Swimming",
+"highlights": false,
+"stages": "Final",
+"who": "Men"
+},
+{
+"name": "Winter.Olympics.2026.Snowboard.Cross.Finals",
+"sport": "Snowboarding",
+"highlights": false,
+"stages": "Final",
+"who": ""
+},
+{
+"name": "Winter.Olympics.2026.Snowboard.Parallel.Giant.Slalom",
+"sport": "Snowboarding",
+"highlights": false,
+"stages": "Stage not named",
+"who": ""
+},
+{
+"name": "Olympics2024.08.01.Athletics.Mens.20km.Race.Walk.1080p.WEB-DL.AAC2.0.H.264-FiDDLE",
+"sport": "Athletics (track and field)",
+"highlights": false,
+"stages": "Stage not named",
+"who": "Men"
+},
+{
+"name": "Paris.Olympics.2024.Womens.Lead.Semi-Final.1080p.x264",
+"sport": "Sport climbing",
+"highlights": false,
+"stages": "Semifinal",
+"who": "Women"
+},
+{
+"name": "Mori Ai, Final Lead, 10 August 2024, Paris Olympics",
+"sport": "Sport climbing",
+"highlights": false,
+"stages": "Final",
+"who": ""
+},
+{
+"name": "Winter.Olympics.Milano.Cortina.2026.Freestyle.Puckelpist.Womens.Final.1080p",
+"sport": "Freestyle skiing",
+"highlights": false,
+"stages": "Final",
+"who": "Women"
+},
+{
+"name": "Rio.Summer.Olympics.2016.Mens.Wrestling.86kg.and.125kg.Finals.720p.WEB.h264-OVERTiME",
+"sport": "Wrestling",
+"highlights": false,
+"stages": "Final",
+"who": "Men"
+},
+{
+"name": "BBC London Olympics 2012 Cycling Track Mens Keirin",
+"sport": "Track cycling",
+"highlights": false,
+"stages": "Stage not named",
+"who": "Men"
+},
+{
+"name": "Tokyo.Olympics.2020.2021.07.21.Womens.Football.Sweden.Vs.USA.480p.x264-mSD",
+"sport": "Soccer",
+"highlights": false,
+"stages": "Stage not named",
+"who": "Women"
+},
+{
+"name": "Tokyo.Olympics.2020.2021.07.23.Mens.Hockey.Japan.Vs.Australia.480p.x264-mSD",
+"sport": "Field hockey",
+"highlights": false,
+"stages": "Stage not named",
+"who": "Men"
+},
+{
+"name": "XXXIII Summer Olympic Games 2024 / Opening ceremony / NBC HD [26.07.2024, Olympics, HD/1080i/30fps, TS/MPEG-2, EN] + Preview",
+"sport": "Opening and closing ceremonies",
+"highlights": false,
+"stages": "Stage not named",
+"who": ""
+},
+{
+"name": "CCTV-4K.Milano-Cortina.2026.Winter.Olympics.Closing.Ceremony.20260223.2160p.50fps.UHDTV.HEVC.10bit.HLG.DD5.1-QHstudIo",
+"sport": "Opening and closing ceremonies",
+"highlights": false,
+"stages": "Stage not named",
+"who": ""
+},
+{
+"name": "Olympics.2024.Wrestling.Mens.Freestyle.74kg.Final",
+"sport": "Wrestling",
+"highlights": false,
+"stages": "Final",
+"who": "Men"
+},
+{
+"name": "Olympics.2024.Mens.4x100m.Freestyle.Relay.Final",
+"sport": "Swimming",
+"highlights": false,
+"stages": "Final",
+"who": "Men"
+},
+{
+"name": "Olympics.2024.Womens.4x400m.Relay.Final",
+"sport": "Athletics (track and field)",
+"highlights": false,
+"stages": "Final",
+"who": "Women"
+},
+{
+"name": "Paris.Olympics.2024.07.27.Table.Tennis.Mixed.Doubles",
+"sport": "Table tennis",
+"highlights": false,
+"stages": "Stage not named",
+"who": "Mixed"
+},
+{
+"name": "2024.Olympics.Trampoline.Gymnastics.Mens.Final",
+"sport": "Trampoline",
+"highlights": false,
+"stages": "Final",
+"who": "Men"
+},
+{
+"name": "Olympics.2024.Mens.Discus.Throw.Final",
+"sport": "Athletics (track and field)",
+"highlights": false,
+"stages": "Final",
+"who": "Men"
+},
+{
+"name": "Combat.Zone.Wrestling.Down.With.The.Sickness.2016.720p.WEB.H264-OLYMPiC",
+"sport": ""
+},
+{
+"name": "Mariah Carey-Volare-2026 Winter Olympics Opening Ceremony-DDC-2160p-h265-2026-SRPx",
+"sport": ""
+},
+{
+"name": "Red Hot Chili Peppers, Billie Eilish, Snoop Dogg, Dr. Dre - Live @ 2024 Summer Olympics closing ceremony [2024, Pop, Rap, Rock, UHDTV HDR]",
+"sport": ""
+},
+{
+"name": "Victor Le Masne - Music from The Opening Ceremony of The Olympic Games Paris 2024 [Flac 24Bits 48Khz]",
+"sport": ""
+},
+{
+"name": "She.Who.Dares.Road.To.Milano.Cortina.2026.1080p.WEB.H264-CBFM",
+"sport": ""
+},
+{
+"name": "Paralympics.2024.Table.Tennis.Final",
+"sport": ""
+},
+{
+"name": "US.Olympic.Trials.2024.Wrestling.Finals",
+"sport": ""
+},
+{
+"name": "Mario.and.Sonic.at.the.Olympic.Games.2020",
+"sport": ""
+},
+{
+"name": "Olympics.2024.Breaking.News",
+"sport": ""
+},
+{
+"name": "Olympiacos.vs.AEK.2024.Basketball",
+"sport": ""
+},
+{
+"name": "LA.Lakers.vs.Boston.2028.Basketball",
+"sport": ""
+},
+{
+"name": "Olympics.2028.Breaking.Final",
+"sport": ""
+},
+{
+"name": "Olympics.2024.Squash.Final",
+"sport": ""
+},
+{
+"name": "Olympics.2023.Wrestling.Final",
+"sport": ""
+},
+{
+"name": "Winter.Olympics.2030.Nordic.Combined.Final",
+"sport": ""
+},
+{
+"name": "Olympique.Lyon.vs.Marseille.2024.Football",
+"sport": ""
+},
+{
+"name": "Olympic.Dreams.2019.1080p",
+"sport": ""
+},
+{
+"name": "Paris.Has.Fallen.S01E01.2024.1080p",
+"sport": ""
+},
+{
+"name": "The.Boys.in.the.Boat.2023.Olympics.Rowing",
+"sport": ""
+},
+{
+"name": "Olympics.2024.Womens.Basketball.Qualifying.Tournament",
+"sport": ""
+},
+{
+"name": "Emily.in.Paris.2024.S04.Surfing",
+"sport": ""
+},
+{
+"name": "Olympics.2024.Mens.Freestyle.74kg.Final",
+"sport": ""
+},
+{
+"name": "Los.Angeles.2028.Squash.Open.Final",
+"sport": ""
+},
+{
+"name": "Paris.2024.Masters.Tennis.Final",
+"sport": ""
+},
+{
+"name": "Paris.2024.UFC.Fight.Night.Boxing",
+"sport": ""
+}
+]

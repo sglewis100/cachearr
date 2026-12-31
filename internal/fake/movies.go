@@ -80,8 +80,10 @@ type World struct {
 	Twins       []map[string]any  // more shows, as TMDB describes them
 	TVDB        map[int][]string  // titles by season as TheTVDB has them
 	AskedTVDB   int
-	AskedLists  []string    // what MDBList was asked for
-	Long        map[int]int // minutes of season 1's episodes that don't run 30
+	AskedLists  []string         // what MDBList was asked for
+	Long        map[int]int      // minutes of season 1's episodes that don't run 30
+	Schedule    []map[string]any // sports events as Sportarr lists them, with "league"
+	AskedSports []string         // what Sportarr was asked for
 }
 
 // Set changes the world while it's in use.
@@ -205,6 +207,7 @@ func (w *World) Handler() http.Handler {
 			}
 		})
 	}
+	w.sports(on, send)
 	bearer := func(r *http.Request) bool { return r.Header.Get("Authorization") == "Bearer good" }
 
 	key := func(r *http.Request) bool { return r.URL.Query().Get("api_key") == "good" }

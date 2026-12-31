@@ -1,9 +1,9 @@
 import { iso } from "./calendar";
 
 export type Sent = { name: string; state: "waiting" | "sent" | "unknown"; at: number; text: string; trouble?: string };
-export type Viewing = { id: string; kind: "movie" | "episode"; title: string; year: number; season: number; number: number; episode: string; server: string; device: string; at: number; finished: boolean; byHand: boolean; measured: boolean; seconds: number; length: number; position: number; again: boolean; library: string; sends: Sent[] };
-export type History = { on: boolean; items: Viewing[]; more: boolean; movies: number; episodes: number; seconds: number; shows: string[]; servers: string[] };
-export type Bar = { from: string; to: string; movieTime: number; episodeTime: number; movies: number; episodes: number };
+export type Viewing = { id: string; kind: "movie" | "episode" | "sport"; sport: string; title: string; year: number; season: number; number: number; episode: string; server: string; device: string; at: number; finished: boolean; byHand: boolean; measured: boolean; seconds: number; length: number; position: number; again: boolean; library: string; sends: Sent[] };
+export type History = { on: boolean; items: Viewing[]; more: boolean; movies: number; episodes: number; events: number; seconds: number; shows: string[]; sports: string[]; servers: string[] };
+export type Bar = { from: string; to: string; movieTime: number; episodeTime: number; movies: number; episodes: number; sportTime: number; sports: number };
 export type Span = "days" | "weeks" | "months";
 
 export const spans: { value: Span; label: string; each: string; average: string }[] = [
@@ -16,7 +16,7 @@ const two = (n: number) => String(n).padStart(2, "0");
 export const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 // "Night Gallery, S02E05" or "Charade (1963)".
-export const called = (v: Pick<Viewing, "kind" | "title" | "year" | "season" | "number">) => v.kind === "episode" ? `${v.title}, S${two(v.season)}E${two(v.number)}` : v.year ? `${v.title} (${v.year})` : v.title;
+export const called = (v: Pick<Viewing, "kind" | "title" | "year" | "season" | "number"> & { episode?: string }) => v.kind === "sport" ? v.episode || v.title : v.kind === "episode" ? `${v.title}, S${two(v.season)}E${two(v.number)}` : v.year ? `${v.title} (${v.year})` : v.title;
 
 // A total, such as "9.9 h". Below an hour, minutes say more.
 export function hours(seconds: number) {
@@ -31,7 +31,7 @@ export function runs(seconds: number) {
 }
 
 // What a day, week or month adds up to.
-export const inBar = (b: Bar) => b.movieTime || b.episodeTime || b.movies || b.episodes ? `${plural(b.movies, "movie")} (${hours(b.movieTime)}), ${plural(b.episodes, "episode")} (${hours(b.episodeTime)})` : "nothing watched";
+export const inBar = (b: Bar) => b.movieTime || b.episodeTime || b.sportTime || b.movies || b.episodes || b.sports ? `${plural(b.movies, "movie")} (${hours(b.movieTime)}), ${plural(b.episodes, "episode")} (${hours(b.episodeTime)})${b.sports || b.sportTime ? `, ${plural(b.sports, "sports event")} (${hours(b.sportTime)})` : ""}` : "nothing watched";
 
 // The top of a chart in hours and the step between its lines, so that there are two to four of them.
 export function scale(most: number) {
@@ -46,8 +46,8 @@ export function daysOf(span: Span, now = new Date()): [string, string] {
   return [iso(span === "months" ? new Date(y, m - 11, 1) : new Date(y, m, d - (span === "weeks" ? 27 : 6))), iso(now)];
 }
 
-export type Filter = { q: string; when: "" | "today" | Span | "own"; from: string; to: string; kind: string; show: string; server: string };
-export const any: Filter = { q: "", when: "", from: "", to: "", kind: "", show: "", server: "" };
+export type Filter = { q: string; when: "" | "today" | Span | "own"; from: string; to: string; kind: string; show: string; sport: string; server: string };
+export const any: Filter = { q: "", when: "", from: "", to: "", kind: "", show: "", sport: "", server: "" };
 
 // Filters are in the page's address, so that Home can link to some, and going back shows the same.
 export function readFilter(search: string): Filter {

@@ -26,6 +26,7 @@ import { Wanted } from "./wanted";
 import { Leaving, unsaved } from "./unsaved";
 import { Users } from "./users";
 import { Tasks } from "./tasks";
+import { Sports } from "./sports";
 
 startAppearance();
 
@@ -77,7 +78,7 @@ function App() {
   const allowed = allowedFor(me.permissions);
   const one = /^\/(movies|shows|settings\/users)\/[A-Z0-9]+$/.test(path); // the page of one title or person
   // Admin has nothing of its own, so its address opens the first tab.
-  const page = (path === "/admin" ? allowed.find((p) => p.within === "/admin" && allowed.some((o) => o.path === "/admin")) : allowed.find((p) => p.path === path)) ?? allowed.find((p) => (one || ["/settings", "/settings/services", "/profile", "/lists"].includes(p.path)) && path.startsWith(p.path + "/"));
+  const page = (path === "/admin" ? allowed.find((p) => p.within === "/admin" && allowed.some((o) => o.path === "/admin")) : allowed.find((p) => p.path === path)) ?? allowed.find((p) => (one || ["/settings", "/settings/services", "/profile", "/lists", "/sports"].includes(p.path)) && path.startsWith(p.path + "/"));
   if (path === "/wizard" && me.permissions?.includes("system.manage")) return <Wizard go={go} />;
   return <><Shell {...{ me, status, setMe, setStatus, go, guard, allowed, page, path, visit }} />{leaving && <Leaving onStay={() => setLeaving(undefined)} onLeave={() => { setLeaving(undefined); leaving(); }} />}</>;
 }
@@ -119,6 +120,7 @@ function Shell({ me, status, setMe, setStatus, go, guard, allowed, page, path, v
         {(path === "/library" || path === "/movies" || path === "/shows") && page && <Library key={`${path} ${visit}`} path={path} me={me} go={go} />}
         {page?.path === "/movies" && path !== "/movies" && <MoviePage key={path} id={path.slice(8)} me={me} go={go} />}
         {page?.path === "/shows" && path !== "/shows" && <ShowPage key={`${path} ${visit}`} id={path.slice(7)} me={me} go={go} />}
+        {page?.path === "/sports" && <Sports path={path} visit={visit} me={me} go={go} />}
         {page?.path === "/lists" && <Lists path={path} me={me} go={go} />}
         {page?.path === "/calendar" && <Calendar go={go} />}
         {page?.path === "/profile/api" && <ApiGuide go={go} />}

@@ -154,7 +154,8 @@ func (s *Service) Forget(ctx context.Context, u *auth.User) error {
 // Entry is one time someone watched something.
 type Entry struct {
 	ID       string `json:"id"`
-	Kind     string `json:"kind"` // movie or episode
+	Kind     string `json:"kind"` // movie, episode or sport
+	Sport    string `json:"sport"`
 	Title    string `json:"title"`
 	Year     int    `json:"year"`
 	Season   int    `json:"season"`
@@ -170,7 +171,7 @@ type Entry struct {
 	Length   int64  `json:"length"`
 	Position int64  `json:"position"`
 	Again    bool   `json:"again"`   // they had finished it before
-	Library  string `json:"library"` // where Cachearr has it, as in "movies/ID"
+	Library  string `json:"library"` // where Cachearr has it, as in "movies/ID" or "sports/ID"
 	Sends    []Sent `json:"sends"`
 }
 
@@ -191,9 +192,9 @@ type Before struct {
 
 // Filter chooses entries. From and To are times, and To isn't included.
 type Filter struct {
-	Words, Kind, Show, Server string
-	From, To                  int64
-	Skip                      int
+	Words, Kind, Show, Server, Sport string
+	From, To                         int64
+	Skip                             int
 }
 
 // History is part of what someone watched, the newest first.
@@ -203,9 +204,11 @@ type History struct {
 	More     bool     `json:"more"`
 	Movies   int      `json:"movies"`   // finished
 	Episodes int      `json:"episodes"` // finished
+	Events   int      `json:"events"`   // of sports, finished
 	Seconds  int64    `json:"seconds"`
 	Shows    []string `json:"shows"`   // to choose from
 	Servers  []string `json:"servers"` // to choose from
+	Sports   []string `json:"sports"`  // to choose from
 }
 
 const page = 100
@@ -221,6 +224,9 @@ func (f Filter) where(user string) (string, []any) {
 	}
 	if f.Show != "" {
 		and("v.kind='episode' AND v.title=?", f.Show)
+	}
+	if f.Sport != "" {
+		and("v.kind='sport' AND v.sport=?", f.Sport)
 	}
 	if f.Server != "" {
 		and("v.server=?", f.Server)
@@ -257,10 +263,10 @@ func (s *Service) names(ctx context.Context, user, q string) ([]string, error) {
 }
 
 func (s *Service) entries(ctx context.Context, where string, args ...any) ([]*Entry, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT v.id,v.kind,v.title,v.year,v.season,v.number,v.episode,v.server,v.device,v.at,v.finished,v.by_hand,v.measured,v.length,v.position,
+	rows, err := s.db.QueryContext(ctx, `SELECT v.id,v.kind,v.sport,v.title,v.year,v.season,v.number,v.episode,v.server,v.device,v.at,v.finished,v.by_hand,v.measured,v.length,v.position,
 		(SELECT COALESCE(SUM(seconds),0) FROM viewing_time t WHERE t.viewing_id=v.id),
 		v.finished=1 AND EXISTS (SELECT 1 FROM viewings b WHERE b.user_id=v.user_id AND b.what=v.what AND b.finished=1 AND b.removed=0 AND b.at<v.at),
-		COALESCE(CASE v.kind WHEN 'movie' THEN (SELECT 'movies/'||id FROM movies WHERE tmdb_id=v.tmdb_id AND v.tmdb_id>0) ELSE (SELECT 'shows/'||id FROM shows WHERE tmdb_id=v.tmdb_id AND v.tmdb_id>0) END,'')
+		COALESCE(CASE v.kind WHEN 'movie' THEN (SELECT 'movies/'||id FROM movies WHERE tmdb_id=v.tmdb_id AND v.tmdb_id>0) WHEN 'sport' THEN (SELECT 'sports/'||id FROM sport_events WHERE id=v.event_id) ELSE (SELECT 'shows/'||id FROM shows WHERE tmdb_id=v.tmdb_id AND v.tmdb_id>0) END,'')
 		FROM viewings v WHERE `+where, args...)
 	if err != nil {
 		return nil, err
@@ -269,7 +275,7 @@ func (s *Service) entries(ctx context.Context, where string, args ...any) ([]*En
 	out := []*Entry{}
 	for rows.Next() {
 		e := &Entry{Sends: []Sent{}}
-		if err := rows.Scan(&e.ID, &e.Kind, &e.Title, &e.Year, &e.Season, &e.Number, &e.Episode, &e.Server, &e.Device, &e.At, &e.Finished, &e.ByHand, &e.Measured, &e.Length, &e.Position, &e.Seconds, &e.Again, &e.Library); err != nil {
+		if err := rows.Scan(&e.ID, &e.Kind, &e.Sport, &e.Title, &e.Year, &e.Season, &e.Number, &e.Episode, &e.Server, &e.Device, &e.At, &e.Finished, &e.ByHand, &e.Measured, &e.Length, &e.Position, &e.Seconds, &e.Again, &e.Library); err != nil {
 			return nil, err
 		}
 		out = append(out, e)
@@ -326,7 +332,7 @@ func (s *Service) History(ctx context.Context, u *auth.User, f Filter) (*History
 	if err := s.sends(ctx, u.ID, h.Items); err != nil {
 		return nil, err
 	}
-	if err := s.db.QueryRowContext(ctx, "SELECT COALESCE(SUM(v.kind='movie' AND v.finished),0),COALESCE(SUM(v.kind='episode' AND v.finished),0) FROM viewings v WHERE "+where, args...).Scan(&h.Movies, &h.Episodes); err != nil {
+	if err := s.db.QueryRowContext(ctx, "SELECT COALESCE(SUM(v.kind='movie' AND v.finished),0),COALESCE(SUM(v.kind='episode' AND v.finished),0),COALESCE(SUM(v.kind='sport' AND v.finished),0) FROM viewings v WHERE "+where, args...).Scan(&h.Movies, &h.Episodes, &h.Events); err != nil {
 		return nil, err
 	}
 	span, more := "", []any{}
@@ -340,6 +346,9 @@ func (s *Service) History(ctx context.Context, u *auth.User, f Filter) (*History
 		return nil, err
 	}
 	if h.Shows, err = s.names(ctx, u.ID, "SELECT DISTINCT title FROM viewings WHERE user_id=? AND removed=0 AND kind='episode' ORDER BY title COLLATE NOCASE"); err != nil {
+		return nil, err
+	}
+	if h.Sports, err = s.names(ctx, u.ID, "SELECT DISTINCT sport FROM viewings WHERE user_id=? AND removed=0 AND kind='sport' AND sport<>'' ORDER BY sport"); err != nil {
 		return nil, err
 	}
 	h.Servers, err = s.names(ctx, u.ID, "SELECT DISTINCT server FROM viewings WHERE user_id=? AND removed=0 ORDER BY server COLLATE NOCASE")
@@ -385,6 +394,8 @@ type Bar struct {
 	EpisodeTime int64  `json:"episodeTime"`
 	Movies      int    `json:"movies"`
 	Episodes    int    `json:"episodes"`
+	SportTime   int64  `json:"sportTime"`
+	Sports      int    `json:"sports"`
 }
 
 type Count struct {
@@ -467,15 +478,21 @@ func (s *Service) Chart(ctx context.Context, u *auth.User, span string) (*Chart,
 		return rows.Err()
 	}
 	err = errors.Join(read("SELECT v.kind,t.at,t.seconds FROM viewing_time t JOIN viewings v ON v.id=t.viewing_id WHERE v.user_id=? AND v.removed=0 AND t.at>=? AND t.at<?", func(kind string, at, n int64) {
-		if b := into(at); kind == "movie" {
+		switch b := into(at); kind {
+		case "movie":
 			b.MovieTime += n
-		} else {
+		case "sport":
+			b.SportTime += n
+		default:
 			b.EpisodeTime += n
 		}
 	}), read("SELECT kind,at,1 FROM viewings WHERE user_id=? AND removed=0 AND finished=1 AND at>=? AND at<?", func(kind string, at, n int64) {
-		if b := into(at); kind == "movie" {
+		switch b := into(at); kind {
+		case "movie":
 			b.Movies++
-		} else {
+		case "sport":
+			b.Sports++
+		default:
 			b.Episodes++
 		}
 	}))
@@ -511,15 +528,19 @@ type Seen struct {
 	Movies   []string            `json:"movies"`
 	Shows    []string            `json:"shows"`    // with every episode in the library seen, apart from specials
 	Episodes map[string][]string `json:"episodes"` // by show, as "1x2"
+	Events   []string            `json:"events"`   // of sports
 }
 
 func (s *Service) Seen(ctx context.Context, u *auth.User) (*Seen, error) {
-	out := &Seen{Movies: []string{}, Shows: []string{}, Episodes: map[string][]string{}}
+	out := &Seen{Movies: []string{}, Shows: []string{}, Episodes: map[string][]string{}, Events: []string{}}
 	o, err := s.options(ctx, u.ID)
 	if err != nil || !o.On || !o.Marks {
 		return out, err
 	}
 	if out.Movies, err = s.names(ctx, u.ID, "SELECT DISTINCT m.id FROM viewings v JOIN movies m ON m.tmdb_id=v.tmdb_id WHERE v.user_id=? AND v.kind='movie' AND v.finished=1 AND v.removed=0"); err != nil {
+		return nil, err
+	}
+	if out.Events, err = s.names(ctx, u.ID, "SELECT DISTINCT event_id FROM viewings WHERE user_id=? AND kind='sport' AND finished=1 AND removed=0"); err != nil {
 		return nil, err
 	}
 	if out.Shows, err = s.names(ctx, u.ID, `WITH seen AS (SELECT DISTINCT tmdb_id,season,number FROM viewings WHERE user_id=? AND kind='episode' AND finished=1 AND removed=0 AND tmdb_id>0)

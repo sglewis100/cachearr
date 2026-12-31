@@ -26,6 +26,9 @@ var tasks = []struct {
 	{"cleanup", "maintenance", true},
 	{"wanted-movies", "movie.due", false},
 	{"wanted-episodes", "show.due", false},
+	{"sports", "sports.read", false},
+	{"wanted-events", "sports.due", false},
+	{"sports-files", "sports.files", false},
 	{"backups", "library.backups", false},
 	{"upgrades", "library.upgrades", false},
 }
@@ -43,8 +46,11 @@ func (s *Server) tasks(_ http.ResponseWriter, r *request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := []taskRow{}
+	out, sports := []taskRow{}, s.Library.SportsOn(r.Context())
 	for _, t := range tasks {
+		if strings.HasPrefix(t.job, "sports.") && !sports {
+			continue
+		}
 		x, ok := all[t.job]
 		if !ok {
 			continue

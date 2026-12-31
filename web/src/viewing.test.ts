@@ -2,15 +2,15 @@ import { expect, test } from "vitest";
 import { address, any, asked, byDay, called, daysOf, hours, inBar, readFilter, remark, runs, scale, type Viewing } from "./viewing";
 
 const now = new Date(2026, 11, 30, 21, 0);
-const v: Viewing = { id: "1", kind: "episode", title: "Night Gallery", year: 1969, season: 2, number: 5, episode: "", server: "Silo", device: "", at: now.getTime() / 1000, finished: true, byHand: false, measured: false, seconds: 0, length: 3000, position: 0, again: false, library: "", sends: [] };
+const v: Viewing = { id: "1", kind: "episode", sport: "", title: "Night Gallery", year: 1969, season: 2, number: 5, episode: "", server: "Silo", device: "", at: now.getTime() / 1000, finished: true, byHand: false, measured: false, seconds: 0, length: 3000, position: 0, again: false, library: "", sends: [] };
 
 test("names and times", () => {
   expect(called(v)).toBe("Night Gallery, S02E05");
   expect(called({ ...v, kind: "movie", title: "Charade", year: 1963 })).toBe("Charade (1963)");
   expect([0, 20, 1500, 3590, 5400, 35640].map(hours)).toEqual(["0 h", "1 min", "25 min", "1 h", "1.5 h", "9.9 h"]);
   expect([1500, 3600, 6780].map(runs)).toEqual(["25 min", "1 h", "1 h 53 min"]);
-  expect(inBar({ from: "", to: "", movieTime: 5400, episodeTime: 3600, movies: 1, episodes: 2 })).toBe("1 movie (1.5 h), 2 episodes (1 h)");
-  expect(inBar({ from: "", to: "", movieTime: 0, episodeTime: 0, movies: 0, episodes: 0 })).toBe("nothing watched");
+  expect(inBar({ from: "", to: "", movieTime: 5400, episodeTime: 3600, movies: 1, episodes: 2, sportTime: 0, sports: 0 })).toBe("1 movie (1.5 h), 2 episodes (1 h)");
+  expect(inBar({ from: "", to: "", movieTime: 0, episodeTime: 0, movies: 0, episodes: 0, sportTime: 0, sports: 0 })).toBe("nothing watched");
 });
 
 test("a chart's lines", () => {
@@ -34,4 +34,9 @@ test("filters keep their place in the address", () => {
 test("days and remarks", () => {
   expect(byDay([v, { ...v, id: "2" }, { ...v, id: "3", at: v.at - 86400 }, { ...v, id: "4", at: 0 }]).map((g) => [g.day, g.items.length])).toEqual([["2026-12-30", 2], ["2026-12-29", 1], ["", 1]]);
   expect([v, { ...v, again: true }, { ...v, byHand: true, again: true }, { ...v, finished: false, position: 1020 }, { ...v, finished: false }].map(remark)).toEqual(["", "watched again", "marked by hand", "stopped at 34%", "not finished"]);
+});
+
+test("sports in the history", () => {
+  expect(called({ ...v, kind: "sport", title: "WWE Raw", episode: "WWE Raw #1704" })).toBe("WWE Raw #1704");
+  expect(called({ ...v, kind: "sport", title: "UFC 331: Pereira vs Ankalaev", episode: "" })).toBe("UFC 331: Pereira vs Ankalaev");
 });

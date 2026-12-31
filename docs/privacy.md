@@ -40,6 +40,7 @@ Cachearr contacts only the services below, and only if you use them. As with any
 | **Plex, Jellyfin, Emby, Silo, Bazarr, Sonarr, Radarr** | Your key for that app, and requests about your library |
 | **TMDB** | Your key, the titles you look up and their ID numbers. Cachearr fetches the pictures too |
 | **TVmaze** | A show's public ID number |
+| **Sportarr**, for sports | What you search for, and the ID numbers of the leagues you follow. Only if you turn sports on. Its data and pictures come from **TheSportsDB**, so Cachearr may fetch a picture there, which sends only its address |
 | **TheTVDB, OMDb** | Your key, and public ID numbers. Only if you add a key |
 | **MDBList** for lists | Your server's key for it, and which lists to show. For someone's own lists, that person's key |
 | **Notifications** (email, ntfy, Apprise) | The message, and the address or topic it goes to |

@@ -4,6 +4,7 @@ What each part of Cachearr does, and the choices you have. To set it up, start w
 
 - [Services in more detail](#services-in-more-detail)
 - [Finding your way](#finding-your-way)
+- [Sports](#sports)
 - [Requests](#requests)
 - [Moving from Sonarr and Radarr](#moving-from-sonarr-and-radarr)
 - [Names and folders](#names-and-folders)
@@ -91,9 +92,35 @@ The pages of movies and shows have TMDB's user score. Connect [OMDb](services.md
 
 ## Finding your way
 
-**Library** has your movies and TV shows. Choose **Movies**, **TV Shows** or **Both** at the top, and Cachearr remembers it for the next visit. **Requests** also has what's still wanted. **Admin** has notifications, File Health and the Blacklist, and for admins also Activity and Tasks. People who can't open Admin have Notifications in the menu instead, and people who can only look have Wanted there.
+**Library** has your movies and TV shows. Choose **Movies**, **TV Shows** or **Both** at the top, and Cachearr remembers it for the next visit. With sports on, there's also **Sports**, and **Both** is called **All**. Each keeps its own **Sort by**. **Requests** also has what's still wanted. **Admin** has notifications, File Health and the Blacklist, and for admins also Activity and Tasks. People who can't open Admin have Notifications in the menu instead, and people who can only look have Wanted there.
 
 The search at the top of the menu finds any title in your library. Press `/` on a keyboard to jump to it. If a title isn't there yet, it offers to search for it so you can add or request it.
+
+## Sports
+
+Cachearr can follow leagues, teams and fighters, and link their events once they're cached. This is experimental and off until an admin turns it on.
+
+1. **Turn it on.** In **Settings**, under **Library**, choose **Enable Sports (experimental)** and a folder for sports, apart from movies and shows.
+2. **Add that folder to your media server** as a library of its own. **Settings**, under **Sports**, has the steps for Plex, Jellyfin, Emby and Silo. Turn off online metadata there and leave local NFO files on, because Cachearr saves the details and pictures itself.
+3. **Follow something.** Open **Library**, **Sports**, then **Find Sports**. Choose whether to get only future events, or the last 30 days too.
+
+What's under **Sports**:
+
+- **Browse** has what's ready or being looked for. Choose a sport or a league, or **Group by sport**.
+- **Upcoming** has what's scheduled.
+- **Past** has everything that's over in what you follow. Choose **Get** for a single event you want, however old.
+- **Following** has your leagues, teams and fighters. Open one to choose what to get from it.
+
+Good to know:
+
+- **Confidence** is a score from 0 to 10 for how likely it is that a copy turns up. It starts as an estimate and learns from what Cachearr finds. Choose it to see how it got there.
+- **Programs** sort a league's events by name, such as a weekly show or a big event. For each, choose to get all, only games of your teams, optional, or none. **Define a program** adds your own.
+- **Fight cards** are separate events for early prelims, prelims and main card, or one event in parts. You choose in Settings, or for each program.
+- **Scores and winners are hidden** unless an admin turns them on.
+- **Lost files** are replaced for 90 days after an event, unless you change that or mark it **Always search**.
+- **Not there yet for sports:** backup copies, upgrades to a better copy, notifications, and use through the API or MCP server. Sports never go to your trackers.
+
+Schedules come from [Sportarr](https://sportarr.net), with data from [TheSportsDB](https://www.thesportsdb.com). Cachearr includes no pictures of its own, and downloads them only for what you follow.
 
 ## Requests
 

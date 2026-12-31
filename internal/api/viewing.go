@@ -87,9 +87,9 @@ func (s *Server) viewingRoutes() []route {
 
 func (s *Server) viewings(_ http.ResponseWriter, r *request) (any, error) {
 	q := r.URL.Query()
-	f := viewing.Filter{Words: q.Get("q"), Kind: q.Get("kind"), Show: q.Get("show"), Server: q.Get("server")}
-	if f.Kind != "" && f.Kind != "movie" && f.Kind != "episode" {
-		return nil, integrations.FieldErrors{"kind": "Use movie or episode."}
+	f := viewing.Filter{Words: q.Get("q"), Kind: q.Get("kind"), Show: q.Get("show"), Server: q.Get("server"), Sport: q.Get("sport")}
+	if f.Kind != "" && f.Kind != "movie" && f.Kind != "episode" && f.Kind != "sport" {
+		return nil, integrations.FieldErrors{"kind": "Use movie, episode or sport."}
 	}
 	for k, into := range map[string]*int64{"from": &f.From, "to": &f.To} {
 		if q.Get(k) == "" {

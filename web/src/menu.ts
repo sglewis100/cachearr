@@ -7,6 +7,7 @@ export const pages: Page[] = [
   { path: "/library", name: "Library", need: "library.view" },
   { path: "/movies", name: "Library", need: "library.view", within: "/library" },
   { path: "/shows", name: "Library", need: "library.view", within: "/library" },
+  { path: "/sports", name: "Library", need: "library.view", within: "/library" },
   { path: "/lists", name: "Lists", need: "library.view" },
   { path: "/calendar", name: "Calendar", need: "library.view" },
   { path: "/requests", name: "Requests", need: "requests.create" },

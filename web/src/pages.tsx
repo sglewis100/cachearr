@@ -17,6 +17,7 @@ import { code, episodePath, type Listed } from "./shows";
 import { Paused, type Files } from "./health";
 import { Unfinished } from "./wizard";
 import { Lines, type Day } from "./lines";
+import { clock, dayOf, type SportEvent } from "./sportwords";
 import { quality, scores } from "./filter";
 import { SaveLine, useUnsaved } from "./unsaved";
 import { follow, HealthNote, Input, Logo, Problem, StatusMark, Tabs, useAction } from "./ui";
@@ -113,13 +114,43 @@ function Charts({ page, files, days, go, manage }: { page: string; manage: boole
   );
 }
 
+type SportNumbers = { ready: number; looking: number; coming: number; stopped: number; qualities: { name: string; count: number }[]; scores: { name: string; count: number }[]; services: { name: string; count: number }[]; sports: { name: string; count: number }[]; days: { date: string; added: number; bytes: number }[] };
+
+// Sports get a row of their own, numbers on one side and charts on the other.
+function SportStatistics({ n, manage, go }: { n: SportNumbers; manage: boolean; go: (p: string) => void }) {
+  const none = { added: 0, replaced: 0, bytes: 0, backups: 0 }, days: Day[] = n.days.map((d) => ({ date: d.date, movies: { ...none, added: d.added, bytes: d.bytes }, shows: none, missing: { movies: null, shows: null } }));
+  const bars = (title: string, list: { name: string; count: number }[], to: (name: string) => string) => <Bars title={title} go={go} list={list.map((x) => ({ label: x.name, n: x.count, to: to(x.name) }))} />;
+  const ready = "/sports/past?view=ready";
+  return (
+    <div className="library">
+      <section><h3><a className="quiet" href="/sports" onClick={follow("/sports", go)}>Sports</a></h3>
+        <ul className="rows counts">
+          <Count {...{ go }} to={ready} label="Events ready to watch" n={n.ready} />
+          <Count {...{ go }} to="/sports/past?view=looking" label="Events being looked for" n={n.looking} />
+          <Count {...{ go }} to="/sports/events" label="Events coming up" n={n.coming} />
+          <Count {...{ go }} to="/sports/past?view=stopped" label="No longer looked for" n={n.stopped} />
+        </ul></section>
+      <section><div className="charts">
+        {bars("Events by sport", n.sports, (s) => (s === "Other" ? ready : `${ready}&sport=${encodeURIComponent(s)}`))}
+        {bars("Video quality", n.qualities, () => ready)}
+        {manage && bars("File score", n.scores, () => ready)}
+        {manage && bars("Debrid service", n.services, () => ready)}
+        <Lines title="Events added" days={days} say={count} lines={[{ value: (d) => d.movies.added }]} />
+        {manage && <Lines title="GB downloaded" days={days} say={size} lines={[{ value: (d) => d.movies.bytes }]} />}
+      </div></section>
+    </div>
+  );
+}
+
 export function Home({ me, go }: { me: User; go: (p: string) => void }) {
   const movies = useApi<{ status: string; file: (Omit<InFile, "count"> & { better: boolean }) | null }[]>("/api/movies", "movies");
   const shows = useApi<Listed[]>("/api/shows", "shows");
   const week = useApi<Day[]>("/api/library/week", "movies shows");
   const set = useApi<LibrarySettings>("/api/settings/library", "integrations");
+  const sportsOn = !!set.data?.sportsOn, sports = useApi<SportNumbers>(sportsOn ? "/api/sports/numbers" : "", "sports"), events = useApi<{ events: SportEvent[] }>(sportsOn ? "/api/sports/events?view=coming" : "", "sports");
   const sum = (f: (s: Listed) => number) => shows.data?.reduce((n, s) => n + f(s), 0) ?? 0;
   const coming = shows.data?.flatMap((s) => (s.next ? [{ ...s.next, id: s.id, show: s.info.title }] : [])).sort((a, b) => a.airAt - b.airAt).slice(0, 8) ?? [];
+  const soon = [...coming, ...(events.data?.events ?? []).slice(0, 8).map((event) => ({ id: event.id, airAt: event.starts || Date.parse(event.day + "T23:59:59") / 1000, event }))].sort((a, b) => a.airAt - b.airAt).slice(0, 8);
   const n = (s: string[]) => movies.data?.filter((m) => s.includes(m.status)).length ?? 0;
   const manage = can(me, "library.manage"), admin = can(me, "integrations.manage"), pending = usePending(me);
   const layout = useApi<{ blocks: HomeBlock[] }>("/api/me/home");
@@ -131,8 +162,8 @@ export function Home({ me, go }: { me: User; go: (p: string) => void }) {
     coming: shows.data && (
       <section>
         <h2>Coming Up</h2>
-        {coming.length ? <ul className="rows">{coming.map((e) => <li key={e.id}><span><a href={episodePath(e.id, code(e))} onClick={follow(episodePath(e.id, code(e)), go)}>{e.show}</a> {code(e)}</span><time className="muted">{date(e.aired)}</time></li>)}</ul>
-          : <p className="muted">No new episodes are scheduled.</p>}
+        {soon.length ? <ul className="rows">{soon.map((e) => "event" in e ? <li key={e.id}><span><a href={`/sports/events/${e.id}`} onClick={follow(`/sports/events/${e.id}`, go)}>{e.event.name}</a> <span className="muted">{e.event.league}</span></span><time className="muted">{date(dayOf(e.event))}{clock(e.event) && `, ${clock(e.event)}`}</time></li> : <li key={e.id}><span><a href={episodePath(e.id, code(e))} onClick={follow(episodePath(e.id, code(e)), go)}>{e.show}</a> {code(e)}</span><time className="muted">{date(e.aired)}</time></li>)}</ul>
+          : <p className="muted">{sportsOn ? "Nothing is scheduled." : "No new episodes are scheduled."}</p>}
       </section>
     ),
     services: !!services.data?.length && (
@@ -142,7 +173,7 @@ export function Home({ me, go }: { me: User; go: (p: string) => void }) {
         <button onClick={() => go("/settings/services")}>Manage services</button>
       </section>
     ),
-    library: (some || !!shows.data?.length) && (
+    library: (some || !!shows.data?.length || !!sports.data) && (
       <section>
         <h2>Library Statistics</h2>
         <div className="library">
@@ -173,6 +204,7 @@ export function Home({ me, go }: { me: User; go: (p: string) => void }) {
             </section>
           )}
         </div>
+        {sports.data && <SportStatistics n={sports.data} manage={manage} go={go} />}
       </section>
     ),
   };
@@ -184,7 +216,7 @@ export function Home({ me, go }: { me: User; go: (p: string) => void }) {
       {admin && set.data?.missing && <SetupNote me={me} missing={set.data.missing} go={go} />}
       {can(me, "library.manage") && <FileAlert me={me} go={go} />}
       {pending > 0 && <section className="setup"><h2>{pending === 1 ? "1 request is waiting" : `${pending} requests are waiting`}</h2><button onClick={() => go("/requests")}>Open requests</button></section>}
-      {[movies, shows, services, layout].map((x, k) => x.error && <Problem key={k}>{x.error}</Problem>)}
+      {[movies, shows, services, layout, sports].map((x, k) => x.error && <Problem key={k}>{x.error}</Problem>)}
       {services.data && <Attention services={services.data} go={go} />}
       {layout.data?.blocks.filter((b) => b.on).map((b) => <Fragment key={b.id}>{parts[b.id]}</Fragment>)}
     </>

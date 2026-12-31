@@ -4,6 +4,19 @@ What changed in each version of Cachearr, newest first.
 
 > **Why can't I download versions before 0.8.5?** They were made while Cachearr was private, and they lack the safer setup and sign-in that came with 0.8.5. Their images and downloads were removed so that nobody installs one by accident. The notes below stay for reference, and the older code is still in the repository's commit history.
 
+## 1.0b1 (2026-12-31)
+
+The first beta of 1.0. To try it, use the image tag `1.0b1`. `latest` stays on 0.9.4 until 1.0 is ready. Make a backup first (Settings, under App Backups), because an older version can't open the newer database.
+
+- **Sports, experimental and off by default:** follow leagues, teams, fighters and the Olympics, and Cachearr links their events once they're cached. Turn it on in Settings, under Library. See [Sports](docs/guide.md#sports).
+  - Browse, Upcoming, Past, Following and Find Sports in the Library, with events also on Home and in the Calendar and Watch History.
+  - A Confidence score for each program says how likely it is that a copy turns up.
+  - Choose what to get from each league, and fetch a single past event with one button.
+  - Fight cards as separate events or as one event in parts. Scores and winners stay hidden unless you want them.
+  - Not there yet for sports: backup copies, upgrades, notifications, and use through the API or MCP server.
+- **Sort by** is remembered separately for Movies, TV Shows, Sports and All.
+- **Tasks:** Update watch history says "Nothing new" when there was nothing, instead of still showing an older result.
+
 ## 0.9.4 (2026-12-30)
 
 - **A shorter menu:** nine items instead of fifteen. Every page is still there, and old links and bookmarks still work.

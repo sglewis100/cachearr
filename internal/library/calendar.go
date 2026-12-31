@@ -12,8 +12,8 @@ import (
 // Date is something that comes out on a day in the calendar.
 type Date struct {
 	Day     string `json:"day"`
-	Kind    string `json:"kind"` // movie or episode
-	ID      string `json:"id"`   // of the movie or show
+	Kind    string `json:"kind"` // movie, episode or sport
+	ID      string `json:"id"`   // of the movie, show or sports event
 	Title   string `json:"title"`
 	Release string `json:"release,omitempty"` // cinema, digital or physical, for a movie
 	Season  int    `json:"season"`
@@ -75,6 +75,31 @@ func (s *Service) Calendar(ctx context.Context, from, to string) ([]Date, error)
 			return nil, err
 		}
 		out = append(out, d)
+	}
+	if s.SportsOn(ctx) {
+		// By the day it starts here, as an evening in America is the next day elsewhere.
+		list, err := s.sportEvents(ctx, "e.day BETWEEN date(?,'-1 day') AND date(?,'+1 day') AND e.status<>'skipped'", from, to)
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range list {
+			d := Date{Kind: "sport", ID: e.ID, Title: e.Name, Name: e.League, Day: e.Day, AirAt: e.Starts, Status: "missing"}
+			if e.Starts > 0 {
+				d.Day = time.Unix(e.Starts, 0).In(s.Now().Location()).Format(day)
+			}
+			if d.Day < from || d.Day > to {
+				continue
+			}
+			switch e.Status {
+			case "available":
+				d.Status = "ready"
+			case "waiting":
+				d.Status = "waiting"
+			case "stopped":
+				d.Status = "stopped"
+			}
+			out = append(out, d)
+		}
 	}
 	slices.SortFunc(out, func(a, b Date) int {
 		return cmp.Or(cmp.Compare(a.Day, b.Day), cmp.Compare(a.Title, b.Title), cmp.Compare(a.ID, b.ID), cmp.Compare(a.Season, b.Season), cmp.Compare(a.Number, b.Number), cmp.Compare(a.Release, b.Release))

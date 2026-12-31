@@ -358,3 +358,19 @@ func Rate(name string, size int64, runtime int, p Profile, show bool) (Info, []P
 	v.grade(size, runtime, p)
 	return v.Info, v.Points, v.Score()
 }
+
+// JudgeEvent scores a release of a sports event, which was matched to it by its name already.
+func JudgeEvent(r adapter.Release, runtime int, p Profile) Verdict {
+	v := Verdict{Info: Parse(r.Title)}
+	switch {
+	case v.Info.Disc:
+		v.Rejected = "This is a disc image, not a single video file."
+	case float64(r.Size) > p.MaxGB*1e9:
+		v.Rejected = fmt.Sprintf("%s is over this profile's %g GB limit.", Gigabytes(r.Size), p.MaxGB)
+	case r.Size > 0 && runtime > 40 && float64(r.Size)/1e6/float64(runtime) < 1.5:
+		v.Rejected = "Too small to be the whole event."
+	default:
+		v.grade(r.Size, runtime, p)
+	}
+	return v
+}

@@ -398,8 +398,8 @@ func (s *Service) PollCode(ctx context.Context, u *auth.User, typ string) (bool,
 	return true, s.save(ctx, u, typ, v)
 }
 
-// Those finished before a tracker was connected go there only when its owner says so.
-const older = "FROM viewings v WHERE v.user_id=?1 AND v.finished=1 AND v.removed=0 AND NOT EXISTS (SELECT 1 FROM tracker_sends s WHERE s.viewing_id=v.id AND s.type=?2)"
+// Those finished before a tracker was connected go there only when its owner says so. Trackers never get sports.
+const older = "FROM viewings v WHERE v.user_id=?1 AND v.finished=1 AND v.removed=0 AND v.kind<>'sport' AND NOT EXISTS (SELECT 1 FROM tracker_sends s WHERE s.viewing_id=v.id AND s.type=?2)"
 
 // SendOlder queues everything someone finished before they connected a tracker. It may have been there before,
 // so each counts as tried, which makes trackers look first. What has no date goes along if undated is set.
@@ -457,7 +457,7 @@ func (s *Service) next(ctx context.Context, t *Tracker) (int64, error) {
 func (s *Service) pass(ctx context.Context) (sent, waiting int, _ error) {
 	now := s.Now().Unix()
 	if _, err := s.db.ExecContext(ctx, `INSERT INTO tracker_sends(user_id,type,viewing_id,state,at) SELECT t.user_id,t.type,v.id,'waiting',?1 FROM trackers t JOIN users u ON u.id=t.user_id AND u.tracking=1
-		JOIN viewings v ON v.user_id=t.user_id AND v.finished=1 AND v.removed=0 AND v.at>=t.since WHERE NOT EXISTS (SELECT 1 FROM tracker_sends s WHERE s.viewing_id=v.id AND s.type=t.type)`, now); err != nil {
+		JOIN viewings v ON v.user_id=t.user_id AND v.finished=1 AND v.removed=0 AND v.kind<>'sport' AND v.at>=t.since WHERE NOT EXISTS (SELECT 1 FROM tracker_sends s WHERE s.viewing_id=v.id AND s.type=t.type)`, now); err != nil {
 		return 0, 0, err
 	}
 	all, err := s.connected(ctx, "")

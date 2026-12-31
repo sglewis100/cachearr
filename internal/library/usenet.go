@@ -323,7 +323,7 @@ func (s *Service) tidyNZBs(ctx context.Context) error {
 	if _, err := s.db.ExecContext(ctx, "DELETE FROM nzb_offers WHERE at<=?", old.Unix()); err != nil {
 		return err
 	}
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM nzbs WHERE at<=? AND hash NOT IN (SELECT hash FROM copies UNION SELECT hash FROM episode_copies UNION SELECT hash FROM backups)`, old.Unix()); err != nil {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM nzbs WHERE at<=? AND hash NOT IN (SELECT hash FROM copies UNION SELECT hash FROM episode_copies UNION SELECT hash FROM backups UNION SELECT hash FROM sport_files)`, old.Unix()); err != nil {
 		return err
 	}
 	dir := filepath.Dir(s.nzbFile("x"))

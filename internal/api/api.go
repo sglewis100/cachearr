@@ -94,7 +94,7 @@ type route struct {
 }
 
 func (s *Server) routes() []route {
-	return append(append(s.viewingRoutes(), s.listRoutes()...), []route{
+	return append(append(append(s.viewingRoutes(), s.listRoutes()...), s.sportRoutes()...), []route{
 		{"GET", "/api/health", public, s.health},
 		{"GET", "/api/status", public, s.status},
 		{"POST", "/api/setup", public, s.fresh(s.setup)},
@@ -1476,14 +1476,22 @@ func (s *Server) librarySettings(_ http.ResponseWriter, r *request) (any, error)
 		return nil, err
 	}
 	shows, err := s.Library.MissingShows(r.Context())
+	if err != nil {
+		return nil, err
+	}
+	sports := ""
+	if c.SportsOn {
+		sports, err = s.Library.MissingSports(r.Context())
+	}
 	if !r.user.Can(auth.ManageSystem) { // where files are kept is for admins only
-		c.Folder, c.Shows = "", ""
+		c.Folder, c.Shows, c.Sports = "", "", ""
 	}
 	return struct {
 		library.Settings
-		Missing      string `json:"missing"`
-		MissingShows string `json:"missingShows"`
-	}{c, missing, shows}, err
+		Missing       string `json:"missing"`
+		MissingShows  string `json:"missingShows"`
+		MissingSports string `json:"missingSports"`
+	}{c, missing, shows, sports}, err
 }
 
 func (s *Server) saveLibrarySettings(_ http.ResponseWriter, r *request) (any, error) {

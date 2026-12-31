@@ -1,0 +1,1163 @@
+1|United Kingdom|8
+2|United Kingdom|5
+3|United Kingdom|5
+4|Germany|8
+5|Italy|8
+6|France|5
+7|Spain|8
+8|Greece|2
+9|Netherlands|5
+10|Belgium|2
+11|Turkey|2
+12|Denmark|2
+13|Portugal|5
+14|United States|5
+15|Sweden|2
+16|Mexico|2
+17|Brazil|5
+18|Ukraine|2
+19|Russia|2
+20|Australia|2
+21|Norway|2
+22|China|2
+25|International|5
+26|United Kingdom|5
+27|United States|8
+28|United States|8
+29|United Kingdom|2
+30|United States|8
+31|United States|2
+32|United States|8
+33|United States|8
+34|Italy|2
+35|United Kingdom|2
+36|United Kingdom|2
+37|United Kingdom|2
+38|Italy|0
+39|Germany|2
+40|Spain|2
+41|France|2
+42|Sweden|0
+43|Brazil|2
+44|Canada|2
+45|Argentina|2
+46|International|8
+47|Spain|2
+48|International|5
+49|United Kingdom|2
+51|Japan|2
+52|International|5
+53|United Kingdom|5
+54|United Kingdom|5
+55|Australia|5
+57|Sweden|2
+58|Poland|2
+59|France|2
+60|United States|8
+61|United States|5
+62|Europe (several countries)|2
+65|International|8
+66|France|5
+67|United Kingdom|0
+68|Uruguay|2
+69|Italy|2
+70|Australia|2
+72|International|8
+73|International|8
+74|Germany|5
+75|Europe (several countries)|2
+76|Europe (several countries)|2
+77|Germany|2
+78|China|2
+79|International|8
+80|United States|8
+81|International|8
+82|Europe (several countries)|5
+83|International|2
+84|United States|8
+85|Japan|8
+88|Greece|2
+90|International|5
+91|United States|8
+92|Australia|5
+93|Norway|0
+94|United Kingdom|2
+96|India|5
+97|Australia|2
+99|United Kingdom|2
+100|International|5
+101|International|5
+104|United States|5
+107|United States|2
+108|United Kingdom|0
+110|Israel|0
+111|Turkey|2
+112|Russia|2
+113|Europe (several countries)|2
+114|Lithuania|2
+115|United States|8
+116|Europe (several countries)|8
+117|Europe (several countries)|8
+118|United Kingdom|5
+119|Spain|5
+120|France|2
+121|Germany|5
+122|International|8
+123|International|5
+124|United States|5
+125|Australia|5
+126|Europe (several countries)|5
+127|Japan|5
+128|United Kingdom|5
+130|Russia|2
+131|Singapore|5
+132|Africa (several countries)|5
+133|Colombia|2
+136|Argentina|2
+137|South America (several countries)|5
+142|Italy|5
+143|Italy|5
+144|Portugal|2
+145|Portugal|2
+146|Spain|5
+147|Europe (several countries)|5
+148|Venezuela|0
+149|International|2
+151|United States|5
+152|International|5
+155|Morocco|0
+156|United States|2
+163|South Korea|0
+165|United States|0
+167|Germany|2
+168|Spain|0
+169|Hungary|0
+170|France|0
+171|Poland|0
+172|New Zealand|0
+173|United Kingdom|0
+174|Australia|0
+176|Greece|0
+177|Turkey|0
+178|Italy|2
+179|Russia|2
+180|Europe (several countries)|5
+181|Europe (several countries)|2
+182|Europe (several countries)|2
+183|International|5
+184|Europe (several countries)|5
+185|Oceania (several countries)|5
+187|United States|2
+188|International|5
+189|International|5
+190|International|0
+191|Europe (several countries)|0
+192|International|2
+194|International|5
+195|United States|8
+197|International|5
+198|Europe (several countries)|2
+199|United States|5
+201|International|2
+202|United Kingdom|5
+203|United Kingdom|5
+204|United States|5
+205|International|5
+208|France|0
+209|Poland|0
+211|Hungary|0
+212|International|2
+213|France|0
+214|France|0
+215|Italy|0
+217|International|5
+219|United Kingdom|2
+220|United Kingdom|2
+221|Japan|2
+223|Mexico|5
+224|Japan|2
+225|Mexico|5
+226|Japan|5
+230|Japan|2
+232|Japan|2
+234|Brazil|2
+236|United States|5
+238|Japan|2
+240|United States|5
+244|Argentina|0
+245|Albania|0
+246|Andorra|0
+247|Armenia|0
+248|Australia|0
+249|Austria|2
+250|Belarus|2
+251|Belgium|0
+252|Bosnia and Herzegovina|0
+253|Brazil|0
+254|Bulgaria|2
+255|Chile|2
+256|China|0
+257|Croatia|2
+259|Cyprus|0
+260|Czechia|2
+262|Denmark|0
+264|Japan|2
+266|Estonia|0
+268|Faroe Islands|0
+275|Finland|0
+277|France|0
+278|International|8
+279|Georgia|0
+281|Germany|2
+283|Greece|0
+284|Netherlands|0
+286|Iceland|0
+288|Ireland|2
+290|Israel|0
+291|Italy|0
+292|United Kingdom|0
+293|United Kingdom|0
+294|United Kingdom|0
+295|Kazakhstan|0
+296|Latvia|0
+297|Lithuania|0
+298|North Macedonia|0
+299|Malta|0
+300|Mexico|0
+301|Moldova|0
+302|Montenegro|0
+303|Morocco|0
+304|United Kingdom|0
+305|Poland|0
+306|Portugal|0
+307|Qatar|0
+308|Romania|0
+309|Russia|0
+310|San Marino|0
+311|Saudi Arabia|5
+312|United Kingdom|0
+313|United Kingdom|0
+314|Serbia|2
+315|Slovakia|0
+316|Spain|0
+317|Sweden|0
+318|Switzerland|2
+319|Turkey|0
+320|Ukraine|0
+321|United Arab Emirates|0
+322|Turkey|0
+323|United Kingdom|0
+324|United Kingdom|0
+325|Denmark|0
+326|United States|2
+327|Bolivia|0
+328|Ecuador|0
+329|Paraguay|0
+330|Peru|0
+331|South Korea|2
+332|Hungary|0
+333|Romania|2
+334|Slovenia|0
+335|Azerbaijan|0
+336|Luxembourg|0
+337|Germany|0
+339|Japan|2
+350|Poland|5
+352|Japan|2
+354|Switzerland|0
+355|Europe (several countries)|5
+356|International|0
+360|Asia (several countries)|2
+361|Africa (several countries)|2
+362|North and Central America (several countries)|2
+363|United Kingdom|2
+364|United Kingdom|2
+365|South America (several countries)|2
+366|Brazil|2
+371|International|2
+372|United Kingdom|5
+373|Argentina|0
+375|Japan|2
+376|Japan|2
+377|United States|2
+378|North and Central America (several countries)|0
+379|South Africa|0
+380|Iran|0
+381|Iran|0
+382|Thailand|0
+383|Thailand|0
+384|Kenya|0
+385|Germany|0
+386|Germany|0
+387|Germany|0
+388|Germany|0
+389|Spain|0
+392|Algeria|0
+393|Senegal|0
+394|United Kingdom|0
+395|Sweden|0
+396|Ireland|0
+397|Europe (several countries)|0
+398|Japan|0
+399|Australia|0
+400|Asia (several countries)|0
+401|United States|0
+404|South Korea|0
+405|Asia (several countries)|0
+406|Europe (several countries)|0
+407|Europe (several countries)|0
+409|Europe (several countries)|0
+410|Asia (several countries)|0
+411|South Africa|0
+413|Thailand|0
+414|India|0
+415|Japan|0
+416|Italy|0
+417|Italy|0
+418|Italy|0
+419|Italy|0
+420|Italy|0
+421|Italy|0
+422|Italy|0
+423|Italy|0
+425|United Kingdom|2
+427|Indonesia|0
+428|India|2
+429|Malaysia|0
+430|Cambodia|0
+431|Uzbekistan|0
+432|Singapore|0
+433|Austria|0
+434|India|2
+435|International|5
+438|International|5
+439|South Africa|2
+440|Vietnam|0
+441|Asia (several countries)|0
+442|Australia|0
+443|Nicaragua|0
+448|Tajikistan|0
+449|Belarus|0
+450|Belarus|0
+452|Costa Rica|0
+453|El Salvador|0
+454|Guatemala|0
+455|Honduras|0
+456|Panama|0
+457|Canada|2
+458|India|0
+459|South Korea|0
+460|Kuwait|0
+461|Japan|0
+462|Hong Kong|0
+463|Bhutan|0
+464|Nigeria|0
+465|Tunisia|0
+466|Egypt|2
+467|South Korea|2
+469|Spain|2
+470|Spain|2
+481|International|5
+482|Sweden|0
+483|Japan|2
+484|United Kingdom|2
+486|United Kingdom|2
+487|The Americas (several countries)|2
+499|Japan|0
+500|United States|2
+507|United States|0
+508|United States|0
+513|Japan|2
+516|United States|2
+521|United Kingdom|2
+522|United Kingdom|2
+523|Europe (several countries)|2
+524|Europe (several countries)|2
+525|International|2
+526|Europe (several countries)|2
+527|Europe (several countries)|2
+528|Europe (several countries)|2
+529|International|2
+530|International|2
+532|Asia (several countries)|2
+533|Chile|0
+534|Paraguay|0
+535|France|2
+536|Netherlands|2
+537|Germany|2
+539|Andorra|0
+540|Iceland|0
+541|Albania|0
+542|Armenia|0
+543|Armenia|0
+544|Bolivia|0
+545|Bosnia and Herzegovina|0
+546|Bosnia and Herzegovina|0
+547|Bulgaria|0
+548|Azerbaijan|0
+549|Azerbaijan|0
+550|United States|0
+551|United States|0
+552|United States|0
+553|Russia|2
+554|Russia|5
+555|Latvia|0
+557|Czechia|2
+558|Belarus|2
+559|Germany|2
+560|Norway|0
+561|France|0
+562|Poland|0
+563|Slovakia|0
+564|Denmark|0
+565|Finland|2
+566|Slovakia|2
+567|Austria|0
+568|Switzerland|2
+569|Finland|0
+570|Germany|0
+573|Colombia|0
+574|Croatia|0
+575|Cyprus|0
+576|Czechia|0
+577|DR Congo|0
+578|Dominican Republic|0
+579|Ecuador|0
+580|Estonia|0
+581|Ethiopia|0
+582|Turkey|2
+583|Faroe Islands|0
+585|Finland|0
+586|Gibraltar|0
+587|Hungary|0
+588|Israel|0
+589|Japan|0
+590|Kosovo|0
+591|Kyrgyzstan|0
+592|Laos|0
+593|Qatar|0
+594|Liechtenstein|0
+595|Georgia|0
+596|Ghana|0
+597|International|5
+598|Japan|0
+600|International|5
+601|Europe (several countries)|2
+604|Europe (several countries)|0
+606|Oceania (several countries)|2
+610|United States|2
+612|United States|5
+613|United Kingdom|2
+625|International|2
+627|Australia|0
+628|Australia|0
+629|Australia|0
+631|Australia|0
+632|Australia|0
+633|Australia|0
+659|International|2
+671|Australia|0
+672|Jordan|0
+673|Iraq|0
+674|Africa (several countries)|0
+679|Europe (several countries)|2
+680|Mexico|0
+681|United States|0
+682|New Zealand|0
+683|Pakistan|2
+684|New Zealand|0
+685|South Africa|2
+686|United States|2
+687|Europe (several countries)|5
+688|Uruguay|0
+689|Peru|0
+690|Serbia|0
+691|Jamaica|0
+692|United States|0
+693|United States|0
+694|Bangladesh|0
+695|Brazil|0
+699|International|2
+700|International|2
+701|United States|0
+702|Spain|0
+703|Spain|0
+704|Spain|0
+705|Spain|0
+706|Spain|0
+707|Spain|0
+708|Spain|0
+709|United States|5
+710|United States|2
+711|United Kingdom|0
+712|United Kingdom|0
+713|United Kingdom|0
+714|Netherlands|0
+715|United Kingdom|0
+716|International|5
+717|International|2
+718|International|5
+719|International|2
+721|Spain|2
+722|Australia|0
+724|Mexico|0
+725|Netherlands|0
+726|Taiwan|2
+727|Venezuela|0
+728|Australia|0
+729|Denmark|0
+730|Estonia|0
+731|Finland|0
+732|Iceland|0
+733|Kosovo|0
+734|Mexico|0
+736|Serbia|0
+737|Slovakia|0
+738|Slovenia|0
+739|South Korea|0
+740|Switzerland|0
+741|Ukraine|0
+742|United Kingdom|0
+743|Bulgaria|0
+744|Cyprus|0
+745|Bosnia and Herzegovina|0
+746|China|0
+747|Germany|0
+748|Lithuania|0
+749|Spain|0
+750|Denmark|0
+751|Sweden|0
+752|International|5
+753|International|2
+754|International|2
+755|International|2
+756|International|2
+757|International|2
+758|International|2
+759|International|2
+760|International|5
+761|International|2
+762|International|2
+763|International|2
+764|International|2
+765|International|2
+766|International|2
+768|United States|5
+770|Estonia|0
+771|Hungary|0
+773|Sweden|0
+774|Canada|2
+775|Canada|2
+776|Canada|2
+777|Sweden|0
+778|Switzerland|0
+779|United States|0
+780|Argentina|0
+781|United Kingdom|2
+782|Japan|2
+784|South America (several countries)|2
+785|Spain|0
+786|Australia|0
+787|France|2
+788|United Kingdom|0
+789|New Zealand|2
+790|Sri Lanka|2
+791|North and Central America (several countries)|2
+792|United Kingdom|2
+794|Asia (several countries)|2
+795|Australia|0
+796|Africa (several countries)|0
+798|Colombia|0
+799|Denmark|0
+800|Egypt|0
+801|Finland|0
+802|Italy|0
+803|Japan|0
+804|Kuwait|0
+805|Kuwait|0
+806|Malaysia|0
+807|Qatar|0
+808|Russia|2
+809|Asia (several countries)|0
+810|San Marino|0
+811|Slovenia|0
+812|South Africa|0
+813|United Arab Emirates|0
+814|United States|2
+815|Vietnam|0
+816|Brazil|0
+817|Denmark|0
+818|France|0
+819|Germany|2
+820|Italy|2
+821|Mexico|0
+822|Netherlands|0
+823|Norway|0
+824|Sweden|0
+825|Taiwan|0
+826|Zambia|0
+827|United Kingdom|0
+828|Kuwait|0
+829|Vietnam|0
+830|Argentina|0
+831|Portugal|0
+832|Russia|0
+833|Russia|0
+834|Russia|0
+835|Russia|0
+837|Denmark|0
+838|Netherlands|0
+839|Netherlands|0
+840|United Kingdom|0
+841|United Kingdom|0
+842|United Kingdom|0
+843|United Kingdom|0
+844|Angola|0
+845|Aruba|0
+846|Benin|0
+847|Bermuda|0
+848|Botswana|0
+849|Burkina Faso|0
+850|Burundi|0
+851|Eswatini|0
+852|Gambia|0
+854|Guinea|0
+855|Ivory Coast|0
+856|Lebanon|0
+857|Liberia|0
+858|Libya|0
+860|Mauritania|0
+861|Mongolia|0
+863|Oman|0
+866|Rwanda|0
+868|Sudan|0
+869|Syria|0
+870|Turkmenistan|0
+871|Uganda|0
+872|Zimbabwe|0
+874|United States|2
+875|United Kingdom|5
+876|Austria|0
+877|Canada|0
+878|Taiwan|0
+879|Vietnam|0
+880|Africa (several countries)|2
+881|Europe (several countries)|0
+882|Israel|0
+883|United States|2
+884|The Americas (several countries)|0
+886|Europe (several countries)|0
+888|Europe (several countries)|2
+889|New Zealand|2
+890|United States|0
+891|North and Central America (several countries)|2
+892|North and Central America (several countries)|2
+893|International|2
+894|International|2
+896|Europe (several countries)|2
+898|Asia (several countries)|0
+899|Japan|2
+900|Japan|2
+901|United Kingdom|2
+902|United Kingdom|2
+903|Germany|2
+904|Japan|5
+905|Japan|2
+908|Japan|2
+909|Japan|0
+912|United States|2
+913|International|0
+916|International|2
+920|United States|2
+921|China|0
+922|Australia|2
+923|International|2
+924|Slovenia|0
+925|Slovakia|0
+926|United Kingdom|0
+927|Austria|0
+928|Austria|0
+929|Austria|0
+930|Switzerland|0
+931|France|0
+932|France|0
+933|France|0
+935|United Kingdom|0
+936|United Kingdom|0
+937|United Kingdom|0
+938|United Kingdom|0
+939|United Kingdom|0
+940|International|2
+941|International|2
+947|Germany|2
+948|United States|2
+949|United States|2
+950|Italy|0
+951|Italy|0
+953|International|2
+955|International|2
+956|International|2
+957|United States|2
+958|International|2
+962|Australia|0
+963|International|0
+964|Europe (several countries)|2
+966|International|2
+969|International|0
+971|International|2
+976|International|0
+980|International|0
+984|International|0
+987|International|2
+988|Italy|0
+989|Chile|0
+990|Lithuania|2
+991|France|0
+993|International|5
+994|International|2
+996|Montenegro|0
+1003|International|0
+1004|International|0
+1005|Denmark|0
+1006|Denmark|0
+1007|Denmark|0
+1008|Denmark|0
+1009|United States|2
+1010|International|2
+1011|United States|2
+1013|Germany|2
+1014|Portugal|0
+1015|Czechia|0
+1016|International|2
+1017|International|0
+1019|Italy|0
+1020|Europe (several countries)|2
+1022|United States|5
+1023|Europe (several countries)|2
+1024|Europe (several countries)|2
+1025|International|2
+1026|Europe (several countries)|2
+1027|Europe (several countries)|2
+1028|Asia (several countries)|0
+1029|Asia (several countries)|0
+1031|International|0
+1035|International|0
+1036|International|0
+1038|United States|5
+1039|United States|8
+1041|Africa (several countries)|0
+1042|Africa (several countries)|2
+1043|United States|5
+1045|Canada|0
+1046|United States|5
+1047|Europe (several countries)|0
+1048|North and Central America (several countries)|2
+1049|Spain|2
+1050|United Kingdom|2
+1051|International|0
+1052|International|2
+1054|International|0
+1076|International|2
+1077|International|0
+1079|International|0
+1080|International|0
+1081|International|0
+1083|Finland|0
+1088|International|5
+1089|International|2
+1090|Chile|0
+1091|Europe (several countries)|2
+1092|International|0
+1093|International|0
+1094|South Korea|0
+1095|Spain|0
+1096|Spain|0
+1097|Spain|0
+1098|Switzerland|0
+1099|United Arab Emirates|2
+1100|International|2
+1101|Russia|0
+1102|Russia|0
+1105|International|5
+1107|United States|0
+1108|Paraguay|0
+1109|International|2
+1110|Asia (several countries)|0
+1113|New Zealand|0
+1115|United States|8
+1116|Turkey|0
+1117|Turkey|0
+1118|Spain|0
+1122|Asia (several countries)|2
+1123|Africa (several countries)|2
+1124|South America (several countries)|5
+1125|North and Central America (several countries)|2
+1126|Oceania (several countries)|0
+1127|Europe (several countries)|5
+1129|Africa (several countries)|2
+1132|Argentina|0
+1133|Argentina|0
+1134|China|0
+1135|Uruguay|0
+1136|Latvia|0
+1140|International|2
+1141|South Africa|2
+1142|Nepal|2
+1143|Afghanistan|0
+1146|Spain|0
+1147|Spain|0
+1148|Spain|0
+1149|Spain|0
+1150|Spain|0
+1151|Spain|0
+1152|Spain|0
+1153|Spain|0
+1154|Spain|0
+1155|Spain|0
+1156|Spain|0
+1157|Spain|0
+1158|Spain|0
+1159|Spain|0
+1160|Spain|0
+1161|Spain|0
+1162|Spain|0
+1163|Spain|0
+1164|North and Central America (several countries)|0
+1165|China|0
+1166|France|0
+1170|Europe (several countries)|2
+1171|Ireland|2
+1172|Ireland|2
+1173|Ireland|0
+1174|Ireland|0
+1175|Ireland|0
+1176|Ireland|0
+1177|Ireland|0
+1178|Ireland|0
+1179|Ireland|0
+1180|Ireland|0
+1181|Ireland|0
+1182|Ireland|0
+1183|Ireland|0
+1184|Ireland|0
+1185|Ireland|0
+1186|Ireland|0
+1187|Ireland|0
+1188|Ireland|0
+1189|Ireland|0
+1190|Ireland|0
+1191|Ireland|0
+1192|Ireland|0
+1200|Europe (several countries)|0
+1201|Israel|0
+1202|Italy|0
+1203|International|2
+1204|International|0
+1205|Asia (several countries)|0
+1206|United Kingdom|2
+1208|Canada|0
+1213|Europe (several countries)|0
+1218|Europe (several countries)|0
+1219|Europe (several countries)|2
+1220|Europe (several countries)|0
+1222|Europe (several countries)|2
+1223|Belgium|0
+1224|Germany|0
+1225|Poland|2
+1226|Europe (several countries)|0
+1227|Europe (several countries)|0
+1228|United States|2
+1229|France|0
+1231|International|2
+1233|Saudi Arabia|0
+1234|Oceania (several countries)|0
+1235|Macau|0
+1236|Myanmar|0
+1238|Italy|2
+1239|Asia (several countries)|0
+1240|Norway|0
+1241|South Korea|0
+1242|Ecuador|0
+1243|Japan|2
+1244|Ireland|0
+1245|South Korea|0
+1246|North and Central America (several countries)|0
+1249|Canada|2
+1251|International|0
+1252|International|2
+1253|United Kingdom|2
+1254|United Kingdom|2
+1255|Saudi Arabia|2
+1256|Saudi Arabia|2
+1257|United States|0
+1258|Kazakhstan|0
+1259|Kazakhstan|0
+1261|Lithuania|0
+1262|Lithuania|0
+1263|Lithuania|0
+1264|Venezuela|0
+1265|Venezuela|0
+1267|Mexico|2
+1268|Argentina|0
+1269|Argentina|0
+1270|South America (several countries)|2
+1271|United Kingdom|2
+1272|Australia|0
+1273|United Kingdom|2
+1274|Australia|0
+1275|Australia|0
+1276|Australia|0
+1277|Brazil|0
+1278|Brazil|0
+1279|Asia (several countries)|0
+1280|Brazil|0
+1281|Brazil|0
+1282|Brazil|0
+1283|Brazil|0
+1284|Brazil|0
+1285|Japan|2
+1286|United States|2
+1289|Brazil|0
+1290|Brazil|0
+1291|Brazil|0
+1292|Brazil|0
+1293|Brazil|2
+1294|Brazil|0
+1295|Brazil|0
+1296|Brazil|0
+1297|Turkey|0
+1299|United Kingdom|2
+1300|International|5
+1301|Chile|0
+1302|Europe (several countries)|2
+1303|Asia (several countries)|0
+1304|North and Central America (several countries)|0
+1306|Czechia|5
+1307|Spain|0
+1308|South America (several countries)|0
+1309|Croatia|0
+1310|Europe (several countries)|0
+1311|United Arab Emirates|2
+1312|Philippines|0
+1313|Poland|0
+1314|Australia|0
+1315|Latvia|0
+1316|International|0
+1317|International|2
+1326|International|2
+1327|International|0
+1328|International|2
+1329|International|0
+1330|International|0
+1347|South America (several countries)|0
+1348|Cyprus|0
+1349|Portugal|0
+1350|Portugal|0
+1351|Portugal|0
+1352|Portugal|0
+1354|United Kingdom|2
+1355|North and Central America (several countries)|0
+1357|International|2
+1359|International|5
+1360|South Korea|0
+1361|South Korea|0
+1362|Norway|0
+1363|Norway|0
+1364|Brazil|0
+1365|Brazil|0
+1366|Brazil|0
+1367|Brazil|0
+1368|Brazil|0
+1369|Brazil|0
+1370|Brazil|0
+1371|Brazil|2
+1372|Brazil|0
+1373|Brazil|0
+1374|Brazil|0
+1375|Brazil|0
+1376|Brazil|0
+1377|Brazil|0
+1378|Brazil|0
+1379|Brazil|0
+1380|Brazil|2
+1381|France|0
+1382|France|0
+1383|France|0
+1384|France|0
+1385|France|0
+1386|France|0
+1387|France|0
+1388|France|0
+1389|International|0
+1390|Germany|0
+1391|Germany|0
+1392|International|2
+1393|United States|2
+1397|International|0
+1399|International|2
+1400|Asia (several countries)|0
+1402|Poland|0
+1403|Poland|0
+1404|Poland|0
+1405|Poland|0
+1406|Suriname|0
+1407|Uruguay|0
+1408|Colombia|0
+1409|Oceania (several countries)|0
+1410|International|5
+1413|Europe (several countries)|0
+1414|Europe (several countries)|0
+1415|Africa (several countries)|0
+1422|International|2
+1423|International|2
+1424|International|2
+1425|Romania|0
+1426|Romania|0
+1427|Romania|0
+1428|Romania|0
+1429|Romania|0
+1430|Romania|0
+1431|Romania|0
+1432|Romania|0
+1433|Gibraltar|0
+1434|Greece|0
+1435|Belgium|0
+1436|Puerto Rico|0
+1437|North and Central America (several countries)|2
+1438|International|2
+1439|Australia|5
+1440|United Kingdom|0
+1441|Estonia|0
+1442|Poland|2
+1443|Georgia|0
+1444|Europe (several countries)|2
+1445|North and Central America (several countries)|0
+1446|Greece|0
+1447|Greece|0
+1448|Greece|0
+1449|Greece|0
+1450|Greece|0
+1451|Greece|0
+1452|Europe (several countries)|0
+1453|Europe (several countries)|0
+1454|International|2
+1455|United States|0
+1456|International|5
+1458|Asia (several countries)|0
+1460|Europe (several countries)|0
+1461|Europe (several countries)|0
+1462|Chile|0
+1463|Cambodia|0
+1464|Barbados|0
+1465|South America (several countries)|0
+1466|United States|2
+1467|United States|2
+1468|Hungary|0
+1469|Hungary|0
+1470|Hungary|0
+1471|Hungary|0
+1472|Turkey|0
+1473|Turkey|0
+1474|Turkey|0
+1475|Turkey|0
+1476|International|2
+1477|International|2
+1478|Malta|0
+1481|Czechia|0
+1482|Czechia|0
+1483|Czechia|0
+1484|Europe (several countries)|2
+1485|United States|5
+1488|Antigua and Barbuda|0
+1489|Austria|0
+1490|Ecuador|0
+1494|Germany|0
+1495|Europe (several countries)|0
+1496|Germany|0
+1497|Germany|0
+1498|Germany|0
+1499|Germany|0
+1500|Germany|0
+1501|Germany|0
+1502|Germany|0
+1503|Germany|0
+1504|Germany|0
+1505|Germany|0
+1506|Germany|0
+1507|Germany|0
+1508|Germany|0
+1509|Germany|0
+1510|Germany|0
+1511|Peru|0
+1512|Bulgaria|0
+1513|North Macedonia|0
+1514|Canada|2
+1515|Greece|0
+1516|Italy|0
+1517|Canada|0
+1518|Portugal|2
+1519|Costa Rica|0
+1520|Romania|0
+1521|Argentina|0
+1522|United States|2
+1523|North and Central America (several countries)|0
+1524|International|2
+1525|International|0
+1526|Turkey|0
+1527|Switzerland|0
+1528|Switzerland|0
+1529|Switzerland|0
+1530|United Kingdom|0
+1531|Belgium|0
+1532|Hong Kong|0
+1533|Hong Kong|0
+1534|Africa (several countries)|0
+1535|Romania|0
+1536|Europe (several countries)|0
+1539|The Americas (several countries)|0
+1540|Asia (several countries)|0
+1541|Bulgaria|0
+1542|Bulgaria|0
+1543|Bulgaria|0
+1544|Bulgaria|0
+1545|Asia (several countries)|0
+1546|Oman|0
+1547|International|2
+1548|Bulgaria|0
+1549|Montenegro|0
+1550|Ukraine|0
+1551|Asia (several countries)|0
+1552|Indonesia|0
+1553|Indonesia|0
+1554|Cameroon|0
+1555|Sweden|0
+1556|Bolivia|0
+1557|Sweden|0
+1558|Sweden|0
+1559|Sweden|0
+1560|Sweden|0
+1561|United Kingdom|0
+1562|Sweden|0
+1563|Algeria|0
+1564|United Kingdom|0
+1565|Australia|2
+1566|Finland|0
+1567|Iceland|0
+1568|Mexico|0
+1569|Mexico|0
+1570|Qatar|0
+1571|Mexico|0
+1572|Hong Kong|0
+1573|International|5
+1574|International|2
+1575|United States|2
+1576|Czechia|0
+1577|Czechia|0
+1578|Czechia|0
+1579|Czechia|0
+1580|Czechia|0
+1581|Grenada|0
+1582|Kazakhstan|0
+1583|Kosovo|0
+1584|Czechia|0
+1585|Czechia|0

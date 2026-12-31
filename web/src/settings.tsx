@@ -3,6 +3,7 @@ import { api, message, useApi, type HomeBlock, type LibrarySettings, type Status
 import { AppearancePicker } from "./pages";
 import { Blocks } from "./home";
 import { ListSettings } from "./lists";
+import { SportSettings } from "./sportsettings";
 import { TimingSettings } from "./timing";
 import { RequestSettings } from "./requests";
 import { Quality } from "./movies";
@@ -10,12 +11,12 @@ import { Naming } from "./naming";
 import { Profiles } from "./profiles";
 import { AppBackups } from "./appbackups";
 import { Import } from "./imports";
-import { Choice, follow, PathInput, Problem, Tabs, useAction } from "./ui";
+import { Check, Choice, follow, PathInput, Problem, Tabs, useAction } from "./ui";
 import type { Appearance } from "./skins";
 import { same, SaveLine, useUnsaved } from "./unsaved";
 
 const tabs = [
-  { path: "/settings", name: "Library" }, { path: "/settings/services", name: "Services" }, { path: "/settings/users", name: "Users" },
+  { path: "/settings", name: "Library" }, { path: "/settings/sports", name: "Sports" }, { path: "/settings/services", name: "Services" }, { path: "/settings/users", name: "Users" },
   { path: "/settings/profiles", name: "Quality Profiles" }, { path: "/settings/naming", name: "Naming" }, { path: "/settings/requests", name: "Requests" },
   { path: "/settings/import", name: "Import" }, { path: "/settings/backups", name: "App Backups" }, { path: "/settings/home", name: "Home" }, { path: "/settings/lists", name: "Lists" }, { path: "/settings/theme", name: "Theme" }, { path: "/settings/timing", name: "Timing" },
 ];
@@ -23,18 +24,22 @@ const tabs = [
 const tabOf = (path: string) => tabs.find((t) => t.path === path || (t.path !== "/settings" && path.startsWith(t.path + "/")))?.path ?? "/settings";
 
 // Services and Users are tabs too, each with a component of its own.
-export const SettingsTop = ({ path, go }: { path: string; go: (p: string) => void }) => (
-  <>
-    <header className="head"><div><h1>Settings</h1></div></header>
-    <Tabs label="Settings" tabs={tabs} now={tabOf(path)} go={go} />
-  </>
-);
+export const SettingsTop = ({ path, go }: { path: string; go: (p: string) => void }) => {
+  const sports = useApi<LibrarySettings>("/api/settings/library", "integrations").data?.sportsOn;
+  return (
+    <>
+      <header className="head"><div><h1>Settings</h1></div></header>
+      <Tabs label="Settings" tabs={tabs.filter((t) => sports || t.path !== "/settings/sports")} now={tabOf(path)} go={go} />
+    </>
+  );
+};
 
 export function Settings({ path, status, onStatus, go }: { path: string; status: Status; onStatus: (s: Status) => void; go: (p: string) => void }) {
   const now = tabOf(path);
   return (
     <>
       {now === "/settings" && <><Library /><section><h2>Setup Wizard</h2><p className="muted">Goes through every service again, with instructions for each. What you have now stays.</p><button onClick={() => go("/wizard")}>Open the setup wizard</button></section></>}
+      {now === "/settings/sports" && <SportsTab go={go} />}
       {now === "/settings/profiles" && <Profiles />}
       {now === "/settings/naming" && <Naming />}
       {now === "/settings/requests" && <RequestSettings />}
@@ -48,8 +53,13 @@ export function Settings({ path, status, onStatus, go }: { path: string; status:
   );
 }
 
-type Values = Omit<LibrarySettings, "missing" | "missingShows">;
-const values = ({ missing: _, missingShows: _s, ...rest }: LibrarySettings): Values => rest;
+function SportsTab({ go }: { go: (p: string) => void }) {
+  const { data } = useApi<LibrarySettings>("/api/settings/library", "integrations");
+  return !data ? null : data.sportsOn ? <SportSettings folder={data.sports} /> : <section><h2>Sports Are Off</h2><p>Turn on Enable Sports under Library.</p><button onClick={() => go("/settings")}>Open Library</button></section>;
+}
+
+type Values = Omit<LibrarySettings, "missing" | "missingShows" | "missingSports">;
+const values = ({ missing: _, missingShows: _s, missingSports: _p, ...rest }: LibrarySettings): Values => rest;
 
 function Library() {
   const { data, error, reload } = useApi<LibrarySettings>("/api/settings/library", "profiles");
@@ -73,6 +83,8 @@ function Library() {
         <PathInput label="Movies folder" value={v.folder} onChange={(folder) => change({ folder })} error={act.fields.folder} help="Where Cachearr puts its links, usually /library/movies. Your media server must see it at this same path. Don't use a folder that Radarr manages." />
         <PathInput label="Shows folder" value={v.shows} onChange={(shows) => change({ shows })} error={act.fields.shows} help="Where links for TV shows go. Your media server needs a TV library that covers this folder. Leave it empty if you only want movies, and don't use one that Sonarr manages." />
         {!v.shows && v.folder && beside !== v.folder && <button type="button" onClick={() => change({ shows: beside })}>Use {beside}</button>}
+        <div><Check label="Enable Sports (experimental)" checked={v.sportsOn} onChange={(sportsOn) => change({ sportsOn, sports: v.sports || (sportsOn ? v.folder.replace(/[^/]+$/, "sports") : "") })} /><p className="help">Adds sports to Library, Home, Calendar, Watch History and these settings. Turning it off hides them again. Nothing you have is deleted.</p></div>
+        {v.sportsOn && <PathInput label="Sports folder" value={v.sports} onChange={(sports) => change({ sports })} error={act.fields.sports} help="Where links for sports go. It has to be separate from movies and shows, because sports bring their own pictures and details." />}
         <Quality value={v.profile} onChange={(profile) => change({ profile })} error={act.fields.profile} />
         <Choice label="Start looking for new movies" value={v.available} onChange={(available) => change({ available: available as LibrarySettings["available"] })} error={act.fields.available}
           options={[{ value: "digital", label: "When they're out to stream or buy (recommended)" }, { value: "physical", label: "When they're out on disc" }, { value: "cinema", label: "As soon as they're in theaters" }]} />

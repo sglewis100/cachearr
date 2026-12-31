@@ -235,7 +235,7 @@ export function Points({ points, score }: { points: Point[]; score: number }) {
 }
 
 // What a search found, best first, with a search and filters. Rejected releases stay hidden until asked for.
-export function Releases<R extends Result & { covers?: string }>({ results, using, partly, manage, busy, pending, onUse }: { results: R[]; using?: string; partly?: Map<string, number>; manage: boolean; busy: boolean; pending?: string; onUse: (r: R) => void }) {
+export function Releases<R extends Result & { covers?: string }>({ results, using, partly, manage, busy, pending, onUse }: { results: R[]; using?: string | string[]; partly?: Map<string, number>; manage: boolean; busy: boolean; pending?: string; onUse: (r: R) => void }) {
   const [f, setF] = useState(anyRelease);
   const set = (k: keyof typeof f) => (v: string) => setF({ ...f, [k]: v });
   const shown = pick(results, f), from = providers(results);
@@ -252,7 +252,7 @@ export function Releases<R extends Result & { covers?: string }>({ results, usin
         <li key={r.hash + n} className={!r.reason && !r.service && !r.untried ? "uncached" : undefined}>
           <div><p className="release">{r.title}</p>{r.covers && <p className="muted">{r.covers}{!!partly?.get(r.hash) && <>, <strong className="status ok">in use for {partly.get(r.hash)}</strong></>}</p>}<p className={r.reason || (!r.service && !r.untried) ? "problem" : "muted"}>{r.reason || (r.service ? `${r.score} points, ${gb(r.size)}, cached on ${r.service}` : r.untried && !r.hash ? `${r.score} points, ${gb(r.size)}, a Usenet post that wasn't tried yet` : r.untried ? `${r.score} points, ${gb(r.size)}, not tried on ${r.untried} yet` : <><strong>Not cached</strong>, {minus(r.score)} points, {gb(r.size)}</>)}</p>
             {!r.reason && r.points.length > 0 && <details><summary>Why this score</summary><Points points={r.points} score={r.score} /></details>}</div>
-          {using && r.hash === using ? <span className="status ok">In use</span> : pending && r.hash === pending ? <span className="muted"><span className="spinner" aria-hidden="true" />Getting it ready…</span> : manage && r.hash && (r.service || r.untried) && <button disabled={busy} aria-label={`${r.service ? "Use" : "Try"} ${r.title}`} onClick={() => onUse(r)}>{r.service ? "Use this" : "Try this"}</button>}
+          {using && [using].flat().includes(r.hash) ? <span className="status ok">In use</span> : pending && r.hash === pending ? <span className="muted"><span className="spinner" aria-hidden="true" />Getting it ready…</span> : manage && r.hash && (r.service || r.untried) && <button disabled={busy} aria-label={`${r.service ? "Use" : "Try"} ${r.title}`} onClick={() => onUse(r)}>{r.service ? "Use this" : "Try this"}</button>}
         </li>
       ))}</ul>}
     </div>

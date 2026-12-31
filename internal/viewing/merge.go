@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode"
 
 	"cachearr/internal/adapter"
 )
@@ -27,9 +28,13 @@ type merge struct {
 	link   link
 	server string
 	now    int64
-	found  int // new viewings
+	found  int              // new viewings
+	events map[string]event // by what
 	err    error
 }
+
+// event is the sports event that something was found to be.
+type event struct{ id, sport string }
 
 func (m *merge) do(q string, args ...any) {
 	if m.err == nil {
@@ -194,6 +199,11 @@ func (m *merge) known(w *adapter.Watched) string {
 			w.Length = int64(runtime) * 60
 		}
 	}
+	if !ok {
+		if what := m.event(w); what != "" {
+			return what
+		}
+	}
 	what := fmt.Sprintf("%s %d", table, w.TMDB)
 	if w.TMDB == 0 {
 		what = fmt.Sprintf("%s %s %d", table, strings.ToLower(w.Title), w.Year)
@@ -201,6 +211,53 @@ func (m *merge) known(w *adapter.Watched) string {
 	if w.Episode {
 		what += fmt.Sprintf(" %dx%d", w.Season, w.Number)
 	}
+	return what
+}
+
+// plain is a title as it's compared: servers that go by file names leave out some signs.
+func plain(title string) string {
+	return strings.Join(strings.FieldsFunc(strings.ToLower(title), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }), " ")
+}
+
+// event finds the sports event something is, by its title in media servers. It's known for good once someone watched it.
+func (m *merge) event(w *adapter.Watched) string {
+	if m.err != nil {
+		return ""
+	}
+	q, args := "season=0 AND ABS(year-?)<=1", []any{w.Year}
+	if w.Episode {
+		q, args = "season=? AND number=?", []any{w.Season, w.Number}
+	} else if w.Year == 0 {
+		q, args = "season=0", nil
+	}
+	rows, err := m.tx.QueryContext(m.ctx, "SELECT e.id,l.sport,f.shown,f.year,e.name FROM sport_files f JOIN sport_events e ON e.id=f.event_id JOIN sport_leagues l ON l.id=e.league_id WHERE f."+strings.Replace(q, "(year", "(f.year", 1)+
+		" UNION ALL SELECT event_id,sport,title,year,episode FROM viewings WHERE kind='sport' AND "+q, append(slices.Clone(args), args...)...)
+	if err != nil {
+		m.err = err
+		return ""
+	}
+	defer rows.Close()
+	what := ""
+	for rows.Next() {
+		var x event
+		var title, name string
+		var year int
+		if m.err = rows.Scan(&x.id, &x.sport, &title, &year, &name); m.err != nil {
+			return ""
+		}
+		if what == "" && plain(title) == plain(w.Title) {
+			what = "sport " + x.id + " " + plain(title)
+			w.TMDB, w.Title, w.Year = 0, title, year
+			if w.Episode {
+				w.Name = name
+			}
+			if m.events == nil {
+				m.events = map[string]event{}
+			}
+			m.events[what] = x
+		}
+	}
+	m.err = rows.Err()
 	return what
 }
 
@@ -306,8 +363,12 @@ func (m *merge) insert(what string, s step) string {
 	if w.Episode {
 		kind = "episode"
 	}
-	m.do(`INSERT INTO viewings(id,user_id,what,kind,tmdb_id,title,year,season,number,episode,length,service_id,server,device,at,position,finished,by_hand,measured)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, m.link.user, what, kind, w.TMDB, w.Title, w.Year, w.Season, w.Number, w.Name, w.Length, m.link.service, m.server, s.device, s.at, s.position, s.finished, s.byHand, s.seconds >= 0)
+	x, ok := m.events[what]
+	if ok {
+		kind = "sport"
+	}
+	m.do(`INSERT INTO viewings(id,user_id,what,kind,tmdb_id,title,year,season,number,episode,length,service_id,server,device,at,position,finished,by_hand,measured,sport,event_id)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, m.link.user, what, kind, w.TMDB, w.Title, w.Year, w.Season, w.Number, w.Name, w.Length, m.link.service, m.server, s.device, s.at, s.position, s.finished, s.byHand, s.seconds >= 0, x.sport, x.id)
 	m.found++
 	return id
 }

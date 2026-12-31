@@ -1,17 +1,22 @@
 import { useEffect, useMemo, useState } from "react";
 import { apply, asked, extras, fit, matches, none, type Entry, type Filter, type Kinds } from "./filter";
+import { useOrder } from "./shows";
 import { Check, Choice, Input } from "./ui";
 
 const any = (label: string, ...o: [string, string][]) => [{ value: "", label }, ...o.map(([value, label]) => ({ value, label }))];
 
 // The search bar and filters above a list of titles. Choices last until the browser tab is closed.
 // With finds, a search can go on outside the library, also when something here matches. The choices stay when
-// going from movies to shows, as far as they make sense there.
+// going from movies to shows, as far as they make sense there. Each library has a sort order of its own, which the browser keeps.
 export function Browse({ what, entries, onShown, finds, manage }: { what: Kinds; entries: Entry[]; onShown: (ids: string[]) => void; finds: { label: string; run: (text: string) => void }[]; manage: boolean }) {
   const files = what === "movies" && manage; // a show has many files, so filters about one don't apply
-  const [f, setF] = useState<Filter>(() => { const link = asked(location.search); if (link) return link; try { return fit({ ...none, ...JSON.parse(sessionStorage.getItem("browse") ?? "{}") }, what, manage, entries); } catch { return none; } });
+  const [kept, keep] = useOrder(`sort ${what}`, none.sort);
+  const [picked, setF] = useState<Filter>(() => { const link = asked(location.search); if (link) return { ...link, sort: new URLSearchParams(location.search).get("sort") ?? "" }; try { return fit({ ...none, ...JSON.parse(sessionStorage.getItem("browse") ?? "{}"), sort: "" }, what, manage, entries); } catch { return { ...none, sort: "" }; } });
+  const sorts = [["title", "Title"], ["added", "Recently added"], ["newest", "Newest first"], ["oldest", "Oldest first"], ["liked", "Highest user score"], ["size", "Largest file"], ["score", "Lowest file score"]].filter(([key]) => files || (key !== "size" && key !== "score")).map(([value, label]) => ({ value: value!, label: label! }));
+  // A link can ask for an order just this once.
+  const sort = [picked.sort, kept].find((x) => sorts.some((o) => o.value === x)) ?? none.sort, f = useMemo(() => ({ ...picked, sort }), [picked, sort]);
   const [open, setOpen] = useState(() => extras(f) > 0);
-  const set = (x: Partial<Filter>) => setF({ ...f, ...x });
+  const set = (x: Partial<Filter>) => setF({ ...picked, ...x });
   const shown = useMemo(() => apply(entries, f), [entries, f]);
   useEffect(() => { sessionStorage.setItem("browse", JSON.stringify(f)); }, [f]);
   // The filters can change from here on, so the address stops naming them.
@@ -26,7 +31,7 @@ export function Browse({ what, entries, onShown, finds, manage }: { what: Kinds;
       <div className="browse-main">
         <Input label="Search by title, year, genre or person" type="search" value={f.text} onChange={(text) => set({ text })} />
         <Choice label="Status" value={f.status} onChange={(status) => set({ status })} options={any("All", ["ready", `Ready (${count("ready")})`], ["missing", `Missing (${count("missing")})`], ["broken", `Broken (${entries.filter((e) => e.broken).length})`], ...(manage ? [["better", `Needs upgrade (${entries.filter((e) => e.better).length})`] as [string, string]] : []), ["unreleased", `Not released yet (${count("unreleased")})`], ...(count("unwanted") || f.status === "unwanted" ? [["unwanted", `Not wanted (${count("unwanted")})`] as [string, string]] : []))} />
-        <Choice label="Sort by" value={f.sort} onChange={(sort) => set({ sort })} options={[["title", "Title"], ["added", "Recently added"], ["newest", "Newest first"], ["oldest", "Oldest first"], ["liked", "Highest user score"], ["size", "Largest file"], ["score", "Lowest file score"]].filter(([key]) => files || (key !== "size" && key !== "score")).map(([value, label]) => ({ value: value!, label: label! }))} />
+        <Choice label="Sort by" value={sort} onChange={(x) => { keep(x); setF({ ...picked, sort: "" }); }} options={sorts} />
         <button aria-expanded={open} onClick={() => setOpen(!open)}>Filters{n ? ` (${n})` : ""}</button>
       </div>
       {open && (
@@ -47,7 +52,7 @@ export function Browse({ what, entries, onShown, finds, manage }: { what: Kinds;
       )}
       <div className="browse-count">
         <p role="status" className="muted">{shown.length === entries.length ? `${entries.length} ${entries.length === 1 ? what.replace(/s$/, "") : what}` : shown.length ? `${shown.length} of ${entries.length} ${what}` : `No ${what} match.`}</p>
-        {(f.text || f.status || n > 0) && <button onClick={() => setF({ ...none, sort: f.sort })}>Clear search and filters</button>}
+        {(f.text || f.status || n > 0) && <button onClick={() => setF({ ...none, sort: picked.sort })}>Clear search and filters</button>}
         {f.text.trim() && finds.map((x) => <button key={x.label} className={shown.length ? undefined : "primary"} aria-haspopup="dialog" onClick={() => x.run(f.text.trim())}>{x.label}</button>)}
       </div>
     </section>

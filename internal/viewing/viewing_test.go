@@ -440,6 +440,46 @@ func TestTrackers(t *testing.T) {
 }
 
 // What doesn't fit in one go follows two minutes later, unless the tracker wants to be left alone.
+func TestSports(t *testing.T) {
+	r := setup(t)
+	r.now = r.now.Add(-12 * time.Hour)
+	r.must(r.Connect(t.Context(), r.ann, "diary", adapter.Values{"url": "http://diary:80", "key": "ann"}))
+	r.now = r.now.Add(12 * time.Hour)
+	for _, q := range []string{"INSERT INTO sport_leagues(id,name,sport,start,begin,created_at) VALUES('l','UFC','Combat',8,'2026-01-01',0)",
+		"INSERT INTO sport_events(id,league_id,name,day,ends) VALUES('ev-1','l','UFC 331: Pereira vs Ankalaev','2026-09-12',0),('raw-4','l','WWE Raw #1704','2026-09-07',0)",
+		`INSERT INTO sport_files(event_id,part,service_id,service,hash,title,target,size,score,points,link,shown,year,season,number,linked_at,check_at) VALUES
+			('ev-1','','x','TorBox','h','r','t',1,1,'[]','a','UFC 331: Pereira vs Ankalaev',2026,0,0,0,0),('raw-4','','x','TorBox','h','r','t',1,1,'[]','b','WWE Raw',0,2026,907,0,0)`} {
+		if _, err := r.db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fight := adapter.Watched{Title: "UFC 331 - Pereira vs Ankalaev", Year: 2026, Length: 3 * 3600}
+	raw := adapter.Watched{Episode: true, Title: "WWE Raw", Season: 2026, Number: 907, Name: "Episode 907", Length: 3 * 3600}
+	r.tell(0, adapter.Viewings{Marks: []adapter.Mark{mark("1", fight, true, 0), mark("2", raw, true, 0), mark("3", film, true, 0)}, Plays: []adapter.Play{r.play("1", 5*time.Hour, 3*time.Hour), r.play("2", 9*time.Hour, 3*time.Hour), r.play("3", 2*time.Hour, time.Hour)}})
+	h, err := r.History(t.Context(), r.ann, Filter{Kind: "sport"})
+	r.must(err)
+	if len(h.Items) != 2 || h.Events != 2 || h.Movies != 0 || h.Items[0].Title != "UFC 331: Pereira vs Ankalaev" || h.Items[0].Library != "sports/ev-1" || h.Items[1].Episode != "WWE Raw #1704" || !slices.Equal(h.Sports, []string{"Combat"}) {
+		t.Errorf("%+v", h)
+		for _, e := range h.Items {
+			t.Errorf("%+v", e)
+		}
+	}
+	r.sent("ann: 10331 0x0") // the film, and nothing else
+	c, err := r.Chart(t.Context(), r.ann, "days")
+	r.must(err)
+	if b := c.Bars[6]; b.Sports != 2 || b.Movies != 1 || b.Episodes != 0 || b.SportTime == 0 {
+		t.Errorf("%+v", b)
+	}
+	// Known also after its file is gone.
+	if _, err := r.db.Exec("DELETE FROM sport_files"); err != nil {
+		t.Fatal(err)
+	}
+	r.tell(1, adapter.Viewings{Marks: []adapter.Mark{mark("1", fight, true, 0)}})
+	if h, err = r.History(t.Context(), r.ann, Filter{Kind: "movie"}); err != nil || len(h.Items) != 1 {
+		t.Errorf("%+v %v", h, err)
+	}
+}
+
 func TestBacklog(t *testing.T) {
 	r := setup(t)
 	ctx := t.Context()

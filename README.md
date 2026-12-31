@@ -130,6 +130,15 @@ Choose **Library**, then **Add movie**. Add one or several, then close the windo
   </tr>
 </table>
 
+**Sports, if you want them.** Follow leagues, teams and fighters, and get single events from the past. It's experimental, and off until you turn it on. See [Sports](docs/guide.md#sports).
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/sports.webp" alt="Sports in the Library, with posters of events and lists to choose a sport and a league"></td>
+    <td width="50%"><img src="docs/images/sports-past.webp" alt="Past events, some ready and one with a button to get it"></td>
+  </tr>
+</table>
+
 <p align="center">
   <img src="docs/images/phone-movies.webp" alt="The Library page on a phone" width="260">
   &nbsp;&nbsp;
@@ -137,7 +146,7 @@ Choose **Library**, then **Add movie**. Add one or several, then close the windo
   <br>It works on a phone too, in light or dark.
 </p>
 
-<sub>The screenshots show a demo library of freely licensed and public domain titles, with made-up releases. Titles and artwork are from TMDB, and episode lists from TVmaze.</sub>
+<sub>The screenshots show a demo library of freely licensed and public domain titles, with made-up releases. Titles and artwork are from TMDB, and episode lists from TVmaze. The sports are made up, with drawn posters, except the public domain film of Dempsey vs Carpentier from 1921 and its poster ([Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Dempsey_Carpentier_1921_fight_film_poster.jpg)).</sub>
 
 ## What it works with
 
@@ -149,6 +158,7 @@ Choose **Library**, then **Add movie**. Add one or several, then close the windo
 | Media server | Silo, Plex, Emby, Jellyfin |
 | Titles and artwork | TMDB (needed, free key) |
 | Extra details | TheTVDB for episode numbers or the whole episode order, OMDb for IMDb and Rotten Tomatoes scores (both optional, with your own key) |
+| Sports schedules (experimental) | Sportarr (optional, no key) |
 | Lists | MDBList (optional, free key) |
 | Subtitles | Bazarr |
 | Watch trackers | MDBList, Simkl, Scrob, Yamtrack |
@@ -162,6 +172,7 @@ One of each is enough, and notifications, subtitles, lists and trackers are opti
 - **Less tested:** Plex, Emby and Jellyfin. They have picked up new titles and removals for real, and Cachearr noticed what was playing on each. Emby shows new titles after about 90 seconds, which is its own default delay.
 - **Work for real:** the other indexers, and email, ntfy, webhooks and Apprise. Also MDBList, Yamtrack and Scrob, and reading watch history from Silo, Emby and Jellyfin. Reading it from Plex is less tested.
 - **Slow:** TorBox WebDAV, and rdt-client with TorBox, which needs that mount too. New releases take several minutes to show up, and files read several times slower than through Decypharr. Use Decypharr if you can.
+- **Experimental:** [sports](docs/guide.md#sports), new in 1.0 beta 1 and off until you turn them on.
 - **Not tried for real yet:** TorBox's own Usenet.
 
 ## Guides
@@ -195,7 +206,7 @@ If you'd rather write the Docker files yourself:
 
 Cachearr collects no usage data. It contacts only the services you connect, and the indexers in Prowlarr or NZBHydra2 when they send it there for a file. The [privacy policy](docs/privacy.md) lists what it keeps and what each service gets, and the [terms of use](docs/terms.md) say what's up to you.
 
-This product uses the TMDB API but is not endorsed or certified by TMDB. Exact air times come from [TVmaze](https://www.tvmaze.com) (CC BY-SA). It needs no key, and Cachearr sends it only a show's public ID number. With your own keys, episode numbers also come from [TheTVDB](https://www.thetvdb.com), and scores from [OMDb](https://www.omdbapi.com). Cachearr isn't endorsed by either.
+This product uses the TMDB API but is not endorsed or certified by TMDB. Exact air times come from [TVmaze](https://www.tvmaze.com) (CC BY-SA). It needs no key, and Cachearr sends it only a show's public ID number. With your own keys, episode numbers also come from [TheTVDB](https://www.thetvdb.com), and scores from [OMDb](https://www.omdbapi.com). Sports schedules come from [Sportarr](https://sportarr.net), with data from [TheSportsDB](https://www.thesportsdb.com). Cachearr isn't endorsed by any of them.
 
 ## Develop
 
