@@ -6,7 +6,7 @@ What changed in each version of Cachearr, newest first.
 
 ## 1.0b1 (2026-12-31)
 
-The first beta of 1.0. To try it, use the image tag `1.0b1`. `latest` stays on 0.9.4 until 1.0 is ready. Make a backup first (Settings, under App Backups), because an older version can't open the newer database.
+The first beta of 1.0. To try it, see [Try a beta](docs/install.md#try-a-beta). `latest` stays on 0.9.4 until 1.0 is ready. Make a backup first (Settings, under App Backups), because an older version can't open the newer database.
 
 - **Sports, experimental and off by default:** follow leagues, teams, fighters and the Olympics, and Cachearr links their events once they're cached. Turn it on in Settings, under Library. See [Sports](docs/guide.md#sports).
   - Browse, Upcoming, Past, Following and Find Sports in the Library, with events also on Home and in the Calendar and Watch History.

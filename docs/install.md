@@ -229,6 +229,35 @@ services:
     image: example/something-else:latest
 ```
 
+### Try a beta
+
+Betas have new features that need more testing. The setup script and `latest` always give you the last full version, so you only get a beta if you choose it. The [version history](../CHANGELOG.md) says which one is newest.
+
+1. **Make a backup** in Cachearr, under **Settings**, **App Backups**. You need it if you want to go back, because an older version can't open a newer database.
+2. **Choose the version.** In Cachearr's folder, put this in `compose.override.yaml`. If the file already starts with `services:`, add only the two lines below that. If your container has another name in `compose.yaml`, use that instead of `cachearr`.
+
+   ```yaml
+   services:
+     cachearr:
+       image: ghcr.io/sglewis100/cachearr:1.0b1
+   ```
+
+3. **Get it and restart:**
+
+   ```bash
+   docker compose pull cachearr && docker compose up -d cachearr
+   ```
+
+For a new install, run the setup script first, then do steps 2 and 3.
+
+A beta stays on that version until you change the number. When the full version is out, remove those lines and update as usual.
+
+**To go back to the version before:**
+
+1. Remove those lines, and run `docker compose down cachearr`.
+2. Move everything inside `/srv/config/cachearr` somewhere safe, but keep the folder itself.
+3. Run `docker compose up -d cachearr`, open Cachearr, and choose to restore on its welcome screen. You need the backup file and its password.
+
 ## Start over
 
 This removes the containers in Cachearr's folder. Your debrid account isn't changed.
