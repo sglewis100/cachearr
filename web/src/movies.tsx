@@ -222,7 +222,9 @@ const minus = (n: number) => String(n).replace("-", "\u2212"); // a true minus s
 const group = "Release group";
 
 // Laid out like a nutrition label. The release group only counts if the profile prefers some.
-export function Points({ points, score }: { points: Point[]; score: number }) {
+// A release that was ruled out has no points. Before 0.9.5, that was saved as null.
+export function Points({ points, score }: { points: Point[] | null; score: number }) {
+  if (!points?.length) return <p className="muted">There are no Score Facts, because Cachearr wouldn't have picked this release by itself.</p>;
   const ruled = points.some((p) => p.label === group);
   return (
     <div className="score-label"><table className="points"><caption>Score Facts</caption><tbody>

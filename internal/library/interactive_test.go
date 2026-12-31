@@ -111,7 +111,7 @@ func TestInteractiveShow(t *testing.T) {
 		}
 	}
 	d := h.see(x.ID)
-	if e := d.season(1).Episodes[0]; e.Copy == nil || !e.Copy.Manual || d.season(1).Note != "Linked 3 episodes from the release you matched." {
+	if e := d.season(1).Episodes[0]; e.Copy == nil || !e.Copy.Manual || e.Copy.Points == nil || d.season(1).Note != "Linked 3 episodes from the release you matched." {
 		t.Errorf("%+v %s", e.Copy, d.season(1).Note)
 	}
 	if f = h.lookup("shows", x.ID, "Open Show"); !f.row(t, "DVD").Current {
@@ -164,6 +164,9 @@ func TestInteractiveMovie(t *testing.T) {
 	d := h.details(m.ID)
 	if to, _ := os.Readlink(d.link); f.Error != "" || !strings.HasSuffix(to, "Two.mkv") || d.Copy.Hash != hash("b") || !d.Copy.Manual {
 		t.Errorf("%+v %s %+v", f, to, d.Copy)
+	}
+	if d.Copy.Points == nil {
+		t.Error("the page needs a list, also for a release that got no score")
 	}
 }
 

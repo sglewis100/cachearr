@@ -4,6 +4,10 @@ What changed in each version of Cachearr, newest first.
 
 > **Why can't I download versions before 0.8.5?** They were made while Cachearr was private, and they lack the safer setup and sign-in that came with 0.8.5. Their images and downloads were removed so that nobody installs one by accident. The notes below stay for reference, and the older code is still in the repository's commit history.
 
+## 0.9.5 (2026-12-31)
+
+- **Fixed:** a movie's page didn't open, and a show's could fail too, after you matched a release that Cachearr would have ruled out. Pages already affected open again after the update.
+
 ## 0.9.4 (2026-12-30)
 
 - **A shorter menu:** nine items instead of fifteen. Every page is still there, and old links and bookmarks still work.
