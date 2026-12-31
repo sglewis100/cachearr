@@ -226,6 +226,81 @@ func TestManyFailuresStopRepairs(t *testing.T) {
 	}
 }
 
+// An hour after a pause every failed file is read again. Few that still fail are replaced, and with many a
+// person has to look.
+func TestPauseEndsByItself(t *testing.T) {
+	setup := func() *home {
+		h := newHome(t, singlesOf()...)
+		d := h.addShow("all")
+		h.hunt(d.ID, 1, 0, "")
+		h.hunt(d.ID, 2, 0, "")
+		h.w.Set(func(w *fake.World) {
+			for _, x := range w.Releases {
+				os.RemoveAll(filepath.Join(w.Mount, "__all__", x.Title))
+			}
+		})
+		for range 3 {
+			h.round()
+			h.later(11 * time.Minute)
+		}
+		if x := h.health(); !x.Paused || x.Again <= h.Now().Unix() {
+			t.Fatalf("%+v", x)
+		}
+		return h
+	}
+	back := func(h *home, from, to int) {
+		h.w.Set(func(w *fake.World) {
+			for _, x := range w.Releases[from:to] {
+				w.Fill(x)
+			}
+		})
+	}
+	h := setup()
+	back(h, 0, 3)
+	h.round()
+	if x := h.health(); !x.Paused || len(x.Avoided) != 0 { // not before its time
+		t.Fatalf("%+v", x)
+	}
+	h.later(time.Hour)
+	h.round()
+	if x := h.health(); x.Paused || len(x.Problems) != 2 || x.Problems[0].State != broken || len(x.Avoided) != 2 || h.queued(jobShowSearch) == 0 {
+		t.Fatalf("%+v", x)
+	}
+
+	h = setup()
+	h.later(time.Hour)
+	h.round()
+	if x := h.health(); !x.Paused || x.Again != 0 || !strings.Contains(x.Reason, "5 files") || len(x.Avoided) != 0 {
+		t.Fatalf("%+v", x)
+	}
+	h.later(5 * time.Hour)
+	h.round()
+	if x := h.health(); !x.Paused || len(x.Avoided) != 0 { // it waits for as long as it takes
+		t.Fatalf("%+v", x)
+	}
+	var told int
+	h.db.QueryRow("SELECT COUNT(*) FROM events WHERE action='health.help'").Scan(&told)
+	if told != 1 {
+		t.Fatal(told)
+	}
+	// A person who doesn't want to wait gets all of them read at once, also what failed a minute ago.
+	h.db.Exec("UPDATE episode_copies SET health='suspect',since=?1,check_at=?1+600 WHERE current=1", h.Now().Unix()-60)
+	back(h, 0, 2)
+	if err := h.Resume(t.Context(), "sam"); err != nil {
+		t.Fatal(err)
+	}
+	h.round()
+	if x := h.health(); x.Paused || len(x.Problems) != 3 || x.Problems[0].State != broken || len(x.Avoided) != 3 || h.queued(jobShowSearch) == 0 {
+		t.Fatalf("%+v", x)
+	}
+	back(h, 0, 5)
+	h.later(2 * time.Hour)
+	h.round()
+	if x := h.health(); x.Paused || len(x.Problems) != 0 {
+		t.Fatalf("%+v", x)
+	}
+}
+
 func TestBrokenEpisodeIsReplaced(t *testing.T) {
 	h := newHome(t,
 		pack("Open.Show.S01.1080p.WEB-DL.H264-GOOD", "a", true, episodeFiles(1, 1, 2, 3, 4)...),
@@ -352,7 +427,7 @@ func TestStrikes(t *testing.T) {
 		return (until - at.Unix()) / 86400
 	}
 	hit := func() {
-		if err := strike(t.Context(), h.db, "torbox", "x", "Title", "why", false, at); err != nil {
+		if err := h.strike(t.Context(), h.db, "torbox", "x", "Title", "why", false, at); err != nil {
 			t.Fatal(err)
 		}
 	}

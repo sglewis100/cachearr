@@ -70,6 +70,8 @@ var deeds = map[string]deed{
 	"release.allowed":             {"settings", "allowed a release again: {s}", "/blacklist"},
 	"settings.library_changed":    {"settings", "changed the library settings", "/settings"},
 	"settings.requests_changed":   {"settings", "changed the request settings", "/settings/requests"},
+	"settings.lists_changed":      {"settings", "changed which lists there are", "/settings/lists"},
+	"settings.timing_changed":     {"settings", "changed the timing settings", "/settings/timing"},
 	"settings.health_changed":     {"settings", "changed the file check settings", "/files"},
 	"settings.appearance_changed": {"settings", "changed the default theme", "/settings/theme"},
 	"settings.home_changed":       {"settings", "changed what Home shows", "/settings/home"},

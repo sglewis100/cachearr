@@ -97,6 +97,24 @@ The search at the top of the menu finds any title in your library. Press `/` on 
 
 People with the Limited role can search for titles and request them. Admins and people with the Full role approve or decline requests, with a reason if they like. Under Settings you can limit how many each person makes in a week, or approve everything automatically, and under Users you can choose differently for one person. "Approve all" on the Requests page answers everything that's waiting, or one person's requests.
 
+## Lists
+
+**Lists**, just above Calendar in the menu, helps you find something to watch. It has three tabs, and nothing is ever added or requested by itself. Every title has one button: **Open** when it's in the library, **Add** if you may add titles, **Request** if you may ask for them, or **Remove request** when you already did.
+
+- **Lists** shows what's popular, trending, most watched and most anticipated, from MDBList. Where a list has choices, such as the last day, week or month, Cachearr remembers yours.
+- **Collections** has films that belong together, such as a series and its sequels. Open one to see every title, then choose **Add all** or **Request all**. You see how many that is first, and titles that are already there are skipped. Each requested title counts toward your weekly limit. People who can approve requests can approve a whole collection at once.
+- **Awards** has the winners and nominees of ten awards and festivals by year: the Oscars, Golden Globes, BAFTA, Emmys, Cannes, Venice, Berlin, Sundance, Toronto and the Razzies.
+
+To set it up:
+
+1. **An admin adds MDBList** under Services in Settings. One free key is enough for everyone. Collections from TMDB and the awards work without it.
+2. **An admin chooses which lists there are** in Settings, under Lists.
+3. **Everyone arranges their own** in **My Profile**, then **Lists**: turn lists on or off, and put them in order. If you connected your own MDBList account under Tracking, your lists there appear too. They start turned off, and only you see them.
+
+Cachearr refreshes lists a few times a day, and everyone shares the same copy. When MDBList can't be reached, the last one stays.
+
+**Where the awards come from:** Wikipedia's pages about each year, matched to TMDB through Wikidata. That was done once, for the file that comes with Cachearr, so your server asks neither. New winners arrive with new versions of Cachearr. A few old titles aren't on TMDB, so they're shown without a button. If you find a mistake, please report it on GitHub.
+
 ## Moving from Sonarr and Radarr
 
 Connect them under Services in Settings, then choose titles under Import. You can filter the list, import a few titles or all of them, and copy which episodes Sonarr monitors. Cachearr only reads from Sonarr and Radarr. It finds its own release for each title, one title at a time and up to 30 an hour unless you change that, and prefers a release that's already in your account when it scores about as well as the best one. Cachearr uses its own library folders, so nothing you have now is moved. Once a title is imported, stop Sonarr or Radarr from managing it: they may delete a release that Cachearr also uses.
@@ -124,11 +142,11 @@ Each person chooses what they get and how, in **My Profile**, then **Notificatio
 
 Email needs a mail server, which an admin adds once under Services in Settings, then Notifications. ntfy.sh needs nothing there. Your own ntfy server can be added in the same place, so that people can use it. Everyone else can only use ntfy.sh or that server, so nobody can use notifications to reach other machines on your network. For links in messages, enter Cachearr's address there too. Times follow the container's `TZ`.
 
-Cachearr waits two minutes before sending, so things that happen close together arrive as one message. The Notifications page shows what is still waiting, and when it goes out. Each one says who did it or asked for it. You can also be told about sign-ins, account changes, added and removed titles, and changed settings; those start turned off, except removed titles.
+Cachearr waits a little before sending, usually two minutes, so things that happen close together arrive as one message. The Notifications page shows what is still waiting, and when it goes out. Each one says who did it or asked for it. You can also be told about sign-ins, account changes, added and removed titles, and changed settings; those start turned off, except removed titles.
 
 People only get news they may see. Someone who can only request hears about their own requests, and when a title is ready to watch, without how it scored or where it came from.
 
-The Notifications page keeps news for 90 days. What you see there is your own choice too, in the same place in My Profile.
+The Notifications page keeps news for 90 days, unless an admin changed that. What you see there is your own choice too, in the same place in My Profile.
 
 ## Watch history and trackers
 
@@ -136,7 +154,7 @@ Cachearr can keep one history of what you watch, whichever media server you watc
 
 1. **An admin links the accounts.** In Settings, under Users, choose **Link accounts** and say whose each account on Plex, Emby, Jellyfin and Silo is. On Silo, that's a profile.
 2. **You turn it on** in **My Profile**, then **Tracking**.
-3. **Connect trackers there if you like:** MDBList, Scrob or Yamtrack. You can use several at once. Cachearr checks for new viewings every 15 minutes and marks what you finished as watched on each.
+3. **Connect trackers there if you like:** MDBList, Scrob or Yamtrack. You can use several at once. Cachearr checks for new viewings every 15 minutes, unless an admin changed that, and marks what you finished as watched on each.
 
 **Watch History** in the menu has everything, with filters. **Your Viewing** on your Home page shows how much you watched, and choosing a number or a bar opens what's behind it. Movies and episodes you've seen get a mark in the library, which you can turn off.
 
@@ -159,6 +177,23 @@ Scrob and Yamtrack run on your own server. Anyone who can manage services can en
 The **Tasks** page, for people who can manage Cachearr, lists everything it does on a schedule: what each task is for, when it ran, how that went, and when it runs next. **Run now** starts one early.
 
 Services that work are checked every 15 minutes. One that has a problem is checked every 5 minutes until it works again.
+
+## Timing
+
+Admins can change how long Cachearr waits for things in **Settings**, under **Timing**: how often it checks services and files, how long it waits between searches, how long a failed release stays on the Blacklist, and more. Each value shows its range and its default. The times in this guide are the defaults.
+
+Changes count from then on. What's on the Blacklist already keeps its dates. **Use all defaults** puts everything back.
+
+## When repairs are paused
+
+When a file can't be read any more, Cachearr replaces it. When many fail within an hour, something bigger is probably wrong, such as a mount that's down. Cachearr then pauses repairs, replaces nothing and blames no release.
+
+An hour later it reads all of the failed files again:
+
+- **Most can be read:** repairs go on by themselves, and only the files that still fail are replaced.
+- **Too many still fail:** repairs stay paused, and Cachearr asks for your help. Check that your debrid service works and that the mount shows files. Once the files can be read again, repairs go on by themselves. To not wait, choose **Repair them anyway** on the File Health page. Cachearr then reads them once more right away, and starts to replace the ones that fail again.
+
+"Many" means at least 5 files from 3 releases, and either 20 files or more than 1 in 20 of all your files.
 
 ## Running times
 
@@ -210,7 +245,7 @@ Each quality profile says how many points are good enough (80 to start with). Un
 
 **Blacklist** lists the releases Cachearr leaves alone:
 
-- Ones whose file couldn't be read, for 1 day the first time, then 3 days, then 180 days.
+- Ones whose file couldn't be read, for 1 day the first time, then 3 days, then 180 days. An admin can change those under Timing.
 - Ones someone reported as wrong.
 - Ones a debrid service refused or removed. Cachearr never adds those to that service again, and that can't be changed, because it keeps your account in good standing.
 

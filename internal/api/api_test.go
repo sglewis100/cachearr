@@ -3,6 +3,7 @@ package api
 import (
 	"bufio"
 	"bytes"
+	"cachearr/internal/timing"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -35,7 +36,9 @@ import (
 	"cachearr/internal/integrations"
 	"cachearr/internal/jobs"
 	"cachearr/internal/library"
+	"cachearr/internal/lists"
 	"cachearr/internal/live"
+	"cachearr/internal/mdblist"
 	"cachearr/internal/notify"
 	"cachearr/internal/preview"
 	"cachearr/internal/requests"
@@ -80,12 +83,22 @@ func newApp(t *testing.T) *app {
 	hub := live.New()
 	tmdb.Register(reg, svc.URL)
 	bazarr.Register(reg)
+	mdblist.Register(reg, svc.URL+"/mdblist")
 	own := adapter.NewRegistry()
 	channels.Own(own)
 	conn := integrations.New(d, box, reg, q, hub)
 	lib := library.New(d, conn, q, hub, log, t.TempDir())
 	users := auth.New(d, box)
-	s := &Server{Notify: notify.New(d, box, own, conn, users, hub, log), Viewing: viewing.New(d, box, trackers.NewRegistry(nil), conn, users, q, hub, log), Requests: requests.New(d, lib, hub), DB: d, Auth: users, Registry: reg, Hub: hub, Jobs: q, Arr: arr.New(d, box, lib, hub, log, func(ctx context.Context) (bool, error) {
+	asked := requests.New(d, lib, hub)
+	charts := lists.New(d, conn, lib, asked, q, hub, log)
+	watched := viewing.New(d, box, trackers.NewRegistry(map[string]string{"mdblist": svc.URL + "/mdblist"}), conn, users, q, hub, log)
+	charts.Own = watched.Lister
+	times, err := timing.New(t.Context(), d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn.Timing, lib.Timing, watched.Timing, times.Changed = times, times, times, q.Retime
+	s := &Server{Notify: notify.New(d, box, own, conn, users, hub, log), Viewing: watched, Lists: charts, Timing: times, Requests: asked, DB: d, Auth: users, Registry: reg, Hub: hub, Jobs: q, Arr: arr.New(d, box, lib, hub, log, func(ctx context.Context) (bool, error) {
 		list, err := conn.Ready(ctx, adapter.Subtitles)
 		return len(list) > 0, err
 	}), Log: log, Version: "test", SetupCode: "ABCD-EFGH",

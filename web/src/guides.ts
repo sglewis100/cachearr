@@ -229,6 +229,11 @@ ${fuse}
     steps: ["Choose the **free** account, and enter your email address and what the key is for.", "Open the email from OMDb and follow its link to turn the key on.", "Copy the key from that email."],
     note: "Optional. Shows the scores of IMDb and of Rotten Tomatoes' critics on the pages of your movies and shows. A free key is for personal use and allows 1,000 lookups a day; Cachearr makes one when a page is opened, and keeps the answer for two weeks.",
   },
+  mdblist: {
+    name: "MDBList", links: [["Get a key", "https://mdblist.com/preferences/"]],
+    steps: ["Sign in at MDBList, or create a free account.", "Open **Preferences**, find **API Access** and create a key.", "Copy the key and enter it here."],
+    note: "Optional. Fills the [Lists](guide.md#lists) page with charts of what others watch, and adds more collections. One key serves everybody. Cachearr keeps a copy of each list and reads it a few times a day at most, so a free account is enough. People who also want their own lists there connect their own account under Tracking in My Profile.",
+  },
   plex: {
     name: "Plex", links: [["Get a claim code", "https://www.plex.tv/claim"], ["How to find your token", "https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/"]],
     docker: viewer("plex", "lscr.io/linuxserver/plex:latest", 32400, `, VERSION: docker, PLEX_CLAIM: "\${PLEX_CLAIM:-}"`), volumes: seen,
@@ -327,7 +332,7 @@ ${writes}
   },
 };
 
-const groups: [string, string[]][] = [["Debrid Services", ["torbox", "realdebrid", "alldebrid", "usenet"]], ["Mounts", ["decypharr", "rdtclient", "torbox_mount"]], ["Indexers", ["prowlarr", "jackett", "nzbhydra2", "ratssearch", "byparr"]], ["Metadata", ["tmdb", "tvdb", "omdb"]], ["Media Servers", ["plex", "emby", "jellyfin", "silo"]], ["Subtitles and Notifications", ["bazarr", "ntfy", "apprise"]]];
+const groups: [string, string[]][] = [["Debrid Services", ["torbox", "realdebrid", "alldebrid", "usenet"]], ["Mounts", ["decypharr", "rdtclient", "torbox_mount"]], ["Indexers", ["prowlarr", "jackett", "nzbhydra2", "ratssearch", "byparr"]], ["Metadata", ["tmdb", "tvdb", "mdblist", "omdb"]], ["Media Servers", ["plex", "emby", "jellyfin", "silo"]], ["Subtitles and Notifications", ["bazarr", "ntfy", "apprise"]]];
 
 // The same instructions as a page for the repository.
 export function page() {

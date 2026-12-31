@@ -2,6 +2,7 @@
 package main
 
 import (
+	"cachearr/internal/timing"
 	"context"
 	"crypto/rand"
 	_ "embed"
@@ -35,7 +36,9 @@ import (
 	"cachearr/internal/jackett"
 	"cachearr/internal/jobs"
 	"cachearr/internal/library"
+	"cachearr/internal/lists"
 	"cachearr/internal/live"
+	"cachearr/internal/mdblist"
 	"cachearr/internal/mediaserver"
 	"cachearr/internal/notify"
 	"cachearr/internal/nzbhydra"
@@ -231,6 +234,7 @@ func run(ctx context.Context, log *slog.Logger, addr, data string) (again bool, 
 	debrid.RegisterMount(reg, fakes)
 	tmdb.Register(reg, fakes["tmdb"])
 	omdb.Register(reg, fakes["omdb"])
+	mdblist.Register(reg, fakes["mdblist"])
 	tvdb.Register(reg, fakes["tvdb"])
 	prowlarr.Register(reg)
 	jackett.Register(reg)
@@ -251,6 +255,12 @@ func run(ctx context.Context, log *slog.Logger, addr, data string) (again bool, 
 	queue.Timeout = 8 * time.Minute // a search waits for indexers, the debrid service and the mount
 	users := auth.New(d, box)
 	services := integrations.New(d, box, reg, queue, hub)
+	times, err := timing.New(ctx, d)
+	if err != nil {
+		return false, fmt.Errorf("timing: %w", err)
+	}
+	services.Timing = times
+	times.Changed = func() { queue.Retime(); hub.Publish("tasks") }
 	movies := library.New(d, services, queue, hub, log, filepath.Join(data, "art"))
 	imitation := arr.New(d, box, movies, hub, log, func(ctx context.Context) (bool, error) {
 		list, err := services.Ready(ctx, adapter.Subtitles)
@@ -264,7 +274,12 @@ func run(ctx context.Context, log *slog.Logger, addr, data string) (again bool, 
 	}
 	copies.Restart = func() { restart.Store(true); cancel() }
 	watched := viewing.New(d, box, trackers.NewRegistry(fakes), services, users, queue, hub, log)
+	asked := requests.New(d, movies, hub)
+	charts := lists.New(d, services, movies, asked, queue, hub, log)
+	charts.Own = watched.Lister
+	movies.Timing, watched.Timing = times, times
 	news := notify.New(d, box, own, services, users, hub, log)
+	news.Timing = times
 	if err := news.Adopt(ctx); err != nil {
 		return false, fmt.Errorf("notification services: %w", err)
 	}
@@ -287,7 +302,7 @@ func run(ctx context.Context, log *slog.Logger, addr, data string) (again bool, 
 		return false, err
 	}
 	server := &http.Server{ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, BaseContext: func(net.Listener) context.Context { return ctx },
-		Handler: (&api.Server{DB: d, Auth: users, Integrations: services, Library: movies, Requests: requests.New(d, movies, hub), Notify: news, Viewing: watched, Imports: incoming, Copies: copies, Registry: reg, Hub: hub, Jobs: queue, Arr: imitation, Log: log, Web: web.Files(), Version: version, SetupCode: code, SetupDone: func() { os.Remove(filepath.Join(data, setupFile)) }}).Handler()}
+		Handler: (&api.Server{DB: d, Auth: users, Integrations: services, Library: movies, Requests: asked, Lists: charts, Timing: times, Notify: news, Viewing: watched, Imports: incoming, Copies: copies, Registry: reg, Hub: hub, Jobs: queue, Arr: imitation, Log: log, Web: web.Files(), Version: version, SetupCode: code, SetupDone: func() { os.Remove(filepath.Join(data, setupFile)) }}).Handler()}
 	brought := make(chan struct{})
 	go func() { defer close(brought); incoming.Run(ctx) }()
 	copied := make(chan struct{})

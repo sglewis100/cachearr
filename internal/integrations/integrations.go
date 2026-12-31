@@ -2,6 +2,7 @@
 package integrations
 
 import (
+	"cachearr/internal/timing"
 	"cmp"
 	"context"
 	"crypto/rand"
@@ -63,10 +64,12 @@ type Service struct {
 	reg  *adapter.Registry
 	jobs *jobs.Queue
 	hub  *live.Hub
+
+	Timing *timing.Timing
 }
 
 func New(db *sql.DB, box *secret.Box, reg *adapter.Registry, q *jobs.Queue, hub *live.Hub) *Service {
-	s := &Service{db, box, reg, q, hub}
+	s := &Service{db: db, box: box, reg: reg, jobs: q, hub: hub}
 	q.Handle(jobCheck, func(ctx context.Context, p json.RawMessage) error {
 		var a struct{ ID string }
 		if err := json.Unmarshal(p, &a); err != nil {
@@ -79,15 +82,15 @@ func New(db *sql.DB, box *secret.Box, reg *adapter.Registry, q *jobs.Queue, hub 
 		return err
 	})
 	q.Handle(jobCheckAll, func(ctx context.Context, p json.RawMessage) error { return s.checkAll(ctx, jobs.Now(p)) })
-	q.Every(recheck, jobs.Job{Type: jobCheckAll, Key: jobCheckAll})
+	q.EverySo(s.recheck, jobs.Job{Type: jobCheckAll, Key: jobCheckAll})
 	return s
 }
 
 // recheck is how often services that don't work are checked, so it soon shows that they do again. The others
 // take three times as long.
-const recheck = 5 * time.Minute
+func (s *Service) recheck() time.Duration { return s.Timing.For(timing.Services) }
 
-func (i *Integration) dueAt() int64 {
+func (i *Integration) dueAt(recheck time.Duration) int64 {
 	every := recheck
 	if i.Health.State == adapter.OK {
 		every = 3 * recheck
@@ -95,7 +98,9 @@ func (i *Integration) dueAt() int64 {
 	return i.CheckedAt + int64((every - time.Minute).Seconds())
 }
 
-func (i *Integration) due(now time.Time) bool { return i.Enabled && now.Unix() >= i.dueAt() }
+func (i *Integration) due(now time.Time, recheck time.Duration) bool {
+	return i.Enabled && now.Unix() >= i.dueAt(recheck)
+}
 
 // checkAll checks the services whose turn it is, or every one, a few at a time.
 func (s *Service) checkAll(ctx context.Context, every bool) error {
@@ -108,7 +113,7 @@ func (s *Service) checkAll(ctx context.Context, every bool) error {
 	var fail error
 	slots, some := make(chan struct{}, 5), false
 	for _, i := range list {
-		if !i.Enabled || !every && !i.due(time.Now()) {
+		if !i.Enabled || !every && !i.due(time.Now(), s.recheck()) {
 			continue
 		}
 		some = true
@@ -165,8 +170,8 @@ func (s *Service) NextCheck(ctx context.Context) (int64, error) {
 	list, err := s.List(ctx)
 	at := int64(0)
 	for _, i := range list {
-		if i.Enabled && (at == 0 || i.dueAt() < at) {
-			at = i.dueAt()
+		if i.Enabled && (at == 0 || i.dueAt(s.recheck()) < at) {
+			at = i.dueAt(s.recheck())
 		}
 	}
 	return at, err

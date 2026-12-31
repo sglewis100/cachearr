@@ -1,10 +1,10 @@
 package notify
 
 import (
+	"cachearr/internal/timing"
 	"context"
 	"encoding/json"
 	"slices"
-	"time"
 
 	"cachearr/internal/auth"
 )
@@ -13,7 +13,6 @@ import (
 const InboxTopic = "notices"
 
 const (
-	keepNews = 90 * 24 * time.Hour
 	mostNews = 1000 // on the page, newest first
 )
 
@@ -136,6 +135,6 @@ func (s *Service) MarkRead(ctx context.Context, u *auth.User, list []int64) erro
 
 // Prune forgets old news.
 func (s *Service) Prune(ctx context.Context) error {
-	_, err := s.db.ExecContext(ctx, "DELETE FROM news WHERE at<?", s.Now().Add(-keepNews).Unix())
+	_, err := s.db.ExecContext(ctx, "DELETE FROM news WHERE at<?", s.Now().Add(-s.Timing.For(timing.News)).Unix())
 	return err
 }

@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { api, message, useApi, type HomeBlock, type LibrarySettings, type Status } from "./api";
 import { AppearancePicker } from "./pages";
 import { Blocks } from "./home";
+import { ListSettings } from "./lists";
+import { TimingSettings } from "./timing";
 import { RequestSettings } from "./requests";
 import { Quality } from "./movies";
 import { Naming } from "./naming";
@@ -15,7 +17,7 @@ import { same, SaveLine, useUnsaved } from "./unsaved";
 const tabs = [
   { path: "/settings", name: "Library" }, { path: "/settings/services", name: "Services" }, { path: "/settings/users", name: "Users" },
   { path: "/settings/profiles", name: "Quality Profiles" }, { path: "/settings/naming", name: "Naming" }, { path: "/settings/requests", name: "Requests" },
-  { path: "/settings/import", name: "Import" }, { path: "/settings/backups", name: "App Backups" }, { path: "/settings/home", name: "Home" }, { path: "/settings/theme", name: "Theme" },
+  { path: "/settings/import", name: "Import" }, { path: "/settings/backups", name: "App Backups" }, { path: "/settings/home", name: "Home" }, { path: "/settings/lists", name: "Lists" }, { path: "/settings/theme", name: "Theme" }, { path: "/settings/timing", name: "Timing" },
 ];
 
 const tabOf = (path: string) => tabs.find((t) => t.path === path || (t.path !== "/settings" && path.startsWith(t.path + "/")))?.path ?? "/settings";
@@ -39,6 +41,8 @@ export function Settings({ path, status, onStatus, go }: { path: string; status:
       {now === "/settings/import" && <Import go={go} />}
       {now === "/settings/backups" && <AppBackups go={go} />}
       {now === "/settings/home" && <HomeLayout go={go} />}
+      {now === "/settings/timing" && <TimingSettings />}
+      {now === "/settings/lists" && <ListSettings go={go} />}
       {now === "/settings/theme" && <Theme {...{ status, onStatus, go }} />}
     </>
   );

@@ -227,12 +227,12 @@ func TestTimes(t *testing.T) {
 		"2026-03-01 12:00": "2026-03-01 12:02", "2026-03-01 21:59": "2026-03-02 07:00", "2026-03-01 23:30": "2026-03-02 07:00",
 		"2026-03-02 03:00": "2026-03-02 07:00", "2026-03-02 06:58": "2026-03-02 07:00", "2026-03-02 07:00": "2026-03-02 07:02",
 	} {
-		if got := o.due(at(in)); !got.Equal(at(want)) {
+		if got := o.due(at(in), 2*time.Minute); !got.Equal(at(want)) {
 			t.Errorf("%s: %s, not %s", in, got, want)
 		}
 	}
 	o.Digest = true
-	if got := o.due(at("2026-03-01 09:01")); !got.Equal(at("2026-03-02 09:00")) {
+	if got := o.due(at("2026-03-01 09:01"), 2*time.Minute); !got.Equal(at("2026-03-02 09:00")) {
 		t.Error(got)
 	}
 	o.To = o.From
@@ -497,7 +497,7 @@ func TestInboxWaits(t *testing.T) {
 		}
 		return x.Items[0].Waits
 	}
-	due := r.now.Add(gather).Unix()
+	due := r.now.Add(2 * time.Minute).Unix()
 	if w := look(boss); len(w) != 1 || w[0].At != due || w[0].Name == "" {
 		t.Errorf("%+v, want %d", w, due)
 	}

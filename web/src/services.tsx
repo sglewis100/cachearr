@@ -14,6 +14,7 @@ const kinds: { kind: string; path: string; tab?: string; title: string; about: s
   { kind: "debrid", path: "/settings/services", tab: "Debrid", title: "Debrid Services", about: "TorBox is asked what it has cached. Real-Debrid and AllDebrid can't say, so Cachearr tries the best few releases there. Each one also needs a mount. Your own Usenet provider can be used through Decypharr as well.", add: "Add debrid service" },
   { kind: "metadata", path: "/settings/services/metadata", title: "Metadata", about: "TMDB gives titles, release dates and artwork. The others are optional and add to it.", add: "Add TMDB", one: true, more: [
     { kind: "numbering", about: "Helps when a release numbers its episodes differently than TMDB, such as a two-parter in one file. Your library can also follow its episode order, below.", add: "Add TheTVDB" },
+    { kind: "lists", about: "Fills the Lists page with what's popular, streaming and coming. One key is enough for everybody.", add: "Add MDBList" },
     { kind: "ratings", about: "Adds IMDb's score and Rotten Tomatoes' critics to the pages of your movies and shows. TMDB's own score is always there.", add: "Add OMDb" },
   ] },
   { kind: "indexer", path: "/settings/services/indexers", title: "Indexers", about: "Where Cachearr searches for releases. If you add several, it searches them all.", add: "Add indexer" },

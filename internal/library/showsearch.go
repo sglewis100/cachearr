@@ -1,6 +1,7 @@
 package library
 
 import (
+	"cachearr/internal/timing"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -623,13 +624,13 @@ func (h *hunt) why(e *Episode) string {
 func (h *hunt) pauseFor(e *Episode) time.Duration {
 	switch age := h.Now().Sub(time.Unix(e.AirAt, 0)); {
 	case age < 24*time.Hour:
-		return 30 * time.Minute
+		return h.Timing.For(timing.Episode1)
 	case age < 7*24*time.Hour:
-		return 3 * time.Hour
+		return h.Timing.For(timing.Episode2)
 	case age < 60*24*time.Hour:
-		return 12 * time.Hour
+		return h.Timing.For(timing.Episode3)
 	}
-	return time.Duration(min(e.misses+1, 7)) * 24 * time.Hour
+	return time.Duration(min(e.misses+1, h.Timing.Number(timing.Longest))) * 24 * time.Hour
 }
 
 func (h *hunt) say(ctx context.Context, text string) {

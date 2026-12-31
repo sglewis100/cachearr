@@ -267,6 +267,16 @@ Optional. Releases often follow TheTVDB's numbers, which split or join some epis
 3. Copy the key and enter it here.
 4. If you chose end-user subscriptions as the way it's paid for, enter the PIN from your TheTVDB subscription too. Otherwise leave the PIN empty.
 
+### MDBList
+
+Optional. Fills the [Lists](guide.md#lists) page with charts of what others watch, and adds more collections. One key serves everybody. Cachearr keeps a copy of each list and reads it a few times a day at most, so a free account is enough. People who also want their own lists there connect their own account under Tracking in My Profile.
+
+[Get a key](https://mdblist.com/preferences/)
+
+1. Sign in at MDBList, or create a free account.
+2. Open **Preferences**, find **API Access** and create a key.
+3. Copy the key and enter it here.
+
 ### OMDb
 
 Optional. Shows the scores of IMDb and of Rotten Tomatoes' critics on the pages of your movies and shows. A free key is for personal use and allows 1,000 lookups a day; Cachearr makes one when a page is opened, and keeps the answer for two weeks.

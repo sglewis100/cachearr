@@ -1,6 +1,7 @@
 package library
 
 import (
+	"cachearr/internal/timing"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -513,7 +514,7 @@ func (s *Service) fillUnit(ctx context.Context, t *tools, u *unit, services []in
 		note, misses, wait = "Not everything has been tried yet.", misses+1, round
 	default:
 		misses++
-		note, wait = "Nothing suitable is cached there yet.", time.Duration(min(misses, 7))*24*time.Hour
+		note, wait = "Nothing suitable is cached there yet.", time.Duration(min(misses, s.Timing.Number(timing.Longest)))*24*time.Hour
 	}
 	u.note = note
 	if u.alone {

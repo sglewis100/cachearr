@@ -8,6 +8,7 @@ import { skins, type Appearance, type Colors, type Custom, type Mode } from "./s
 import { TwoFactor } from "./twofactor";
 import { MyNotices, MyPage } from "./notices";
 import { MyHome } from "./home";
+import { MyLists } from "./lists";
 import { pageOf } from "./services";
 import { Restore, SetupCode } from "./appbackups";
 import { usePending } from "./requests";
@@ -268,7 +269,7 @@ export function AppearancePicker({ legend, value, onChange, fallback }: { legend
 }
 
 const profile = [
-  { path: "/profile", name: "Profile" }, { path: "/profile/theme", name: "Theme" }, { path: "/profile/home", name: "Home" }, { path: "/profile/notifications", name: "Notifications" }, { path: "/profile/tracking", name: "Tracking" }, { path: "/profile/security", name: "Security" },
+  { path: "/profile", name: "Profile" }, { path: "/profile/theme", name: "Theme" }, { path: "/profile/home", name: "Home" }, { path: "/profile/lists", name: "Lists" }, { path: "/profile/notifications", name: "Notifications" }, { path: "/profile/tracking", name: "Tracking" }, { path: "/profile/security", name: "Security" },
 ];
 
 export function Personal({ me, status, path, onMe, go }: { me: User; status: Status; path: string; onMe: (u: User) => void; go: (p: string) => void }) {
@@ -280,6 +281,7 @@ export function Personal({ me, status, path, onMe, go }: { me: User; status: Sta
       {now === "/profile" && <AboutMe me={me} onMe={onMe} />}
       {now === "/profile/theme" && <MyTheme me={me} status={status} onMe={onMe} />}
       {now === "/profile/home" && <MyHome />}
+      {now === "/profile/lists" && <MyLists me={me} go={go} />}
       {now === "/profile/notifications" && <><MyNotices me={me} go={go} /><MyPage /></>}
       {now === "/profile/tracking" && <Tracking me={me} go={go} />}
       {now === "/profile/security" && <><Password /><TwoFactor me={me} onMe={onMe} /><Keys me={me} go={go} /></>}

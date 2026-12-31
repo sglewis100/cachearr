@@ -2,6 +2,7 @@
 package trackers
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"net/url"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"cachearr/internal/adapter"
+	lists "cachearr/internal/mdblist"
 	"cachearr/internal/remote"
 )
 
@@ -31,10 +33,7 @@ func Register(r *adapter.Registry, dev map[string]string) {
 	add("mdblist", "MDBList", "A site for lists and ratings that also keeps what you watched.", []adapter.Field{
 		{Key: "api_key", Label: "API key", Type: adapter.Secret, Required: true, Help: "On MDBList, open Preferences and look for API Access.", Link: "https://mdblist.com/preferences/"},
 	}, func(v adapter.Values) adapter.TrackerService {
-		base := "https://api.mdblist.com"
-		if dev["mdblist"] != "" {
-			base = dev["mdblist"]
-		}
+		base := cmp.Or(dev["mdblist"], lists.Address)
 		return &mdblist{base: open(nil), c: remote.New("MDBList", base, false, nil), key: v["api_key"]}
 	})
 	add("scrob", "Scrob", "A tracker you run yourself.", []adapter.Field{address("http://scrob:7330"),
@@ -193,6 +192,9 @@ type mdblist struct {
 	key string
 	had had
 }
+
+// Lists reads the lists of the person whose key this is.
+func (m *mdblist) Lists() adapter.ListSource { return lists.Open(m.c.Base, m.key) }
 
 func (m *mdblist) at(path string) string { return path + "?apikey=" + url.QueryEscape(m.key) }
 

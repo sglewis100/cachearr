@@ -439,7 +439,7 @@ func (s *Service) pass(ctx context.Context) (sent, waiting int, _ error) {
 		}
 		if err != nil {
 			t.tries++
-			wait := min(every*time.Duration(1<<min(t.tries-1, 6)), longest)
+			wait := min(s.every()*time.Duration(1<<min(t.tries-1, 6)), longest)
 			var o *remote.Outage
 			if !errors.As(err, &o) {
 				s.log.Error("could not send to a tracker", "tracker", t.Name, "error", err)
@@ -565,4 +565,25 @@ func (s *Service) send(ctx context.Context, t *Tracker) (sent int, _ error) {
 		}
 	}
 	return sent, nil
+}
+
+// Lister reads someone's own lists, where they connected a tracker that has them. It's nil for others.
+func (s *Service) Lister(ctx context.Context, user string) (adapter.ListSource, error) {
+	all, err := s.connected(ctx, user)
+	if err != nil {
+		return nil, err
+	}
+	for _, t := range all {
+		if t.broken {
+			continue
+		}
+		svc, err := s.open(t.Type, t.values)
+		if err != nil {
+			continue
+		}
+		if x, ok := svc.(interface{ Lists() adapter.ListSource }); ok {
+			return x.Lists(), nil
+		}
+	}
+	return nil, nil
 }

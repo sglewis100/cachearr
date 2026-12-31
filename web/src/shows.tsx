@@ -86,7 +86,7 @@ function Keep({ value, onChange, error }: { value: number; onChange: (n: number)
 }
 
 // After a show is added, the search comes back for the next one.
-function AddShow({ profile: start, pick, find = "", go, onClose }: { profile: string; pick?: Info; find?: string; go: (p: string) => void; onClose: () => void }) {
+export function AddShow({ profile: start, pick, find = "", go, onClose }: { profile: string; pick?: Info; find?: string; go: (p: string) => void; onClose: () => void }) {
   const [q, setQ] = useState(find);
   const [found, setFound] = useState<Found[]>();
   const [picked, setPicked] = useState(pick);
@@ -248,8 +248,8 @@ function EpisodeResults({ own, ...p }: ResultsProps & { own: Found1[] }) {
   );
 }
 
-// A sort that the browser remembers for every show.
-function useOrder(key: string, usual: string) {
+// A choice that the browser remembers.
+export function useOrder(key: string, usual: string) {
   const [order, setOrder] = useState(() => { try { return localStorage.getItem(key) ?? usual; } catch { return usual; } });
   return [order, (o: string) => { setOrder(o); try { localStorage.setItem(key, o); } catch { /* storage may be off */ } }] as const;
 }

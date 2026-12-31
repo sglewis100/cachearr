@@ -153,7 +153,7 @@ func (q *Queue) Tasks(ctx context.Context) (map[string]Task, error) {
 	for _, r := range q.repeat { // others are from another version
 		t := kept[r.job.Type]
 		t.Running = t.Running || q.running[r.job.Type] > 0
-		t.Next, t.Every = q.due[r.job.Type], r.every
+		t.Next, t.Every = q.due[r.job.Type], r.every()
 		out[r.job.Type] = t
 	}
 	return out, nil

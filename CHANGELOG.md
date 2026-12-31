@@ -4,6 +4,16 @@ What changed in each version of Cachearr, newest first.
 
 > **Why can't I download versions before 0.8.5?** They were made while Cachearr was private, and they lack the safer setup and sign-in that came with 0.8.5. Their images and downloads were removed so that nobody installs one by accident. The notes below stay for reference, and the older code is still in the repository's commit history.
 
+## 0.9.3 (2026-12-30)
+
+- **Lists:** a new page to find something to watch, with one button to open, add or request each title. See [Lists](docs/guide.md#lists).
+  - Popular, trending, most watched and most anticipated movies and TV shows from MDBList, with their choices for day, week and month. An admin adds one free MDBList key for everyone and chooses which lists there are. You turn them on or off and put them in order in My Profile, and can add your own MDBList lists.
+  - Collections of films that belong together, which you can add or request all at once.
+  - Winners and nominees of the Oscars, Golden Globes, BAFTA, Emmys, Cannes, Venice, Berlin, Sundance, Toronto and the Razzies, by year.
+- **Paused repairs go on by themselves:** when many files fail at once, Cachearr still pauses repairs. An hour later it now reads those files again. If most are fine, it replaces only the rest. If too many still fail, it asks for your help. **Repair them anyway** now reads every failed file once more right away, and replaces the ones that fail again.
+- **Timing:** a new page in Settings to change how often Cachearr checks and searches, how long failed releases stay on the Blacklist, and more, each within a sensible range.
+- "Take back" for requests is now called "Remove request".
+
 ## 0.9.2 (2026-12-30)
 
 - **Watch history:** Cachearr can keep one history of what you watch on Plex, Emby, Jellyfin and Silo. An admin links people to their accounts, and each person turns it on in My Profile, under Tracking. Only you can see yours. See [Watch history and trackers](docs/guide.md#watch-history-and-trackers).

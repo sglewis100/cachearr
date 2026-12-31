@@ -1,6 +1,7 @@
 package library
 
 import (
+	"cachearr/internal/timing"
 	"cmp"
 	"context"
 	"errors"
@@ -463,8 +464,9 @@ func (s *Service) upgrade(ctx context.Context, x *better) error {
 		return s.laterUpgrade(ctx, x, 24*time.Hour, 0)
 	}
 	// Soon after a release something better often follows. Later on that gets rare.
-	days := []int{1, 2, 4, 7, 14, 30}
-	return s.laterUpgrade(ctx, x, time.Duration(days[min(x.misses, len(days)-1)])*24*time.Hour, x.misses+1)
+	days := []int{1, 2, 4, 7, 14, 30, 60, 90}
+	wait := min(days[min(x.misses, len(days)-1)], s.Timing.Number(timing.Upgrade))
+	return s.laterUpgrade(ctx, x, time.Duration(wait)*24*time.Hour, x.misses+1)
 }
 
 // upgraded counts how often a title was upgraded so far.

@@ -1,6 +1,7 @@
 package library
 
 import (
+	"cachearr/internal/timing"
 	"cmp"
 	"context"
 	"database/sql"
@@ -32,9 +33,8 @@ const (
 	broken  = "broken"
 	wrong   = "wrong" // it plays, but a person said it's the wrong thing
 
-	round       = 10 * time.Minute // between rounds, and before a failure is believed
+	round       = 10 * time.Minute // between rounds of other work
 	readFor     = 3 * time.Minute  // how long one round goes on reading files that seem fine
-	brakeFiles  = 20               // failures within an hour that stop all repairs
 	torboxKeeps = 30 * 24 * time.Hour
 	keepAlive   = 21 * 24 * time.Hour // a read this often keeps an item from running out there
 )
@@ -55,6 +55,16 @@ type brake struct {
 	At   int64  `json:"at"`
 	From int64  `json:"from"` // failures before this were already looked at by a person
 	Text string `json:"text"`
+	Help bool   `json:"help,omitempty"` // they were read again, too many still failed, and only a person can say what now
+	Look bool   `json:"look,omitempty"` // a person wants what failed read right now, and replaced if it fails again
+}
+
+// again is when the files that failed are all read once more.
+func (s *Service) again(b *brake) int64 { return b.At + int64(s.Timing.For(timing.Pause)/time.Second) }
+
+// many reports whether so much failed that the files are hardly to blame.
+func (s *Service) many(files, releases, all int) bool {
+	return releases >= 3 && files >= 5 && (files >= s.Timing.Number(timing.Brake) || files*20 > all)
 }
 
 func (s *Service) saved(ctx context.Context, key string, v any) error {
@@ -429,19 +439,19 @@ func (p *patrol) look(ctx context.Context, f *linked, now bool) (confirmed bool,
 		return false, nil
 	}
 	if text := p.serviceTrouble(ctx, f); text != "" { // says nothing about this file
-		f.dueAt = at.Add(round).Unix()
+		f.dueAt = at.Add(p.Timing.For(timing.Round)).Unix()
 		return false, errors.Join(p.mark(ctx, p.db, f), &remote.Outage{Message: text})
 	}
 	f.passes = 0
 	switch {
 	case f.bad():
 		return false, p.mark(ctx, p.db, f)
-	case f.health == suspect && f.since <= at.Add(-round+time.Minute).Unix() || now:
+	case f.health == suspect && f.since <= at.Add(-p.Timing.For(timing.Round)+time.Minute).Unix() || now:
 		return true, p.mark(ctx, p.db, f)
 	case f.health == "":
 		f.health, f.since, f.trouble = suspect, at.Unix(), "It couldn't be read."
 	}
-	f.dueAt = f.since + int64(round/time.Second)
+	f.dueAt = f.since + int64(p.Timing.For(timing.Round)/time.Second)
 	return false, p.mark(ctx, p.db, f)
 }
 
@@ -510,7 +520,7 @@ func (p *patrol) confirm(ctx context.Context, f *linked) error {
 	}
 	defer tx.Rollback()
 	if struck && typ != "" {
-		if err := strike(ctx, tx, typ, f.hash, f.title, why, forever, at); err != nil {
+		if err := p.strike(ctx, tx, typ, f.hash, f.title, why, forever, at); err != nil {
 			return err
 		}
 	}
@@ -579,18 +589,30 @@ func (s *Service) inspect(ctx context.Context) error {
 	now, everything := s.Now().Unix(), p.all()
 	for _, f := range everything {
 		if f.health == "" && p.gone(f) {
-			f.health, f.since, f.trouble, f.dueAt = suspect, now, "It's no longer in the mount.", now+int64(round/time.Second)
+			f.health, f.since, f.trouble, f.dueAt = suspect, now, "It's no longer in the mount.", now+int64(s.Timing.For(timing.Round)/time.Second)
 			if err := s.mark(ctx, s.db, f); err != nil {
 				return err
 			}
 		}
 	}
+	var b brake
+	if err := s.saved(ctx, "brake", &b); err != nil {
+		return err
+	}
+	// After a pause, each file that failed is read once more before anything is decided.
+	second := b.On && !b.Help && now >= s.again(&b)
 	due, today, most := []*linked{}, 0, max(50, 2*len(everything)/min(p.set.Days, int(keepAlive/(24*time.Hour))))
 	for _, f := range everything {
 		if f.lookedAt > now-24*3600 && (f.passes > 0 || f.health != "") { // not those just found and read then
 			today++
 		}
-		if f.dueAt <= now {
+		if ill := f.health == suspect || f.health == broken; ill && b.Look {
+			due = append(due, f)
+		} else if ill && second {
+			if f.lookedAt < s.again(&b) {
+				due = append(due, f)
+			}
+		} else if f.dueAt <= now {
 			due = append(due, f)
 		}
 	}
@@ -647,7 +669,7 @@ func (s *Service) inspect(ctx context.Context) error {
 					return
 				}
 				done[f] = true
-				yes, err := p.look(ctx, f, false)
+				yes, err := p.look(ctx, f, b.Look && was == suspect)
 				var rest []*linked
 				if was == "" && f.health == suspect { // a release usually breaks as a whole, so the rest of it comes next
 					for _, o := range everything {
@@ -684,12 +706,17 @@ func (s *Service) inspect(ctx context.Context) error {
 	if fail != nil || ctx.Err() != nil {
 		return fail
 	}
-	stopped, err := p.braked(ctx)
+	if b.Look && trouble == "" && p.trouble == "" {
+		if err := save(ctx, s.db, "brake", brake{From: b.From}); err != nil {
+			return err
+		}
+	}
+	stopped, err := p.braked(ctx, trouble)
 	switch bad := len(sure) + len(fresh); { // the sure ones can count twice, if just found
 	case err != nil:
 		return err
 	case stopped:
-		jobs.Trouble(ctx, "Paused, because too many files failed at once.", "/files")
+		jobs.Trouble(ctx, "Repairs are paused, because too many files failed at once.", "/files")
 		return nil
 	case trouble != "" || p.trouble != "":
 		jobs.Trouble(ctx, cmp.Or(trouble, p.trouble), mountPage)
@@ -757,34 +784,50 @@ func (p *patrol) othersRead(ctx context.Context, f *linked) bool {
 }
 
 // braked decides whether so much has failed that something bigger must be wrong.
-func (p *patrol) braked(ctx context.Context) (bool, error) {
+// After a pause it decides once more, with every file read again.
+func (p *patrol) braked(ctx context.Context, trouble string) (bool, error) {
 	var b brake
 	if err := p.saved(ctx, "brake", &b); err != nil {
 		return false, err
 	}
 	now := p.Now().Unix()
 	everything := p.all()
-	count, ill, releases := 0, 0, map[string]bool{}
+	count, ill, releases, unread := 0, 0, map[string]bool{}, false
+	from := now - 3600
+	if b.On {
+		from = b.At - 3600
+	}
 	for _, f := range everything {
 		if f.health != suspect && f.health != broken {
 			continue
 		}
 		ill++
-		if f.since > now-3600 && f.since > b.From {
+		if f.since > from && f.since > b.From {
 			count++
 			releases[f.hash] = true
+			unread = unread || f.lookedAt < p.again(&b)
 		}
 	}
 	switch {
-	case b.On && p.trouble != "": // some files couldn't be looked at
+	case b.On && (trouble != "" || p.trouble != ""): // some files couldn't be looked at
 		return true, nil
 	case b.On && ill == 0:
 		b = brake{From: b.From}
 		return false, errors.Join(save(ctx, p.db, "brake", b), events.Add(ctx, p.db, events.System, "health.recovered", "", ""))
-	case b.On:
+	case b.On && (now < p.again(&b) || unread):
 		return true, nil
-	case len(releases) >= 3 && count >= 5 && (count >= brakeFiles || count*20 > len(everything)):
-		b.On, b.At, b.Text = true, now, fmt.Sprintf("%d of %d files failed within an hour.", count, len(everything))
+	case b.On && p.many(count, len(releases), len(everything)):
+		if b.Help {
+			return true, nil
+		}
+		b.Help, b.Text = true, fmt.Sprintf("%s still can't be read.", plural(count, "file"))
+		return true, errors.Join(save(ctx, p.db, "brake", b), events.Add(ctx, p.db, events.System, "health.help", "", b.Text))
+	case b.On && count == 0: // those that are left failed long before
+		return false, errors.Join(save(ctx, p.db, "brake", brake{From: b.From}), events.Add(ctx, p.db, events.System, "health.recovered", "", ""))
+	case b.On: // the rest is to blame after all
+		return false, errors.Join(save(ctx, p.db, "brake", brake{From: now}), events.Add(ctx, p.db, events.System, "health.continued", "", fmt.Sprintf("%s still can't be read and will be replaced.", plural(count, "file"))))
+	case p.many(count, len(releases), len(everything)):
+		b = brake{On: true, At: now, From: b.From, Text: fmt.Sprintf("%d of %d files failed within an hour.", count, len(everything))}
 		return true, errors.Join(save(ctx, p.db, "brake", b), events.Add(ctx, p.db, events.System, "health.paused", "", b.Text))
 	}
 	return false, nil
@@ -793,7 +836,7 @@ func (p *patrol) braked(ctx context.Context) (bool, error) {
 // Resume lets repairs go on after a person has had a look.
 func (s *Service) Resume(ctx context.Context, actor string) error {
 	defer s.hub.Publish(HealthTopic)
-	if err := errors.Join(save(ctx, s.db, "brake", brake{From: s.Now().Unix()}), events.Add(ctx, s.db, actor, "health.resumed", "", "")); err != nil {
+	if err := errors.Join(save(ctx, s.db, "brake", brake{From: s.Now().Unix(), Look: true}), events.Add(ctx, s.db, actor, "health.resumed", "", "")); err != nil {
 		return err
 	}
 	return s.queue.Add(ctx, jobs.Job{Type: jobHealth, Key: jobHealth, Priority: 10})
@@ -963,6 +1006,8 @@ type Health struct {
 	Paused   bool           `json:"paused"`
 	PausedAt int64          `json:"pausedAt"`
 	Reason   string         `json:"reason"`
+	Again    int64          `json:"again"` // when the failed files are read once more, or 0 if a person has to decide
+	Every    int            `json:"every"` // minutes between rounds
 	Problems []Problem      `json:"problems"`
 	Doubts   []Doubt        `json:"doubts"` // files that play, but may not be what they should be
 	Avoided  []Avoided      `json:"-"`      // they have a page of their own
@@ -1011,7 +1056,10 @@ func (s *Service) Health(ctx context.Context) (*Health, error) {
 	if err := s.saved(ctx, "brake", &b); err != nil {
 		return nil, err
 	}
-	h.Paused, h.PausedAt, h.Reason = b.On, b.At, b.Text
+	h.Paused, h.PausedAt, h.Reason, h.Every = b.On, b.At, b.Text, s.Timing.Number(timing.Round)
+	if b.On && !b.Help {
+		h.Again = s.again(&b)
+	}
 	if h.Avoided, err = s.Avoided(ctx); err != nil {
 		return nil, err
 	}

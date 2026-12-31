@@ -3,6 +3,7 @@
 package viewing
 
 import (
+	"cachearr/internal/timing"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -27,7 +28,6 @@ import (
 const (
 	Topic = "viewing"
 	job   = "viewing.sync"
-	every = 15 * time.Minute
 )
 
 // Failure is something a person can be told.
@@ -36,7 +36,8 @@ type Failure struct{ Message string }
 func (f *Failure) Error() string { return f.Message }
 
 type Service struct {
-	Now func() time.Time
+	Timing *timing.Timing
+	Now    func() time.Time
 
 	db    *sql.DB
 	box   *secret.Box
@@ -55,9 +56,12 @@ type Service struct {
 func New(db *sql.DB, box *secret.Box, reg *adapter.Registry, conn *integrations.Service, users *auth.Service, q *jobs.Queue, hub *live.Hub, log *slog.Logger) *Service {
 	s := &Service{Now: time.Now, db: db, box: box, reg: reg, conn: conn, users: users, jobs: q, hub: hub, log: log, asking: map[string]asked{}}
 	q.Handle(job, func(ctx context.Context, _ json.RawMessage) error { return s.Sync(ctx) })
-	q.Every(every, jobs.Job{Type: job, Key: job})
+	q.EverySo(s.every, jobs.Job{Type: job, Key: job})
 	return s
 }
+
+// every is how often watch history and trackers are brought up to date.
+func (s *Service) every() time.Duration { return s.Timing.For(timing.Viewing) }
 
 func (s *Service) soon(ctx context.Context) error {
 	return s.jobs.Add(ctx, jobs.Job{Type: job, Key: job, Priority: 5})

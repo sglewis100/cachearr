@@ -415,3 +415,18 @@ func (s *Service) close(ctx context.Context, actor, id, action, detail, query st
 	defer s.hub.Publish(Topic)
 	return tx.Commit()
 }
+
+// Room says how many more titles someone can request this week, or -1 for any number. If that's none, it
+// also says when they can again.
+func (s *Service) Room(ctx context.Context, u *auth.User) (left int, at int64, err error) {
+	limit, used, _, err := s.allowance(ctx, u)
+	if err != nil || limit == 0 {
+		return -1, 0, err
+	}
+	if used < limit {
+		return limit - used, 0, nil
+	}
+	// Room comes as soon as enough of them are a week old.
+	err = s.db.QueryRowContext(ctx, "SELECT created_at FROM requests WHERE user_id=? AND status<>'declined' AND created_at>? ORDER BY created_at LIMIT 1 OFFSET ?", u.ID, s.Now().Add(-week).Unix(), used-limit).Scan(&at)
+	return 0, at + int64(week.Seconds()), err
+}

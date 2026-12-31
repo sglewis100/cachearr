@@ -33,6 +33,7 @@ You choose a movie or show. Cachearr searches for a copy that TorBox, Real-Debri
 - **Finds better versions** later, without interrupting what you're watching.
 - **Takes requests** from family and friends, with your approval.
 - **Tells you what's new** by email or push, or in Discord, Slack, Telegram and many others.
+- **Shows what's worth watching:** popular and trending lists, film collections, and the winners of ten awards by year.
 - **Remembers what you watched** on all your media servers, if you want, and tells trackers such as MDBList and Yamtrack.
 - **Moves you over** from Sonarr and Radarr, without touching your current files.
 
@@ -148,11 +149,12 @@ Choose **Movies**, then **Add movie**. Add one or several, then close the window
 | Media server | Silo, Plex, Emby, Jellyfin |
 | Titles and artwork | TMDB (needed, free key) |
 | Extra details | TheTVDB for episode numbers or the whole episode order, OMDb for IMDb and Rotten Tomatoes scores (both optional, with your own key) |
+| Lists | MDBList (optional, free key) |
 | Subtitles | Bazarr |
 | Watch trackers | MDBList, Scrob, Yamtrack |
 | Notifications | Email, ntfy, webhooks, and Apprise for more than a hundred others such as Discord, Slack and Telegram |
 
-One of each is enough, and notifications, subtitles and trackers are optional.
+One of each is enough, and notifications, subtitles, lists and trackers are optional.
 
 **How well tested is it?** It depends on the service:
 

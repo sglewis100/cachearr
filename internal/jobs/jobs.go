@@ -25,7 +25,7 @@ type Job struct {
 
 type recurring struct {
 	job   Job
-	every time.Duration
+	every func() time.Duration
 }
 
 type Queue struct {
@@ -42,10 +42,11 @@ type Queue struct {
 	mu      sync.Mutex
 	running map[string]int
 	due     map[string]int64
+	retimed chan struct{} // closed when intervals change
 }
 
 func New(db *sql.DB, log *slog.Logger) *Queue {
-	return &Queue{db: db, log: log, handlers: map[string]Handler{}, running: map[string]int{}, due: map[string]int64{}, wake: make(chan struct{}, 1), Poll: 2 * time.Second, Timeout: 2 * time.Minute,
+	return &Queue{db: db, log: log, handlers: map[string]Handler{}, running: map[string]int{}, due: map[string]int64{}, retimed: make(chan struct{}), wake: make(chan struct{}, 1), Poll: 2 * time.Second, Timeout: 2 * time.Minute,
 		Backoff: func(n int) time.Duration { return min(time.Duration(1<<min(n, 10))*15*time.Second, time.Hour) }}
 }
 
@@ -53,7 +54,18 @@ func New(db *sql.DB, log *slog.Logger) *Queue {
 func (q *Queue) Handle(typ string, h Handler) { q.handlers[typ] = h }
 
 // Every queues the job at start and then at each interval.
-func (q *Queue) Every(d time.Duration, j Job) { q.repeat = append(q.repeat, recurring{j, d}) }
+func (q *Queue) Every(d time.Duration, j Job) { q.EverySo(func() time.Duration { return d }, j) }
+
+// EverySo is the same, for an interval that can change. After a change, call Retime.
+func (q *Queue) EverySo(d func() time.Duration, j Job) { q.repeat = append(q.repeat, recurring{j, d}) }
+
+// Retime lets recurring jobs follow their new intervals, counted from when each was last queued.
+func (q *Queue) Retime() {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	close(q.retimed)
+	q.retimed = make(chan struct{})
+}
 
 func (q *Queue) Add(ctx context.Context, j Job) error {
 	if j.Payload == nil {
@@ -90,19 +102,26 @@ func (q *Queue) Run(ctx context.Context, workers int) error {
 	var wg sync.WaitGroup
 	for _, r := range q.repeat {
 		wg.Go(func() {
-			t := time.NewTicker(r.every)
-			defer t.Stop()
-			for {
-				q.mu.Lock()
-				q.due[r.job.Type] = time.Now().Add(r.every).Unix()
-				q.mu.Unlock()
+			for last := time.Now(); ; {
 				if err := q.Add(ctx, r.job); err != nil && ctx.Err() == nil {
 					q.log.Error("could not queue job", "type", r.job.Type, "error", err)
 				}
-				select {
-				case <-ctx.Done():
-					return
-				case <-t.C:
+				for waiting := true; waiting; {
+					next := last.Add(r.every())
+					q.mu.Lock()
+					q.due[r.job.Type] = next.Unix()
+					retimed := q.retimed
+					q.mu.Unlock()
+					select {
+					case <-ctx.Done():
+						return
+					case <-retimed:
+					case <-time.After(time.Until(next)):
+						// A computer that slept doesn't make up for what it missed.
+						if last, waiting = next, false; time.Since(next) > r.every() {
+							last = time.Now()
+						}
+					}
 				}
 			}
 		})

@@ -1,5 +1,5 @@
 import { brightness } from "./words";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { api, useApi, type Activity, type LibrarySettings, type Point, type Profile, type User } from "./api";
 import { SeenMark, useSeen } from "./seen";
 import { Check, Choice, Confirm, Dialog, Input, moment, Problem, useAction } from "./ui";
@@ -140,7 +140,7 @@ export function Scores({ i, path, known }: { i: Rated; path?: string; known?: Sc
 type Peek = Info & { first?: string; networks?: string[]; creators?: string[] };
 
 // Everything about a title that isn't in the library, without adding it.
-function Look({ kind, title, verb, go, onAdd, onClose }: { kind: "movies" | "shows"; title: Found; verb: "Add" | "Request" | ""; go: (p: string) => void; onAdd: (m: Info) => void; onClose: () => void }) {
+export function AboutTitle({ kind, title, verb, button, go, onAdd, onClose }: { button?: ReactNode; kind: "movies" | "shows"; title: Found; verb: "Add" | "Request" | ""; go: (p: string) => void; onAdd: (m: Info) => void; onClose: () => void }) {
   const { data, error } = useApi<{ id: string; info: Peek; scores: ScoresOf }>(`/api/describe/${kind}/${title.tmdbId}`, "none");
   const i = data?.info, id = data?.id || title.id;
   const facts = i && [i.year || "No date yet", i.runtime && (i.runtime < 60 ? `${i.runtime} min` : `${Math.floor(i.runtime / 60)} hr ${i.runtime % 60} min`), i.genres?.join(", ")].filter(Boolean).join(" · ");
@@ -156,7 +156,7 @@ function Look({ kind, title, verb, go, onAdd, onClose }: { kind: "movies" | "sho
           <dl className="facts">{([["Director", i.directors?.join(", ")], ["Created by", i.creators?.join(", ")], ["Network", i.networks?.join(", ")], ["Release date", i.cinema && date(i.cinema)], ["First aired", i.first && date(i.first)], ["Cast", i.cast?.slice(0, 6).map((p) => p.name).join(", ")]] as const).map(([k, v]) => v && <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
         </div>
       </div>}
-      <div className="buttons">{id ? <button className="primary" onClick={() => go(`/${kind}/${id}`)}>Open</button> : verb && <button className="primary" onClick={() => { onClose(); onAdd(i ?? title); }}>{verb === "Add" ? `Add ${kind === "movies" ? "movie" : "show"}` : "Request it"}</button>}<button onClick={onClose}>Close</button></div>
+      <div className="buttons">{id ? <button className="primary" onClick={() => go(`/${kind}/${id}`)}>Open</button> : button ?? (verb && <button className="primary" onClick={() => { onClose(); onAdd(i ?? title); }}>{verb === "Add" ? `Add ${kind === "movies" ? "movie" : "show"}` : "Request it"}</button>)}<button onClick={onClose}>Close</button></div>
     </Dialog>
   );
 }
@@ -173,7 +173,7 @@ export function Shelf({ kind, titles, here, verb, go, onAdd }: { kind: "movies" 
           {m.id === here ? <span className="muted">This {kind === "movies" ? "movie" : "show"}</span> : m.id ? <button aria-label={`Open the page of ${m.title}`} onClick={() => go(`/${kind}/${m.id}`)}>Open</button> : verb && <button aria-label={`${verb} ${m.title}`} onClick={() => onAdd(m)}>{verb}</button>}
         </li>
       ))}</ul>
-      {look && <Look {...{ kind, verb, go, onAdd }} title={look} onClose={() => setLook(undefined)} />}
+      {look && <AboutTitle {...{ kind, verb, go, onAdd }} title={look} onClose={() => setLook(undefined)} />}
     </>
   );
 }

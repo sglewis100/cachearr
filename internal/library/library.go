@@ -2,6 +2,7 @@
 package library
 
 import (
+	"cachearr/internal/timing"
 	"cmp"
 	"context"
 	"database/sql"
@@ -66,6 +67,7 @@ type Service struct {
 	log        *slog.Logger
 	art        string // folder for downloaded pictures
 	Now        func() time.Time
+	Timing     *timing.Timing
 	Usual      string // the default movies folder
 	UsualShows string
 	Times      func(ctx context.Context, tvdb int, imdb string) ([]tvmaze.Airing, error) // exact air times and TVmaze's numbers, or nil
@@ -135,7 +137,7 @@ func New(db *sql.DB, conn *integrations.Service, q *jobs.Queue, hub *live.Hub, l
 		s.recounted(ctx, "")
 		return err
 	})
-	q.Every(round, jobs.Job{Type: jobHealth, Key: jobHealth})
+	q.EverySo(func() time.Duration { return s.Timing.For(timing.Round) }, jobs.Job{Type: jobHealth, Key: jobHealth})
 	q.Handle(jobUpgrades, func(ctx context.Context, _ json.RawMessage) error { return s.upgradeRound(ctx) })
 	q.Every(round, upgradeJob(0))
 	q.Handle(jobLook, func(ctx context.Context, p json.RawMessage) error {

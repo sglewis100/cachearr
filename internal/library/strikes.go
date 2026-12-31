@@ -1,6 +1,7 @@
 package library
 
 import (
+	"cachearr/internal/timing"
 	"context"
 	"strings"
 	"time"
@@ -16,7 +17,7 @@ const (
 
 // strike counts a confirmed failure against a release: a day off, then three, then half a year.
 // Failures while it's already being avoided belong to the same incident.
-func strike(ctx context.Context, db execer, service, hash, title, reason string, forever bool, now time.Time) error {
+func (s *Service) strike(ctx context.Context, db execer, service, hash, title, reason string, forever bool, now time.Time) error {
 	var known bool // blocked already, so it's no news
 	if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM avoid WHERE service=? AND hash=? AND (until=0 OR strikes>=3))", service, hash).Scan(&known); err != nil {
 		return err
@@ -33,7 +34,7 @@ func strike(ctx context.Context, db execer, service, hash, title, reason string,
 		ON CONFLICT DO UPDATE SET wanted='', reason=excluded.reason, title=excluded.title, struck_at=excluded.struck_at, strikes=MIN(strikes+1,3),
 			until=CASE strikes WHEN 0 THEN ?6 WHEN 1 THEN ?7 ELSE ?8 END
 		WHERE until<>0 AND (strikes=0 OR until<=?5)`,
-		service, hash, reason, title, now.Unix(), now.AddDate(0, 0, 1).Unix(), now.AddDate(0, 0, 3).Unix(), now.AddDate(0, 0, 180).Unix())
+		service, hash, reason, title, now.Unix(), now.Add(s.Timing.For(timing.Strike1)).Unix(), now.Add(s.Timing.For(timing.Strike2)).Unix(), now.Add(s.Timing.For(timing.Strike3)).Unix())
 	if err != nil || known {
 		return err
 	}

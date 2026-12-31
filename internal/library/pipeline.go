@@ -1,6 +1,7 @@
 package library
 
 import (
+	"cachearr/internal/timing"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -483,7 +484,7 @@ func (s *Service) failed(ctx context.Context, c *candidate, err error, id, title
 		} else if text != "" {
 			return &remote.Outage{Message: text}
 		}
-		if err := strike(ctx, s.db, c.service.Type, c.r.Hash, c.r.Title, no.Message, false, s.Now()); err != nil {
+		if err := s.strike(ctx, s.db, c.service.Type, c.r.Hash, c.r.Title, no.Message, false, s.Now()); err != nil {
 			return err
 		}
 		return s.skipped(ctx, id, title, c.r.Title, no.Message)
@@ -524,11 +525,11 @@ func (s *Service) pause(m *Movie) time.Duration {
 	}
 	switch {
 	case age < 14*24*time.Hour:
-		return 2 * time.Hour
+		return s.Timing.For(timing.Movie1)
 	case age < 90*24*time.Hour:
-		return 8 * time.Hour
+		return s.Timing.For(timing.Movie2)
 	}
-	return time.Duration(min(m.Misses+1, 7)) * 24 * time.Hour
+	return time.Duration(min(m.Misses+1, s.Timing.Number(timing.Longest))) * 24 * time.Hour
 }
 
 // same reports whether another candidate is this very release.

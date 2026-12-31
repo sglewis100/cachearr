@@ -10,6 +10,7 @@ import { Check, Choice, Dialog, Input, moment, Problem, useAction } from "./ui";
 
 export type Kind = "movie" | "show";
 export type Request = { id: string; kind: Kind; tmdbId: number; title: string; year: number; poster: string; get: string; status: "pending" | "approved" | "declined"; state: "" | "ready" | "looking" | "waiting" | "later" | "removed"; reason: string; titleId: string; createdAt: number; decidedAt: number; decidedBy: string; decidedName?: string; decidedId?: string; userId?: string; username: string; name: string; mine: boolean };
+type Asked = Pick<Request, "id" | "kind" | "title" | "year" | "get">;
 export type RequestPage = { list: Request[]; limit: number; used: number; auto: boolean };
 
 const nouns = { movie: "movie", show: "show" };
@@ -58,7 +59,7 @@ export function Requests({ me, go }: { me: User; go: (p: string) => void }) {
         </div>
         <div className="buttons">
           {r.status === "pending" && approver && <><button className="primary" aria-label={`Approve ${r.title}`} onClick={() => setOpen({ what: "approve", r })}>Approve</button><button aria-label={`Decline ${r.title}`} onClick={() => setOpen({ what: "decline", r })}>Decline</button></>}
-          {r.status === "pending" && r.mine && <button aria-label={`Take back ${r.title}`} onClick={() => setOpen({ what: "withdraw", r })}>Take back</button>}
+          {r.status === "pending" && r.mine && <button aria-label={`Remove request for ${r.title}`} onClick={() => setOpen({ what: "withdraw", r })}>Remove request</button>}
           {there && <button aria-label={`Open ${r.title}`} onClick={show}>Open</button>}
         </div>
       </li>
@@ -108,7 +109,7 @@ function About({ r, me, go, approver, onPick, onClose }: { r: Request; me: User;
           <p><span className={`status ${tone}`}>{text}</span>{r.status === "declined" && r.reason && `: ${r.reason}`}</p>
           <People r={r} me={me} go={go} />
           {error ? <Problem>{error}</Problem> : i ? <p>{i.overview || "There's no description yet."}</p> : <p role="status"><span className="spinner" aria-hidden="true" />Getting the details.</p>}
-          {r.status === "pending" && <div className="buttons">{approver && <><button className="primary" onClick={() => onPick("approve")}>Approve</button><button onClick={() => onPick("decline")}>Decline</button></>}{r.mine && <button onClick={() => onPick("withdraw")}>Take back</button>}</div>}
+          {r.status === "pending" && <div className="buttons">{approver && <><button className="primary" onClick={() => onPick("approve")}>Approve</button><button onClick={() => onPick("decline")}>Decline</button></>}{r.mine && <button onClick={() => onPick("withdraw")}>Remove request</button>}</div>}
         </div>
       </div>
       {i && (r.kind === "show" ? <ShowFacts i={i} /> : <Facts i={i} />)}
@@ -118,7 +119,7 @@ function About({ r, me, go, approver, onPick, onClose }: { r: Request; me: User;
 }
 
 // Approves everything that's waiting, or one person's requests, a title at a time.
-function ApproveAll({ list, who: start, onClose }: { list: Request[]; who: string; onClose: () => void }) {
+export function ApproveAll({ list, who: start, onClose }: { list: Request[]; who: string; onClose: () => void }) {
   const set = useApi<LibrarySettings>("/api/settings/library");
   const [asked] = useState(list); // what was on screen, even if the page changes meanwhile
   const names = new Map(asked.filter((r) => r.status === "pending").map((r) => [r.username, r.name]));
@@ -165,7 +166,7 @@ function ApproveAll({ list, who: start, onClose }: { list: Request[]; who: strin
   );
 }
 
-function Approve({ r, onClose }: { r: Request; onClose: () => void }) {
+export function Approve({ r, onClose }: { r: Asked; onClose: () => void }) {
   const set = useApi<LibrarySettings>("/api/settings/library");
   const [profile, setProfile] = useState<string>();
   const [get, setGet] = useState(r.get);
@@ -199,13 +200,13 @@ function Decline({ r, onClose }: { r: Request; onClose: () => void }) {
   );
 }
 
-function Withdraw({ r, onClose }: { r: Request; onClose: () => void }) {
+export function Withdraw({ r, onClose }: { r: Asked; onClose: () => void }) {
   const act = useAction();
   return (
-    <Dialog title={`Take back your request for ${full(r)}?`} onClose={onClose}>
+    <Dialog title={`Remove your request for ${full(r)}?`} onClose={onClose}>
       <p>You can request it again later.</p>
       {act.error && <Problem>{act.error}</Problem>}
-      <div className="buttons"><button className="danger" disabled={act.busy} onClick={async () => { if (await act.run(() => api("DELETE", `/api/requests/${r.id}`))) onClose(); }}>Take back</button><button onClick={onClose}>Cancel</button></div>
+      <div className="buttons"><button className="danger" disabled={act.busy} onClick={async () => { if (await act.run(() => api("DELETE", `/api/requests/${r.id}`))) onClose(); }}>Remove request</button><button onClick={onClose}>Cancel</button></div>
     </Dialog>
   );
 }

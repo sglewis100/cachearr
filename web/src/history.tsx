@@ -84,7 +84,7 @@ export function WatchHistory({ go }: { go: (p: string) => void }) {
       <header className="head"><div><h1>Watch History</h1><p>Everything you've watched on the media servers linked to you. Only you can see this.</p></div></header>
       {error && <Problem>{error}</Problem>}
       {data && !data.on && <section className="setup"><h2>Your watch history is off</h2><p>{data.items.length || filtered ? "Nothing new is added. " : ""}Turn it on in My Profile, under Tracking.</p><button onClick={() => go("/profile/tracking")}>Open Tracking</button></section>}
-      {data?.on && !items.length && !filtered && <div className="empty"><h2>Nothing here yet</h2><p>What you watch appears here within about 15 minutes, once an admin has linked your accounts on the media servers.</p><button onClick={() => go("/profile/tracking")}>Open Tracking</button></div>}
+      {data?.on && !items.length && !filtered && <div className="empty"><h2>Nothing here yet</h2><p>What you watch appears here a little later, once an admin has linked your accounts on the media servers.</p><button onClick={() => go("/profile/tracking")}>Open Tracking</button></div>}
       {data && (items.length > 0 || filtered) && <>
         <section className="browse" aria-label="Search and filter your watch history">
           <div className="filters">

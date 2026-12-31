@@ -3,6 +3,7 @@
 package notify
 
 import (
+	"cachearr/internal/timing"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -26,20 +27,20 @@ import (
 )
 
 const (
-	gather = 2 * time.Minute // how long the first piece of news waits for others
-	stale  = 24 * time.Hour  // older events are history, not news
-	lines  = 15              // at most, in one message
+	stale = 24 * time.Hour // older events are history, not news
+	lines = 15             // at most, in one message
 )
 
 type Service struct {
-	db    *sql.DB
-	box   *secret.Box
-	own   *adapter.Registry // what people can add for themselves
-	conn  *integrations.Service
-	users *auth.Service
-	hub   *live.Hub
-	log   *slog.Logger
-	Now   func() time.Time
+	Timing *timing.Timing
+	db     *sql.DB
+	box    *secret.Box
+	own    *adapter.Registry // what people can add for themselves
+	conn   *integrations.Service
+	users  *auth.Service
+	hub    *live.Hub
+	log    *slog.Logger
+	Now    func() time.Time
 
 	mu     sync.Mutex
 	tested map[string]time.Time // when each person last sent themselves a test, each way
@@ -133,7 +134,8 @@ func (o *Options) allowed(t time.Time) time.Time {
 	return t
 }
 
-func (o *Options) due(now time.Time) time.Time {
+// due is when something that happens now is sent, once others had their time to join it.
+func (o *Options) due(now time.Time, gather time.Duration) time.Time {
 	if o.Digest {
 		return next(now.Add(time.Second), o.At) // what misses today's goes in tomorrow's
 	}
@@ -325,7 +327,7 @@ func (s *Service) collect(ctx context.Context) (bool, error) {
 					continue
 				}
 				if _, err := tx.ExecContext(ctx, "INSERT INTO notices(integration_id,user_id,way,kind,title,text,link,at,send_at,by) VALUES(NULLIF(?,''),NULLIF(?,''),?,?,?,?,?,?,?,?)",
-					t.service, t.user, t.way, i.kind, i.title, text, i.path, e.at, t.opts.due(now).Unix(), by); err != nil {
+					t.service, t.user, t.way, i.kind, i.title, text, i.path, e.at, t.opts.due(now, s.Timing.For(timing.Gather)).Unix(), by); err != nil {
 					return false, err
 				}
 			}
@@ -609,7 +611,7 @@ func (s *Service) reschedule(ctx context.Context, user, way string, o Options) e
 	if _, err := s.db.ExecContext(ctx, "DELETE FROM notices"+where+" AND kind NOT IN (SELECT value FROM json_each(?))", user, way, string(b)); err != nil {
 		return err
 	}
-	_, err := s.db.ExecContext(ctx, "UPDATE notices SET send_at=?"+where, o.due(s.Now()).Unix(), user, way)
+	_, err := s.db.ExecContext(ctx, "UPDATE notices SET send_at=?"+where, o.due(s.Now(), s.Timing.For(timing.Gather)).Unix(), user, way)
 	return err
 }
 

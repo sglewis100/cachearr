@@ -1,6 +1,7 @@
 package library
 
 import (
+	"cachearr/internal/timing"
 	"context"
 	"database/sql"
 	"errors"
@@ -14,7 +15,6 @@ import (
 var imdbNumber = regexp.MustCompile(`^tt\d{5,10}$`)
 
 const (
-	scoresKeep  = 14 * 24 * time.Hour
 	scoresPause = 15 * time.Minute // after a failure, so a page isn't slow each time
 )
 
@@ -39,7 +39,7 @@ func (s *Service) Scores(ctx context.Context, imdb string) (*adapter.Scores, err
 	s.mu.Lock()
 	quiet := now.Before(s.scoresAt)
 	s.mu.Unlock()
-	if kept != nil && now.Unix()-at < int64(scoresKeep.Seconds()) || quiet {
+	if kept != nil && now.Unix()-at < int64(s.Timing.For(timing.Scores).Seconds()) || quiet {
 		return kept.OrNil(), nil
 	}
 	for _, r := range list {

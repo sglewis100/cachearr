@@ -10,6 +10,7 @@ import { ShowPage, Shows } from "./shows";
 import { FileHealth } from "./health";
 import { WatchHistory } from "./history";
 import { Requests, usePending } from "./requests";
+import { Lists } from "./lists";
 import { Notifications, useUnread } from "./inbox";
 import { Settings, SettingsTop } from "./settings";
 import { Services } from "./services";
@@ -30,6 +31,7 @@ const pages = [
   { path: "/", name: "Home", need: "" },
   { path: "/movies", name: "Movies", need: "library.view" },
   { path: "/shows", name: "TV Shows", need: "library.view" },
+  { path: "/lists", name: "Lists", need: "library.view" },
   { path: "/calendar", name: "Calendar", need: "library.view" },
   { path: "/wanted", name: "Wanted", need: "library.view" },
   { path: "/requests", name: "Requests", need: "requests.create" },
@@ -93,7 +95,7 @@ function App() {
   const go = (p: string) => guard(() => move(p));
   const allowed = pages.filter((p) => !p.need || me.permissions?.includes(p.need));
   const one = /^\/(movies|shows|settings\/users)\/[A-Z0-9]+$/.test(path); // the page of one title or person
-  const page = allowed.find((p) => p.path === path) ?? allowed.find((p) => (one || ["/settings", "/settings/services", "/profile"].includes(p.path)) && path.startsWith(p.path + "/"));
+  const page = allowed.find((p) => p.path === path) ?? allowed.find((p) => (one || ["/settings", "/settings/services", "/profile", "/lists"].includes(p.path)) && path.startsWith(p.path + "/"));
   if (path === "/wizard" && me.permissions?.includes("system.manage")) return <Wizard go={go} />;
   return <><Shell {...{ me, status, setMe, setStatus, go, guard, allowed, page, path, visit }} />{leaving && <Leaving onStay={() => setLeaving(undefined)} onLeave={() => { setLeaving(undefined); leaving(); }} />}</>;
 }
@@ -121,6 +123,7 @@ function Shell({ me, status, setMe, setStatus, go, guard, allowed, page, path, v
         {page?.path === "/" && <Home me={me} go={go} />}
         {page?.path === "/movies" && (path === "/movies" ? <Movies key={visit} me={me} go={go} /> : <MoviePage key={path} id={path.slice(8)} me={me} go={go} />)}
         {page?.path === "/shows" && (path === "/shows" ? <Shows key={visit} me={me} go={go} /> : <ShowPage key={`${path} ${visit}`} id={path.slice(7)} me={me} go={go} />)}
+        {page?.path === "/lists" && <Lists path={path} me={me} go={go} />}
         {page?.path === "/calendar" && <Calendar go={go} />}
         {page?.path === "/files" && <FileHealth me={me} go={go} />}
         {page?.path === "/wanted" && <Wanted me={me} go={go} />}

@@ -12,7 +12,7 @@ type Choices = { check: boolean; days: number; repair: boolean; backups: "none" 
 type Upgrades = { files: number; spares: number; waiting: number; due: number; done: number; now: string; next: number; trouble: string };
 type Cover = { files: number; covered: number; missing: number; services: { name: string; count: number }[]; now: string; next: number; shared: string[]; possible: boolean; trouble: string[] };
 export type Backup = { service: string; title: string; size: number; score: number; same: boolean; readAt: number };
-export type Files = { settings: Choices; total: number; read: number; at: number; trouble: string; paused: boolean; pausedAt: number; reason: string; problems: Bad[]; doubts: { id: string; title: string; part: string; text: string }[]; backups: Cover; upgrades: Upgrades };
+export type Files = { settings: Choices; total: number; read: number; at: number; trouble: string; paused: boolean; pausedAt: number; reason: string; again: number; every: number; problems: Bad[]; doubts: { id: string; title: string; part: string; text: string }[]; backups: Cover; upgrades: Upgrades };
 
 export const faults: Record<Bad["state"], [string, string]> = { suspect: ["Checking again", "warning"], broken: ["Broken", "error"], wrong: ["Reported wrong", "error"] };
 
@@ -22,10 +22,12 @@ export function Paused({ files, me, reload }: { files: Files; me: User; reload: 
   if (!files.paused) return null;
   return (
     <section className="setup" role="alert">
-      <h2>Automatic repairs are paused</h2>
-      <p>{files.reason} That usually means trouble with a debrid service or the mount, not with the files, so Cachearr hasn't replaced anything or blamed any release. Repairs start again by themselves once the files can be read.</p>
+      <h2>{files.again ? "Automatic repairs are paused" : "Automatic repairs need your help"}</h2>
+      {files.again
+        ? <p>{files.reason} That usually means trouble with a debrid service or the mount, not with the files, so Cachearr hasn't replaced anything or blamed any release. {files.again * 1000 > Date.now() ? `It reads all of them again on ${moment(files.again)}` : "It's reading all of them again now"}. If most are fine then, it goes on by itself and replaces only the rest. If too many still fail, it asks for your help.</p>
+        : <p>{files.reason} Cachearr read all of them again after the pause, and too many still fail. It hasn't replaced anything or blamed any release. Check that your debrid service works and that the mount shows files. Repairs start again by themselves once most files can be read.</p>}
       {can(me, "system.manage") && <button onClick={() => setAsking(true)}>Repair them anyway</button>}
-      {asking && <Confirm title="Repair them anyway?" text="Only do this if the files are really gone. Cachearr will search for a replacement for each one, and won't use the failed releases for a while." action="Start repairs" plain onConfirm={async () => { await api("POST", "/api/files/resume"); await reload(); }} onClose={() => setAsking(false)} />}
+      {asking && <Confirm title="Repair them anyway?" text="Cachearr will check them once more and immediately begin to replace them if they fail again. Failed releases will be temporarily blacklisted." action="Start repairs" plain onConfirm={async () => { await api("POST", "/api/files/resume"); await reload(); }} onClose={() => setAsking(false)} />}
     </section>
   );
 }
@@ -42,7 +44,7 @@ export function FileHealth({ me, go }: { me: User; go: (p: string) => void }) {
         {!f.settings.check ? <p className="muted">Checks are off, so broken files aren't noticed.</p>
           : <>
             <ul className="rows"><li>Linked files<strong>{f.total}</strong></li><li>Read successfully in the last {f.settings.days === 1 ? "day" : `${f.settings.days} days`}<strong>{f.read}</strong></li><li>Need attention<strong>{f.problems.length}</strong></li></ul>
-            <p role="status" className={f.trouble ? "problem" : "muted"}>{f.trouble ? `${f.trouble} Checks are waiting, and no file is blamed.` : f.at ? `Last round: ${moment(f.at)}. There's one every 10 minutes.` : "The first round starts within 10 minutes."}</p>
+            <p role="status" className={f.trouble ? "problem" : "muted"}>{f.trouble ? `${f.trouble} Checks are waiting, and no file is blamed.` : f.at ? `Last round: ${moment(f.at)}. There's one every ${f.every} minutes.` : `The first round starts within ${f.every} minutes.`}</p>
           </>}
       </section>
       {f.problems.length > 0 && <section>

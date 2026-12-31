@@ -144,6 +144,21 @@ func TestRecurring(t *testing.T) {
 	eventually(t, "repeats", func() bool { return n.Load() >= 3 })
 }
 
+func TestRetime(t *testing.T) {
+	_, q := setup(t)
+	var n atomic.Int32
+	var every atomic.Int64
+	every.Store(int64(time.Hour))
+	q.Handle("tick", func(context.Context, json.RawMessage) error { n.Add(1); return nil })
+	q.EverySo(func() time.Duration { return time.Duration(every.Load()) }, Job{Type: "tick", Key: "tick"})
+	stop := start(t, q)
+	defer stop()
+	eventually(t, "runs at the start", func() bool { return n.Load() == 1 })
+	every.Store(int64(10 * time.Millisecond))
+	q.Retime()
+	eventually(t, "follows the new interval", func() bool { return n.Load() >= 3 })
+}
+
 func TestTasks(t *testing.T) {
 	d, q := setup(t)
 	turn, hold := make(chan func(context.Context) error, 9), make(chan bool)

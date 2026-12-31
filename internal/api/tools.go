@@ -717,7 +717,7 @@ var basic = []*tool{
 			err := c.call(c.r.Context(), "GET", "/api/requests/"+url.PathEscape(a.text("id")), nil, &d)
 			return pick(d, "title", "year", "tmdbId:tmdb_id", "imdbId:imdb_id", "overview", "genres", "rating", "runtime:minutes", "directors", "creators", "networks", "stage"), err
 		}},
-	{"withdraw_request", "Take back a request", "Takes back a request of this person's own.", []string{"DELETE /api/requests/{id}"},
+	{"withdraw_request", "Remove a request", "Takes back a request of this person's own.", []string{"DELETE /api/requests/{id}"},
 		[]arg{{"id", "string", true, "The request's id.", nil}}, true,
 		func(c *caller, a args) (any, error) {
 			return "Taken back.", c.call(c.r.Context(), "DELETE", "/api/requests/"+url.PathEscape(a.text("id")), nil, nil)

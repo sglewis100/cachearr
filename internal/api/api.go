@@ -2,6 +2,7 @@
 package api
 
 import (
+	"cachearr/internal/timing"
 	"cmp"
 	"context"
 	"database/sql"
@@ -29,6 +30,7 @@ import (
 	"cachearr/internal/integrations"
 	"cachearr/internal/jobs"
 	"cachearr/internal/library"
+	"cachearr/internal/lists"
 	"cachearr/internal/live"
 	"cachearr/internal/naming"
 	"cachearr/internal/notify"
@@ -49,6 +51,8 @@ type Server struct {
 	Copies       *appbackup.Service
 	Notify       *notify.Service
 	Viewing      *viewing.Service
+	Lists        *lists.Service
+	Timing       *timing.Timing
 	Registry     *adapter.Registry
 	Hub          *live.Hub
 	Jobs         *jobs.Queue
@@ -90,7 +94,7 @@ type route struct {
 }
 
 func (s *Server) routes() []route {
-	return append(s.viewingRoutes(), []route{
+	return append(append(s.viewingRoutes(), s.listRoutes()...), []route{
 		{"GET", "/api/health", public, s.health},
 		{"GET", "/api/status", public, s.status},
 		{"POST", "/api/setup", public, s.fresh(s.setup)},
@@ -651,6 +655,18 @@ func (s *Server) routes() []route {
 			}
 			return s.Requests.SaveSettings(r.Context(), r.user.Username, b)
 		}},
+		{"GET", "/api/settings/timing", auth.ManageSystem, func(http.ResponseWriter, *request) (any, error) {
+			return map[string]any{"values": timing.Values, "now": s.Timing.Now()}, nil
+		}},
+		{"PUT", "/api/settings/timing", auth.ManageSystem, func(_ http.ResponseWriter, r *request) (any, error) {
+			b, err := read[struct {
+				Now map[string]int `json:"now"`
+			}](r)
+			if err != nil {
+				return nil, err
+			}
+			return done{true}, s.Timing.Save(r.Context(), r.user.Username, b.Now)
+		}},
 		{"GET", "/api/profiles", auth.ViewLibrary, func(_ http.ResponseWriter, r *request) (any, error) { return s.Library.Profiles(r.Context()) }},
 		{"GET", "/api/profiles/kinds", auth.ManageSystem, func(http.ResponseWriter, *request) (any, error) { return release.Kinds, nil }},
 		{"POST", "/api/profiles", auth.ManageSystem, s.saveProfile},
@@ -824,11 +840,14 @@ func (s *Server) fail(w http.ResponseWriter, r *request, err error) {
 	var fe *auth.FieldError
 	var ie integrations.FieldErrors
 	var we *auth.WaitError
+	var tb timing.Bad
 	var st *library.Stop
 	var nf *notify.Failure
 	var vf *viewing.Failure
 	var no *notAllowed
 	switch {
+	case errors.As(err, &tb):
+		reply(w, http.StatusBadRequest, problem{Error: "Some values need another look.", Fields: tb})
 	case errors.As(err, &no):
 		reply(w, http.StatusForbidden, problem{Error: no.text})
 	case errors.As(err, &vf):
@@ -1290,6 +1309,9 @@ func (s *Server) saveIntegration(_ http.ResponseWriter, r *request) (any, error)
 	}
 	if x.Kind == adapter.Mount || x.Kind == adapter.Debrid {
 		err = s.Library.MountsChanged(r.Context())
+	}
+	if x.Kind == adapter.Metadata || x.Kind == adapter.Lists {
+		err = s.Lists.Soon(r.Context())
 	}
 	return x, err
 }

@@ -1,6 +1,7 @@
 package library
 
 import (
+	"cachearr/internal/timing"
 	"context"
 	"strings"
 
@@ -60,6 +61,7 @@ type Blacklist struct {
 	Total  int            `json:"total"`  // that match
 	Items  []Avoided      `json:"items"`
 	Others bool           `json:"others"` // more than one debrid service is connected
+	Waits  [3]int         `json:"waits"`  // how many days a release isn't used after each failure
 }
 
 const listPage = 100
@@ -74,7 +76,8 @@ func (s *Service) Blacklisted(ctx context.Context, query, kind string, skip int)
 		UNION ALL SELECT '*',w.hash,w.title,'',0,0,w.at,'wrong',COALESCE(m.title,h.title),w.actor,w.season,w.number,h.id IS NOT NULL,w.title_id
 			FROM wrong_releases w LEFT JOIN movies m ON m.id=w.title_id LEFT JOIN shows h ON h.id=w.title_id WHERE COALESCE(m.id,h.id) IS NOT NULL) `
 	now := s.Now().Unix()
-	b := &Blacklist{Counts: map[string]int{"now": 0, "wrong": 0, "good": 0}, Items: []Avoided{}}
+	b := &Blacklist{Counts: map[string]int{"now": 0, "wrong": 0, "good": 0}, Items: []Avoided{},
+		Waits: [3]int{s.Timing.Number(timing.Strike1), s.Timing.Number(timing.Strike2), s.Timing.Number(timing.Strike3)}}
 	rows, err := s.db.QueryContext(ctx, all+"SELECT kind,COUNT(*) FROM x GROUP BY kind", now)
 	if err != nil {
 		return nil, err

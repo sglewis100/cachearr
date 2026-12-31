@@ -80,6 +80,7 @@ type World struct {
 	Twins       []map[string]any  // more shows, as TMDB describes them
 	TVDB        map[int][]string  // titles by season as TheTVDB has them
 	AskedTVDB   int
+	AskedLists  []string    // what MDBList was asked for
 	Long        map[int]int // minutes of season 1's episodes that don't run 30
 }
 
@@ -241,7 +242,25 @@ func (w *World) Handler() http.Handler {
 			send(rw, 200, obj{field: out})
 		}
 	}
-	on("tmdb", "GET /3/collection/{id}", key, some("parts", 45745, 10378, 999001))
+	on("tmdb", "GET /3/collection/{id}", key, func(rw http.ResponseWriter, r *http.Request) {
+		if r.PathValue("id") != "77" {
+			send(rw, 404, obj{"success": false})
+			return
+		}
+		parts := []any{}
+		for _, f := range films[:3] {
+			parts = append(parts, f.json())
+		}
+		send(rw, 200, obj{"id": 77, "name": "Open Movies Collection", "poster_path": "/open.jpg", "parts": parts})
+	})
+	on("tmdb", "GET /3/search/collection", key, func(rw http.ResponseWriter, r *http.Request) {
+		out := []any{}
+		if strings.Contains("open movies", strings.ToLower(r.URL.Query().Get("query"))) {
+			out = append(out, obj{"id": 77, "name": "Open Movies Collection", "poster_path": "/open.jpg"})
+		}
+		send(rw, 200, obj{"results": out})
+	})
+	w.mdblist(on, send)
 	on("tmdb", "GET /3/movie/{id}/recommendations", key, some("results", 45745, 999001))
 	on("tmdb", "GET /3/search/tv", key, func(rw http.ResponseWriter, r *http.Request) {
 		out := []any{}

@@ -21,6 +21,7 @@ var tasks = []struct {
 	{"shows", "show.refresh", true},
 	{"movies", "movie.refresh", true},
 	{"viewing", "viewing.sync", true},
+	{"lists", "lists.refresh", true},
 	{"renames", "library.rename", true},
 	{"cleanup", "maintenance", true},
 	{"wanted-movies", "movie.due", false},

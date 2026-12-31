@@ -13,6 +13,7 @@ const about: Record<string, [string, string, string?, string?]> = {
   shows: ["Update shows", "Gets new episodes, dates and artwork."],
   movies: ["Update movies", "Renews movie details that are a month old."],
   viewing: ["Update watch history", "Reads what people watched on the media servers, and tells their trackers."],
+  lists: ["Update lists", "Reads the lists that people look at, and finds collections for your titles."],
   renames: ["Finish renaming", "Renames files that waited because someone was watching."],
   cleanup: ["Clean up", "Clears old previews, sign-ins and finished task records."],
   "wanted-movies": ["Look for wanted movies", "Searches for movies whose next try has come.", "Open Wanted", "/wanted"],
@@ -27,7 +28,7 @@ const drawn = { ok: "M3 8.5 6.5 12 13 4.5", error: "M4 4l8 8M12 4l-8 8" };
 function Row({ t, go, reload }: { t: Task; go: (p: string) => void; reload: () => Promise<unknown> }) {
   const act = useAction();
   const [name, does, link, to] = about[t.id]!, busy = act.busy || t.running;
-  const every = t.when || (t.id === "services" ? "15 minutes, or 5 while one is failing" : length(t.every));
+  const every = t.when || (t.id === "services" ? `${length(t.every * 3)}, or ${length(t.every)} while one is failing` : length(t.every));
   return (
     <tr>
       <td><strong>{name}</strong><span className="help">{does}</span></td>
