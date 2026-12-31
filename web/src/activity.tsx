@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, message, useApi, type Activity as Item, type User } from "./api";
-import { Choice, Input, moment, Problem, useAction } from "./ui";
+import { Choice, Head, Input, moment, Problem, useAction } from "./ui";
 import { Line } from "./log";
 import { can } from "./movies";
 import { actionsOf, activityKinds, former, searchWords } from "./words";
@@ -36,7 +36,7 @@ export function Activity({ me, go }: { me: User; go: (p: string) => void }) {
   const filtered = JSON.stringify(f) !== JSON.stringify(none);
   return (
     <>
-      <header className="head"><div><h1>Activity</h1><p>A permanent record of what people and Cachearr have done.</p></div></header>
+      <Head title="Activity" about="A permanent record of what people and Cachearr have done." />
       <section className="browse" aria-label="Search and filter activity">
         <div className="filters">
           <Input label="Search" type="search" most={250} value={f.text} onChange={(text) => set({ text })} />

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, useApi } from "./api";
-import { Choice, Confirm, follow, Input, moment, Problem, useAction } from "./ui";
+import { Choice, Confirm, follow, Head, Input, moment, Problem, useAction } from "./ui";
 
 type Avoided = { service: string; hash: string; title: string; reason: string; until: number; strikes: number; kind: "now" | "wrong" | "good"; at: number; for: string };
 const days = (n: number) => `${n} ${n === 1 ? "day" : "days"}`;
@@ -33,7 +33,7 @@ export function Blacklist({ go }: { go: (p: string) => void }) {
   const n = (x?: number) => (x === undefined ? "" : ` (${x.toLocaleString()})`);
   return (
     <>
-      <header className="head"><div><h1>Blacklist</h1><p>Releases that Cachearr leaves alone, and why.</p></div></header>
+      <Head title="Blacklist" about="Releases that Cachearr leaves alone, and why." />
       <details className="explain"><summary>How releases get here</summary><ul className="bullets">
         <li><strong>It failed.</strong> A release whose file can't be read isn't used for {days(data?.waits[0] ?? 1)}. After a second failure that's {days(data?.waits[1] ?? 3)}, and after a third, {days(data?.waits[2] ?? 180)}.</li>
         <li><strong>Someone reported it as wrong.</strong> It's never used for that movie or episode again, unless you allow it here.</li>

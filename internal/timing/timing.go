@@ -19,7 +19,7 @@ type Value struct {
 	Group string `json:"group"`
 	Name  string `json:"name"`
 	Help  string `json:"help"`
-	Unit  string `json:"unit"` // minutes, hours, days, or files
+	Unit  string `json:"unit"` // minutes, hours, days, files, or switch for something that's on (1) or off (0)
 	Min   int    `json:"min"`
 	Max   int    `json:"max"`
 	Usual int    `json:"usual"`
@@ -27,7 +27,7 @@ type Value struct {
 
 const (
 	Strike1, Strike2, Strike3             = "strike1", "strike2", "strike3"
-	Round, Brake, Pause                   = "round", "brake", "pause"
+	Round, Brake, Pause, Standby          = "round", "brake", "pause", "standby"
 	Movie1, Movie2                        = "movie1", "movie2"
 	Episode1, Episode2, Episode3, Longest = "episode1", "episode2", "episode3", "longest"
 	Upgrade                               = "upgrade"
@@ -51,6 +51,7 @@ var Values = []Value{
 	{Round, health, "Time between rounds of checks", "A file that can't be read is read again after this long, before it counts as broken.", "minutes", 5, 60, 10},
 	{Brake, health, "Failures that pause repairs", "When this many files fail within an hour, or more than 1 in 20 of them, something bigger is probably wrong.", "files", 10, 200, 20},
 	{Pause, health, "Read them again after a pause", "How long repairs stay paused before Cachearr reads the failed files again and decides whether to go on.", "minutes", 20, 180, 60},
+	{Standby, health, "Use backups during a pause", "Files that can't be read switch to their backup, if that plays. Nothing is searched for, replaced or put on the Blacklist until the pause is over.", "switch", 0, 1, 1},
 	{Movie1, searches, "Movies out less than 14 days", "How long to wait before searching again when nothing was found.", "hours", 1, 12, 2},
 	{Movie2, searches, "Movies out less than 90 days", "", "hours", 4, 48, 8},
 	{Episode1, searches, "Episodes on their first day", "", "minutes", 15, 180, 30},
@@ -112,6 +113,9 @@ func (t *Timing) Number(id string) int {
 	}
 	return v.Usual
 }
+
+// On reports whether a switch is on.
+func (t *Timing) On(id string) bool { return t.Number(id) == 1 }
 
 // For is a value as a time.
 func (t *Timing) For(id string) time.Duration {

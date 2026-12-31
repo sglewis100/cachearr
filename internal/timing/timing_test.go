@@ -42,7 +42,7 @@ func TestTiming(t *testing.T) {
 		t.Error("a bad value was used")
 	}
 	for _, v := range Values {
-		if v.Usual < v.Min || v.Usual > v.Max || v.Unit != "files" && units[v.Unit] == 0 {
+		if v.Usual < v.Min || v.Usual > v.Max || v.Unit != "files" && v.Unit != "switch" && units[v.Unit] == 0 {
 			t.Error(v)
 		}
 	}

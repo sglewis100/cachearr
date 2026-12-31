@@ -12,6 +12,7 @@ import (
 	"cachearr/internal/adapter"
 	"cachearr/internal/auth"
 	"cachearr/internal/integrations"
+	"cachearr/internal/jobs"
 	"cachearr/internal/remote"
 	"cachearr/internal/trackers"
 )
@@ -20,6 +21,9 @@ const (
 	batch   = 100 // titles sent at once
 	batches = 10  // to one tracker in one go
 	longest = 6 * time.Hour
+
+	backlog   = "viewing.backlog"
+	goOnAfter = 2 * time.Minute // when more waits than fits in one go
 )
 
 // Offer is a tracker people can connect.
@@ -46,6 +50,8 @@ type Tracker struct {
 	Unknown    int            `json:"unknown"` // titles it doesn't have
 	Older      int            `json:"older"`   // finished before it was connected, and never sent
 	Undated    int            `json:"undated"` // watched at a time nobody knows, and never sent
+	NextAt     int64          `json:"nextAt"`  // when what waits goes on, or 0
+	Resting    bool           `json:"resting"` // it allows no more until then
 
 	user   string
 	next   int64
@@ -417,6 +423,36 @@ func (s *Service) SendOlder(ctx context.Context, u *auth.User, typ string, undat
 	return n, s.soon(ctx)
 }
 
+// goOn sends the rest of what was too much for one go. Media servers aren't asked for that.
+func (s *Service) goOn(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sent, _, err := s.pass(ctx)
+	if sent > 0 {
+		s.hub.Publish(Topic)
+	}
+	return err
+}
+
+// next is when a tracker gets what waits for it.
+func (s *Service) next(ctx context.Context, t *Tracker) (int64, error) {
+	at, err := s.jobs.Next(ctx, job)
+	if err != nil {
+		return 0, err
+	}
+	rest, err := s.jobs.Next(ctx, backlog)
+	if err != nil {
+		return 0, err
+	}
+	if rest > 0 && (at == 0 || rest < at) {
+		at = rest
+	}
+	if at = max(at, t.next); at <= s.Now().Unix() {
+		return 0, nil // any moment
+	}
+	return at, nil
+}
+
 // pass sends what people finished to their trackers. It says how much was sent, and how much still waits.
 func (s *Service) pass(ctx context.Context) (sent, waiting int, _ error) {
 	now := s.Now().Unix()
@@ -428,16 +464,20 @@ func (s *Service) pass(ctx context.Context) (sent, waiting int, _ error) {
 	if err != nil {
 		return 0, 0, err
 	}
+	left := false
 	for _, t := range all {
 		if t.broken || t.next > now {
 			continue
 		}
-		n, err := s.send(ctx, t)
+		n, more, rest, err := s.send(ctx, t)
 		sent += n
+		left = left || more
 		if ctx.Err() != nil {
 			return sent, 0, ctx.Err()
 		}
-		if err != nil {
+		if !rest.IsZero() { // nothing is wrong, it just allows no more for now
+			_, err = s.db.ExecContext(ctx, "UPDATE trackers SET trouble='',tries=0,next_at=? WHERE user_id=? AND type=?", rest.Unix(), t.user, t.Type)
+		} else if err != nil {
 			t.tries++
 			wait := min(s.every()*time.Duration(1<<min(t.tries-1, 6)), longest)
 			var o *remote.Outage
@@ -445,10 +485,15 @@ func (s *Service) pass(ctx context.Context) (sent, waiting int, _ error) {
 				s.log.Error("could not send to a tracker", "tracker", t.Name, "error", err)
 			}
 			_, err = s.db.ExecContext(ctx, "UPDATE trackers SET trouble=?,tries=?,next_at=? WHERE user_id=? AND type=?", explain(err, t.Name), t.tries, now+int64(wait.Seconds())-60, t.user, t.Type)
-		} else if t.tries > 0 || t.Trouble != "" {
+		} else if t.tries > 0 || t.Trouble != "" || t.next > 0 {
 			_, err = s.db.ExecContext(ctx, "UPDATE trackers SET trouble='',tries=0,next_at=0 WHERE user_id=? AND type=?", t.user, t.Type)
 		}
 		if err != nil {
+			return sent, 0, err
+		}
+	}
+	if left {
+		if err := s.jobs.Add(ctx, jobs.Job{Type: backlog, Key: backlog, Delay: goOnAfter}); err != nil {
 			return sent, 0, err
 		}
 	}
@@ -491,25 +536,27 @@ func (s *Service) due(ctx context.Context, t *Tracker) ([]due, error) {
 	return out, rows.Err()
 }
 
-func (s *Service) send(ctx context.Context, t *Tracker) (sent int, _ error) {
+// send gives one tracker what waits for it. More says that this was all that fits in one go, and rest until
+// when the tracker wants to be left alone, if it does.
+func (s *Service) send(ctx context.Context, t *Tracker) (sent int, more bool, rest time.Time, _ error) {
 	u, err := s.users.User(ctx, t.user)
 	if err != nil {
-		return 0, err
+		return 0, false, rest, err
 	}
 	if err := s.reaches(ctx, u, t.Type, t.values); err != nil {
-		return 0, err
+		return 0, false, rest, err
 	}
 	svc, err := s.open(t.Type, t.values)
 	if err != nil {
-		return 0, err
+		return 0, false, rest, err
 	}
 	for range batches {
 		list, err := s.due(ctx, t)
 		if err != nil {
-			return sent, err
+			return sent, false, rest, err
 		}
 		if len(list) == 0 {
-			return sent, nil
+			return sent, false, rest, nil
 		}
 		note := func(id, state, text string) error {
 			_, err := s.db.ExecContext(ctx, "UPDATE tracker_sends SET state=?,text=?,at=? WHERE viewing_id=? AND type=?", state, text, s.Now().Unix(), id, t.Type)
@@ -520,14 +567,14 @@ func (s *Service) send(ctx context.Context, t *Tracker) (sent int, _ error) {
 		for _, d := range list {
 			if d.TMDB == 0 {
 				if err := note(d.id, "unknown", "It has no number on TMDB, which "+t.Name+" needs."); err != nil {
-					return sent, err
+					return sent, false, rest, err
 				}
 				continue
 			}
 			ready, seen = append(ready, d), append(seen, d.Seen)
 			// Noted first: if Cachearr stops halfway, the next try knows that this one may have worked.
 			if _, err := s.db.ExecContext(ctx, "UPDATE tracker_sends SET tried=tried+1 WHERE viewing_id=? AND type=?", d.id, t.Type); err != nil {
-				return sent, err
+				return sent, false, rest, err
 			}
 		}
 		if len(ready) == 0 {
@@ -537,7 +584,7 @@ func (s *Service) send(ctx context.Context, t *Tracker) (sent int, _ error) {
 		if v := svc.Renewed(); v != nil {
 			plain, _ := json.Marshal(v)
 			if _, err := s.db.ExecContext(context.WithoutCancel(ctx), "UPDATE trackers SET secrets=? WHERE user_id=? AND type=?", s.box.Seal(plain, owner(t.user, t.Type)), t.user, t.Type); err != nil {
-				return sent, err
+				return sent, false, rest, err
 			}
 		}
 		for i, a := range answers {
@@ -552,19 +599,22 @@ func (s *Service) send(ctx context.Context, t *Tracker) (sent int, _ error) {
 				sent++
 			}
 			if err := note(ready[i].id, state, text); err != nil {
-				return sent, err
+				return sent, false, rest, err
 			}
 		}
 		if len(answers) > 0 {
 			if _, err := s.db.ExecContext(ctx, "UPDATE trackers SET sent_at=? WHERE user_id=? AND type=?", s.Now().Unix(), t.user, t.Type); err != nil {
-				return sent, err
+				return sent, false, rest, err
 			}
 		}
-		if failed != nil {
-			return sent, failed
+		if x, ok := svc.(interface{ Rest() time.Time }); ok {
+			rest = x.Rest()
+		}
+		if failed != nil || !rest.IsZero() {
+			return sent, false, rest, failed
 		}
 	}
-	return sent, nil
+	return sent, true, rest, nil
 }
 
 // Lister reads someone's own lists, where they connected a tracker that has them. It's nil for others.

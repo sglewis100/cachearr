@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, useApi } from "./api";
-import { Confirm, Input, Problem, useAction } from "./ui";
+import { Check, Confirm, Input, Problem, useAction } from "./ui";
 import { same, SaveLine, useUnsaved } from "./unsaved";
 
 type Value = { id: string; group: string; name: string; help: string; unit: string; min: number; max: number; usual: number };
@@ -32,7 +32,9 @@ export function TimingSettings() {
       <p className="muted">How long Cachearr waits before it does things. The defaults suit most people. Changes count from now on.</p>
       <form className="timing" noValidate onSubmit={(e) => { e.preventDefault(); void save(); }}>
         {[...new Set(data.values.map((t) => t.group))].map((g) => (
-          <section key={g} aria-label={g}><h3>{g}</h3><div className="timing-group">{data.values.filter((t) => t.group === g).map((t) => (
+          <section key={g} aria-label={g}><h3>{g}</h3><div className="timing-group">{data.values.filter((t) => t.group === g).map((t) => t.unit === "switch" ? (
+            <div key={t.id}><Check label={t.name} checked={v[t.id] === "1"} onChange={(on) => { setSaved(false); setV({ ...v, [t.id]: on ? "1" : "0" }); }} /><p className="help">{t.help} Default: {t.usual ? "on" : "off"}.</p></div>
+          ) : (
             <Input key={t.id} label={t.name} type="number" value={v[t.id]!} onChange={(n) => { setSaved(false); setV({ ...v, [t.id]: n }); }} error={act.fields[t.id]} help={`${t.help ? `${t.help} ` : ""}${t.min} to ${one(t.max, t.unit)}. Default: ${one(t.usual, t.unit)}.`} />
           ))}</div></section>
         ))}

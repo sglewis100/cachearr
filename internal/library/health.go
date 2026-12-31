@@ -56,6 +56,7 @@ type brake struct {
 	From int64  `json:"from"` // failures before this were already looked at by a person
 	Text string `json:"text"`
 	Help bool   `json:"help,omitempty"` // they were read again, too many still failed, and only a person can say what now
+	In   int    `json:"in,omitempty"`   // how many files their backup stands in for
 	Look bool   `json:"look,omitempty"` // a person wants what failed read right now, and replaced if it fails again
 }
 
@@ -218,19 +219,21 @@ func (s *Service) record(ctx context.Context, db execer, f *linked, actor, what,
 // patrol is one round of checks.
 type patrol struct {
 	*Service
-	set     HealthSettings
-	list    []*linked
-	spares  []*linked                  // backups
-	names   map[string]map[string]bool // what each mount folder holds
-	trouble string                     // why some files are left out
+	set       HealthSettings
+	list      []*linked
+	spares    []*linked                  // backups
+	names     map[string]map[string]bool // what each mount folder holds
+	trouble   string                     // why some files are left out
+	forgetful []forgetful                // the mounts that can be stuck on a file
 
 	mu    sync.Mutex
+	stuck map[string]string // mounts by the files that they refuse right away
 	works map[string]string // by service: "" if it works, or what's wrong with it
 	one   map[string]*sync.Mutex
 }
 
 func (s *Service) newPatrol(ctx context.Context) (*patrol, error) {
-	p := &patrol{Service: s, names: map[string]map[string]bool{}, works: map[string]string{}, one: map[string]*sync.Mutex{}}
+	p := &patrol{Service: s, names: map[string]map[string]bool{}, works: map[string]string{}, stuck: map[string]string{}, one: map[string]*sync.Mutex{}}
 	var err error
 	if p.set, err = s.healthSettings(ctx); err != nil {
 		return nil, err
@@ -238,8 +241,10 @@ func (s *Service) newPatrol(ctx context.Context) (*patrol, error) {
 	if p.list, err = s.linkedFiles(ctx); err != nil {
 		return nil, err
 	}
-	p.spares, err = s.spareFiles(ctx)
-	return p, err
+	if p.spares, err = s.spareFiles(ctx); err != nil {
+		return nil, err
+	}
+	return p, s.saved(ctx, stuckFiles, &p.stuck)
 }
 
 func (p *patrol) all() []*linked { return slices.Concat(p.list, p.spares) }
@@ -278,6 +283,9 @@ func (p *patrol) open(ctx context.Context) error {
 			has[n] = true
 		}
 		p.names[x.Root()] = has
+		if m.Type == "decypharr" {
+			p.forgetful = append(p.forgetful, forgetful{x.Root(), m.Name})
+		}
 	}
 	set, err := p.Settings(ctx)
 	if err != nil {
@@ -330,13 +338,20 @@ func (p *patrol) read(ctx context.Context, f *linked) error {
 			}
 		}
 	}
+	at := time.Now()
 	err := proveAll(ctx, f.link, f.parts)
+	took := time.Since(at)
 	if err != nil && ctx.Err() == nil {
 		select {
 		case <-ctx.Done():
 		case <-time.After(p.Pause):
+			at = time.Now()
 			err = proveAll(ctx, f.link, f.parts)
+			took = time.Since(at)
 		}
+	}
+	if ctx.Err() == nil {
+		p.note(f, err, took)
 	}
 	return err
 }
@@ -706,6 +721,9 @@ func (s *Service) inspect(ctx context.Context) error {
 	if fail != nil || ctx.Err() != nil {
 		return fail
 	}
+	if err := p.saveStuck(ctx); err != nil {
+		return err
+	}
 	if b.Look && trouble == "" && p.trouble == "" {
 		if err := save(ctx, s.db, "brake", brake{From: b.From}); err != nil {
 			return err
@@ -716,8 +734,13 @@ func (s *Service) inspect(ctx context.Context) error {
 	case err != nil:
 		return err
 	case stopped:
-		jobs.Trouble(ctx, "Repairs are paused, because too many files failed at once.", "/files")
-		return nil
+		n, err := p.standIn(ctx)
+		text := "Repairs are paused, because too many files failed at once."
+		if n > 0 {
+			text += fmt.Sprintf(" %s switched to a backup.", plural(n, "title"))
+		}
+		jobs.Trouble(ctx, text, "/files")
+		return err
 	case trouble != "" || p.trouble != "":
 		jobs.Trouble(ctx, cmp.Or(trouble, p.trouble), mountPage)
 	case bad > 0:
@@ -821,7 +844,7 @@ func (p *patrol) braked(ctx context.Context, trouble string) (bool, error) {
 			return true, nil
 		}
 		b.Help, b.Text = true, fmt.Sprintf("%s still can't be read.", plural(count, "file"))
-		return true, errors.Join(save(ctx, p.db, "brake", b), events.Add(ctx, p.db, events.System, "health.help", "", b.Text))
+		return true, errors.Join(save(ctx, p.db, "brake", b), events.Add(ctx, p.db, events.System, "health.help", "", b.Text+p.advice()))
 	case b.On && count == 0: // those that are left failed long before
 		return false, errors.Join(save(ctx, p.db, "brake", brake{From: b.From}), events.Add(ctx, p.db, events.System, "health.recovered", "", ""))
 	case b.On: // the rest is to blame after all
@@ -1006,8 +1029,10 @@ type Health struct {
 	Paused   bool           `json:"paused"`
 	PausedAt int64          `json:"pausedAt"`
 	Reason   string         `json:"reason"`
-	Again    int64          `json:"again"` // when the failed files are read once more, or 0 if a person has to decide
-	Every    int            `json:"every"` // minutes between rounds
+	Again    int64          `json:"again"`    // when the failed files are read once more, or 0 if a person has to decide
+	Every    int            `json:"every"`    // minutes between rounds
+	Switched int            `json:"switched"` // to a backup during this pause
+	Stuck    []Stuck        `json:"stuck"`    // mounts that a restart may help
 	Problems []Problem      `json:"problems"`
 	Doubts   []Doubt        `json:"doubts"` // files that play, but may not be what they should be
 	Avoided  []Avoided      `json:"-"`      // they have a page of their own
@@ -1056,7 +1081,7 @@ func (s *Service) Health(ctx context.Context) (*Health, error) {
 	if err := s.saved(ctx, "brake", &b); err != nil {
 		return nil, err
 	}
-	h.Paused, h.PausedAt, h.Reason, h.Every = b.On, b.At, b.Text, s.Timing.Number(timing.Round)
+	h.Paused, h.PausedAt, h.Reason, h.Every, h.Switched = b.On, b.At, b.Text, s.Timing.Number(timing.Round), b.In
 	if b.On && !b.Help {
 		h.Again = s.again(&b)
 	}
@@ -1074,6 +1099,9 @@ func (s *Service) Health(ctx context.Context) (*Health, error) {
 		return nil, err
 	}
 	if h.Doubts, err = s.doubts(ctx); err != nil {
+		return nil, err
+	}
+	if h.Stuck, err = s.stuck(ctx, list); err != nil {
 		return nil, err
 	}
 	h.Total = len(list)

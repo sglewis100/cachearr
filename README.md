@@ -18,7 +18,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/movies-dark.webp">
-  <img src="docs/images/movies-light.webp" alt="The Movies page: posters of the movies in the library, each marked Ready to watch">
+  <img src="docs/images/movies-light.webp" alt="The Library page: posters of a TV show and movies, with a choice between Movies, TV Shows and Both">
 </picture>
 
 **Status: early development.** It's used every day on a real server, but [some services have been tested less than others](#what-it-works-with).
@@ -34,7 +34,7 @@ You choose a movie or show. Cachearr searches for a copy that TorBox, Real-Debri
 - **Takes requests** from family and friends, with your approval.
 - **Tells you what's new** by email or push, or in Discord, Slack, Telegram and many others.
 - **Shows what's worth watching:** popular and trending lists, film collections, and the winners of ten awards by year.
-- **Remembers what you watched** on all your media servers, if you want, and tells trackers such as MDBList and Yamtrack.
+- **Remembers what you watched** on all your media servers, if you want, and tells trackers such as MDBList, Simkl and Yamtrack.
 - **Moves you over** from Sonarr and Radarr, without touching your current files.
 
 It never starts a download on purpose, and it collects no usage data.
@@ -105,7 +105,7 @@ It goes through your debrid service, Decypharr, Prowlarr, TMDB and media server 
 
 ### 5. Add a movie
 
-Choose **Movies**, then **Add movie**. Add one or several, then close the window and open a title. When it says **Ready to watch**, press play in your media server.
+Choose **Library**, then **Add movie**. Add one or several, then close the window and open a title. When it says **Ready to watch**, press play in your media server.
 
 **Want more detail?** The [install guide](docs/install.md) explains every question the script asks, shows what you should see at each step, and helps [if something doesn't work](docs/install.md#if-something-doesnt-work). It also covers [installing by hand](docs/install.md#install-by-hand) and [updating](docs/install.md#update).
 
@@ -125,13 +125,13 @@ Choose **Movies**, then **Add movie**. Add one or several, then close the window
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/images/file-health.webp" alt="File Health: 266 linked files, all read successfully, each with a backup"><br><b>File Health</b> finds broken files before you do.</td>
+    <td width="50%"><img src="docs/images/file-health.webp" alt="File Health: 266 linked files, all read successfully"><br><b>File Health</b> finds broken files before you do.</td>
     <td width="50%"><img src="docs/images/requests.webp" alt="Requests: two movies and a show waiting for approval"><br><b>Requests</b> from people you share with.</td>
   </tr>
 </table>
 
 <p align="center">
-  <img src="docs/images/phone-movies.webp" alt="The Movies page on a phone" width="260">
+  <img src="docs/images/phone-movies.webp" alt="The Library page on a phone" width="260">
   &nbsp;&nbsp;
   <img src="docs/images/phone-movie.webp" alt="A movie's page on a phone" width="260">
   <br>It works on a phone too, in light or dark.
@@ -151,7 +151,7 @@ Choose **Movies**, then **Add movie**. Add one or several, then close the window
 | Extra details | TheTVDB for episode numbers or the whole episode order, OMDb for IMDb and Rotten Tomatoes scores (both optional, with your own key) |
 | Lists | MDBList (optional, free key) |
 | Subtitles | Bazarr |
-| Watch trackers | MDBList, Scrob, Yamtrack |
+| Watch trackers | MDBList, Simkl, Scrob, Yamtrack |
 | Notifications | Email, ntfy, webhooks, and Apprise for more than a hundred others such as Discord, Slack and Telegram |
 
 One of each is enough, and notifications, subtitles, lists and trackers are optional.

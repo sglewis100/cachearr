@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type CSSProperties, type FormEvent, type ReactNode, type MouseEvent } from "react";
+import { createContext, use, useEffect, useId, useRef, useState, type CSSProperties, type FormEvent, type ReactNode, type MouseEvent } from "react";
 import { api, ApiError, message, type Field, type Health } from "./api";
 
 export const Logo = ({ small = false }: { small?: boolean }) =>
@@ -18,6 +18,9 @@ export function StatusMark({ state, off = false }: { state: Health["state"]; off
   const [label, d] = off ? ["Turned off", marks.unknown[1]] : marks[state];
   return <span className={`status ${off ? "unknown" : state}`}><svg viewBox="0 0 16 16" aria-hidden="true"><path d={d} /></svg>{label}</span>;
 }
+
+// The same, small enough for a menu.
+export const Mark = ({ state }: { state: "error" | "warning" }) => <span className={`status ${state}`}><svg viewBox="0 0 16 16" aria-hidden="true"><path d={marks[state][1]} /></svg><span className="hidden">, {marks[state][0].toLowerCase()}</span></span>;
 
 export function HealthNote({ health }: { health: Health }) {
   if (health.state === "unknown") return null;
@@ -120,14 +123,28 @@ export function reveal(row: HTMLElement | null) {
   if (row && a) row.scrollLeft += a.getBoundingClientRect().left - row.getBoundingClientRect().left - (row.clientWidth - a.clientWidth) / 2;
 }
 
+// Whether a page is shown as a part of another, under tabs that already name the whole.
+export const Within = createContext(false);
+
+// The top of a page: its name, a line about it, and its main buttons.
+export function Head({ title, about, children }: { title: string; about?: ReactNode; children?: ReactNode }) {
+  const part = use(Within);
+  return <header className={part ? "head part" : "head"}><div>{part ? <h2>{title}</h2> : <h1>{title}</h1>}{about && <p>{about}</p>}</div>{children}</header>;
+}
+
+// count is how much is new there, and what to call it.
+export type Tab = { path: string; name: string; state?: Health["state"]; count?: [number, string] };
+
+export const Badge = ({ count: [n, what] }: { count: [number, string] }) => n > 0 && <span className="badge"><span aria-hidden="true">{n > 99 ? "99+" : n}</span><span className="hidden">, {n} {what}</span></span>;
+
 // The parts of a long page, each at an address of its own.
-export function Tabs({ label, tabs, now, go, inner }: { inner?: boolean; label: string; tabs: { path: string; name: string; state?: Health["state"] }[]; now: string; go: (p: string) => void }) {
+export function Tabs({ label, tabs, now, go, inner }: { inner?: boolean; label: string; tabs: Tab[]; now: string; go: (p: string) => void }) {
   const row = useRef<HTMLUListElement>(null);
   useEffect(() => reveal(row.current), [now]);
   return (
     <div role="navigation" aria-label={label} className={inner ? "tabs inner" : "tabs"}><ul ref={row}>{tabs.map((t) => (
-      <li key={t.path}><a href={t.path} aria-current={t.path === now ? "page" : undefined} onClick={follow(t.path, go)}>{t.name}
-        {(t.state === "error" || t.state === "warning") && <span className={`status ${t.state}`}><svg viewBox="0 0 16 16" aria-hidden="true"><path d={marks[t.state][1]} /></svg><span className="hidden">, {marks[t.state][0].toLowerCase()}</span></span>}</a></li>
+      <li key={t.path}><a href={t.path} aria-current={t.path === now ? "page" : undefined} onClick={follow(t.path, go)}>{t.name}{t.count && <Badge count={t.count} />}
+        {(t.state === "error" || t.state === "warning") && <Mark state={t.state} />}</a></li>
     ))}</ul></div>
   );
 }
@@ -147,11 +164,13 @@ export function AdapterField({ field, value, saved, onChange, error }: { field: 
 export function Dialog({ title, onClose, wide, read, style, children }: { style?: CSSProperties; title: string; onClose: () => void; wide?: boolean; read?: boolean; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
-  useEffect(() => { const d = ref.current!; if (!d.open) d.showModal(); return () => d.close(); }, []);
+  const since = useRef(0);
+  useEffect(() => { const d = ref.current!; if (!d.open) d.showModal(); since.current = performance.now(); return () => d.close(); }, []);
   return (
     // Browsers may force a dialog shut on a second Escape. Reopen it and let onClose decide,
     // so unsaved recovery keys can't vanish.
-    <dialog ref={ref} style={style} className={read ? "wide read" : wide ? "wide" : undefined} aria-labelledby={id} onCancel={(e) => { e.preventDefault(); onClose(); }}
+    // The second click of a double-click on the button that opened it would select a word in it.
+    <dialog ref={ref} style={style} onMouseDown={(e) => { if (e.detail > 1 && performance.now() - since.current < 600) e.preventDefault(); }} className={read ? "wide read" : wide ? "wide" : undefined} aria-labelledby={id} onCancel={(e) => { e.preventDefault(); onClose(); }}
       onClose={() => { const d = ref.current; if (d?.isConnected && !d.open) { d.showModal(); onClose(); } }}>
       {read ? <header><h2 id={id}>{title}</h2><button onClick={onClose}>Close</button></header> : <h2 id={id}>{title}</h2>}
       {children}

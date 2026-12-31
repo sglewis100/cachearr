@@ -196,7 +196,7 @@ func (s *Service) searchMovie(ctx context.Context, q request) error {
 		if err != nil || c == nil || !c.bad() { // it works again, or was replaced
 			return err
 		}
-		if done, err := s.switchMovie(ctx, m, c.Hash); done || err != nil {
+		if done, err := s.switchMovie(ctx, m, c.Hash, "movie.switched"); done || err != nil {
 			return s.ended(ctx, m, err)
 		}
 	} else if !q.Manual {
@@ -990,7 +990,7 @@ func (s *Service) place(ctx context.Context, t *tools, m *Movie, c *candidate, t
 		return err
 	}
 	defer tx.Rollback()
-	if err := s.demote(ctx, tx, "copies", "movie_id", m.ID, release.Ref{}, c.service.ID, keep); err != nil {
+	if err := s.demote(ctx, tx, "copies", "movie_id", m.ID, release.Ref{}, c.service.ID, keep, event == movieStoodIn); err != nil {
 		return err
 	}
 	now := s.Now().Unix()
@@ -998,7 +998,7 @@ func (s *Service) place(ctx context.Context, t *tools, m *Movie, c *candidate, t
 		m.ID, c.service.ID, c.service.Name, c.r.Hash, c.r.Title, target, size, c.score, string(points), q.Hash != "", added, now, now, now, now+24*3600); err != nil {
 		return err
 	}
-	if event == "movie.switched" { // it came in as a backup before
+	if event == "movie.switched" || event == movieStoodIn { // it came in as a backup before
 		size = 0
 	}
 	if err := arrive(ctx, tx, now, false, m.ID, release.Ref{}, false, size); err != nil {

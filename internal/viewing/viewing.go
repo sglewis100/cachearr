@@ -57,6 +57,7 @@ func New(db *sql.DB, box *secret.Box, reg *adapter.Registry, conn *integrations.
 	s := &Service{Now: time.Now, db: db, box: box, reg: reg, conn: conn, users: users, jobs: q, hub: hub, log: log, asking: map[string]asked{}}
 	q.Handle(job, func(ctx context.Context, _ json.RawMessage) error { return s.Sync(ctx) })
 	q.EverySo(s.every, jobs.Job{Type: job, Key: job})
+	q.Handle(backlog, func(ctx context.Context, _ json.RawMessage) error { return s.goOn(ctx) })
 	return s
 }
 

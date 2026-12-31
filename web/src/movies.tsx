@@ -1,9 +1,7 @@
 import { brightness } from "./words";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { api, useApi, type Activity, type LibrarySettings, type Point, type Profile, type User } from "./api";
-import { SeenMark, useSeen } from "./seen";
 import { Check, Choice, Confirm, Dialog, Input, moment, Problem, useAction } from "./ui";
-import { Browse } from "./browse";
 import { anyRelease, pick, providers, type Entry } from "./filter";
 import { type Backup, BackupList, FileState, Fix, type Coming, type Look, Looking, NextLook, OnItsWay, backupsFound } from "./health";
 import { Preview } from "./preview";
@@ -13,13 +11,14 @@ import { Retitle } from "./retitle";
 import { useRefresh } from "./refresh";
 import { Log } from "./log";
 import { Ask } from "./requests";
+import { useSeen } from "./seen";
 
 export type Info = { tmdbId: number; title: string; listedTitle?: string; originalTitle?: string; aliases?: string[]; year: number; overview?: string; runtime?: number; genres?: string[]; poster?: string; backdrop?: string; logo?: string; cinema?: string; language?: string;
   tagline?: string; rating?: string; score?: number; votes?: number; stage?: string; budget?: number; directors?: string[]; writers?: string[]; producers?: string[]; keywords?: string[];
   cast?: { name: string; role?: string; photo?: string }[]; collection?: { id: number; name: string } };
 type Found = Info & { id?: string };
 type Related = { collection: string; parts: Found[]; recommended: Found[] };
-type Movie = { id: string; createdAt: number; file?: Entry["file"] | null; addedBy?: string; status: "waiting" | "wanted" | "working" | "available" | "skipped"; note: string; profile: string; misses: number; searchedAt: number; nextAt: number; info: Info };
+export type Movie = { id: string; createdAt: number; file?: Entry["file"] | null; addedBy?: string; status: "waiting" | "wanted" | "working" | "available" | "skipped"; note: string; profile: string; misses: number; searchedAt: number; nextAt: number; info: Info };
 export type Result = { hash: string; title: string; indexer: string; size: number; score: number; points: Point[]; service: string; reason: string; untried?: string };
 export type Copied = { service: string; title: string; hash: string; size: number; score: number; points: Point[]; manual: boolean; linkedAt: number; health: "" | "suspect" | "broken" | "wrong"; trouble: string; readAt: number; files?: number; doubt?: string; file?: string; readings?: Reading[] };
 export type Reading = { from: string[]; titled: boolean; season: number; number: number; title: string; overview: string };
@@ -52,36 +51,10 @@ export function Name({ info }: { info: { title: string; listedTitle?: string; lo
   return <h1><img key={info.logo} className={`title-logo ${tone}`} src={`/api/art/w500/${info.logo}`} alt={info.title} onLoad={(e) => look(e.currentTarget)} onError={() => setBad(info.logo!)} /></h1>;
 }
 
-export function Movies({ me, go }: { me: User; go: (p: string) => void }) {
-  const { data, error } = useApi<Movie[]>("/api/movies", "movies");
-  const set = useApi<LibrarySettings>("/api/settings/library", "integrations");
-  const [adding, setAdding] = useState(() => new URLSearchParams(location.search).get("add") ?? undefined); // what to search for, "" to start with nothing
-  useEffect(() => { if (adding) history.replaceState(null, "", location.pathname); }, []);
-  const [shown, setShown] = useState<string[]>();
-  const manage = can(me, "library.manage"), seen = new Set(useSeen()?.movies);
-  const entries = useMemo(() => data?.map((m): Entry => ({ id: m.id, title: m.info.title, names: [m.info.originalTitle ?? "", ...(m.info.aliases ?? []), m.info.collection?.name ?? "", ...(m.info.directors ?? []), ...(m.info.cast ?? []).map((p) => p.name)], year: m.info.year, minutes: m.info.runtime ?? 0,
-    genres: m.info.genres ?? [], rating: m.info.rating ?? "", votes: m.info.score ?? 0, status: m.status === "available" ? "ready" : m.status === "waiting" ? "unreleased" : m.status === "skipped" ? "unwanted" : "missing", file: m.file ?? undefined, broken: m.file?.broken, better: m.file?.better, added: m.createdAt, addedBy: m.addedBy ?? "" })) ?? [], [data]);
-  const byId = new Map(data?.map((m) => [m.id, m]));
-  const ask = !manage && can(me, "requests.create");
-  const add = <button className="primary" disabled={!set.data || set.data.missing.includes("TMDB")} onClick={() => setAdding("")}>{ask ? "Request a movie" : "Add movie"}</button>;
-  return (
-    <>
-      <header className="head"><div><h1>Movies</h1></div>{(manage || ask) && !!data?.length && add}</header>
-      {error && <Problem>{error}</Problem>}
-      {manage && set.data?.missing && <SetupNote me={me} missing={set.data.missing} go={go} />}
-      {data?.length === 0 && <div className="empty"><h2>No movies yet</h2><p>{manage ? "Add one, and Cachearr will find the best copy that's already cached." : "They'll appear here once they've been added."}</p>{(manage || ask) && add}</div>}
-      {entries.length > 0 && <Browse what="movies" entries={entries} onShown={setShown} manage={manage} verb={ask ? "request" : "add"} find={(manage || ask) && set.data && !set.data.missing.includes("TMDB") ? setAdding : undefined} />}
-      <ul className="posters">
-        {shown?.flatMap((id) => byId.get(id) ?? []).map((m) => (
-          <li key={m.id}><a href={`/movies/${m.id}`} onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); go(`/movies/${m.id}`); }}>
-            <Poster info={m.info} size="w342" />{seen.has(m.id) && <SeenMark />}<strong>{m.info.title}</strong><span className="muted">{m.info.year || "Year unknown"}</span><span className="poster-state"><State s={m.status} broken={m.file?.broken} />{m.status === "working" && m.note && <span className="muted">{m.note}</span>}</span>
-          </a></li>
-        ))}
-      </ul>
-      {adding !== undefined && (ask ? <Ask kind="movie" find={adding} go={go} onClose={() => setAdding(undefined)} /> : <AddMovie profile={set.data?.profile ?? "best4k"} find={adding} go={go} onClose={() => setAdding(undefined)} />)}
-    </>
-  );
-}
+export const movieEntries = (list: Movie[]): Entry[] => list.map((m) => ({ id: m.id, title: m.info.title, names: [m.info.originalTitle ?? "", ...(m.info.aliases ?? []), m.info.collection?.name ?? "", ...(m.info.directors ?? []), ...(m.info.cast ?? []).map((p) => p.name)], year: m.info.year, minutes: m.info.runtime ?? 0,
+  genres: m.info.genres ?? [], rating: m.info.rating ?? "", votes: m.info.score ?? 0, status: m.status === "available" ? "ready" : m.status === "waiting" ? "unreleased" : m.status === "skipped" ? "unwanted" : "missing", file: m.file ?? undefined, broken: m.file?.broken, better: m.file?.better, added: m.createdAt, addedBy: m.addedBy ?? "" }));
+
+export const MovieState = ({ m }: { m: Movie }) => <span className="poster-state"><State s={m.status} broken={m.file?.broken} />{m.status === "working" && m.note && <span className="muted">{m.note}</span>}</span>;
 
 // The page where something that's still missing can be added.
 export const servicePage = (missing: string) => missing.includes("Settings") ? "/settings" : missing.includes("TMDB") ? "/settings/services/metadata" : missing.includes("indexer") ? "/settings/services/indexers" : missing.includes("mount") ? "/settings/services/mounts" : "/settings/services";

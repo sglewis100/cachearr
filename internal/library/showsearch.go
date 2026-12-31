@@ -330,7 +330,7 @@ func (s *Service) searchSeason(ctx context.Context, q showRequest, x *Show) (aga
 	}
 	err = nil
 	if q.Repair && len(h.goal) > 0 {
-		err = h.switchOver(ctx)
+		err = h.switchOver(ctx, "show.switched")
 	}
 	if err == nil && len(h.left) > 0 {
 		err = h.run(ctx)
@@ -1199,7 +1199,7 @@ func (h *hunt) place(ctx context.Context, c *candidate, dir string, names []stri
 	var refs []release.Ref
 	for _, name := range names {
 		for n, e := range groups[name] {
-			if err := h.demote(ctx, tx, "episode_copies", "show_id", h.x.ID, e.ref(), c.service.ID, keep); err != nil {
+			if err := h.demote(ctx, tx, "episode_copies", "show_id", h.x.ID, e.ref(), c.service.ID, keep, event == showStoodIn); err != nil {
 				return err
 			}
 			if _, err := tx.ExecContext(ctx, "INSERT INTO episode_copies(show_id,season,number,service_id,service,hash,title,target,size,score,points,manual,added,linked_at,ok_at,looked_at,check_at,parts,sure,doubt,named) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -1207,7 +1207,7 @@ func (h *hunt) place(ctx context.Context, c *candidate, dir string, names []stri
 				return err
 			}
 			size := about[name].size
-			if n > 0 || event == "show.switched" || h.q.Order { // one file with several episodes, or one that came in as a backup before
+			if n > 0 || event == "show.switched" || event == showStoodIn || h.q.Order { // one file with several episodes, or one that came in as a backup before
 				size = 0
 			}
 			if err := arrive(ctx, tx, now, true, h.x.ID, e.ref(), false, size); err != nil {

@@ -91,6 +91,8 @@ The pages of movies and shows have TMDB's user score. Connect [OMDb](services.md
 
 ## Finding your way
 
+**Library** has your movies and TV shows. Choose **Movies**, **TV Shows** or **Both** at the top, and Cachearr remembers it for the next visit. **Requests** also has what's still wanted. **Admin** has notifications, File Health and the Blacklist, and for admins also Activity and Tasks. People who can't open Admin have Notifications in the menu instead, and people who can only look have Wanted there.
+
 The search at the top of the menu finds any title in your library. Press `/` on a keyboard to jump to it. If a title isn't there yet, it offers to search for it so you can add or request it.
 
 ## Requests
@@ -99,9 +101,9 @@ People with the Limited role can search for titles and request them. Admins and 
 
 ## Lists
 
-**Lists**, just above Calendar in the menu, helps you find something to watch. It has three tabs, and nothing is ever added or requested by itself. Every title has one button: **Open** when it's in the library, **Add** if you may add titles, **Request** if you may ask for them, or **Remove request** when you already did.
+**Lists** in the menu helps you find something to watch. It has three tabs, and nothing is ever added or requested by itself. Every title has one button: **Open** when it's in the library, **Add** if you may add titles, **Request** if you may ask for them, or **Remove request** when you already did.
 
-- **Lists** shows what's popular, trending, most watched and most anticipated, from MDBList. Where a list has choices, such as the last day, week or month, Cachearr remembers yours.
+- **Lists** shows what's popular, trending, most watched and most anticipated, from MDBList. Every list has a row of its own. Choose one from the menu beside the first list to fill the page with it, and **Show All** to go back. Where a list has choices, such as the last day, week or month, Cachearr remembers yours.
 - **Collections** has films that belong together, such as a series and its sequels. Open one to see every title, then choose **Add all** or **Request all**. You see how many that is first, and titles that are already there are skipped. Each requested title counts toward your weekly limit. People who can approve requests can approve a whole collection at once.
 - **Awards** has the winners and nominees of ten awards and festivals by year: the Oscars, Golden Globes, BAFTA, Emmys, Cannes, Venice, Berlin, Sundance, Toronto and the Razzies.
 
@@ -154,14 +156,16 @@ Cachearr can keep one history of what you watch, whichever media server you watc
 
 1. **An admin links the accounts.** In Settings, under Users, choose **Link accounts** and say whose each account on Plex, Emby, Jellyfin and Silo is. On Silo, that's a profile.
 2. **You turn it on** in **My Profile**, then **Tracking**.
-3. **Connect trackers there if you like:** MDBList, Scrob or Yamtrack. You can use several at once. Cachearr checks for new viewings every 15 minutes, unless an admin changed that, and marks what you finished as watched on each.
+3. **Connect trackers there if you like:** MDBList, Simkl, Scrob or Yamtrack. You can use several at once. Cachearr checks for new viewings every 15 minutes, unless an admin changed that, and marks what you finished as watched on each.
 
 **Watch History** in the menu has everything, with filters. **Your Viewing** on your Home page shows how much you watched, and choosing a number or a bar opens what's behind it. Movies and episodes you've seen get a mark in the library, which you can turn off.
 
 Good to know:
 
 - **Use one route to each tracker.** If a tracker has its own link to Plex, Emby or Jellyfin, or Silo sends to it with an add-on, turn that off. Otherwise everything arrives twice.
-- **A new tracker gets what you finish from then on.** To send older history too, choose **Send older history**. It shows how many titles that is first, and lets you add the ones without a date. Yamtrack and Scrob can show those as watched on an unknown date. MDBList can't, so there they get January 1, 1970.
+- **A new tracker gets what you finish from then on.** To send older history too, choose **Send older history**. It shows how many titles that is first, and lets you add the ones without a date. Simkl, Yamtrack and Scrob can show those as watched on an unknown date. MDBList can't, so there they get January 1, 1970.
+- **A long history goes out in parts,** with 2 minutes between them. My Profile shows how many titles are waiting, and when the next part goes.
+- **Simkl has a daily limit,** shared by all apps you connected to it. Cachearr sends slowly and leaves a part of it for the others, so an older history can take more than a day. It goes on by itself. Titles you already have there stay as they are, so watching something again doesn't add a second date on Simkl.
 - **The same title on two servers** at about the same time counts once. Watching it again days later counts again.
 - **Marking something as watched by hand** in your media server counts as watched here and on your trackers, but adds no viewing time.
 - **What you watched before** is there too, as far as your media server still knows it. Titles it has no date for are under Date Unknown. They add no viewing time.
@@ -170,11 +174,13 @@ Good to know:
 - **Removing something from your history** doesn't remove it from your trackers or your media server.
 - Cachearr only reads from your media servers for this. It never changes what's watched there, and never copies it from one to another.
 
+To connect Simkl, choose **Connect** and enter the code Cachearr shows on Simkl's page. You don't need a key, and a free account is enough.
+
 Scrob and Yamtrack run on your own server. Anyone who can manage services can enter their address. Others can use the address an admin already uses, so nobody can point Cachearr at other machines on your network.
 
 ## Tasks
 
-The **Tasks** page, for people who can manage Cachearr, lists everything it does on a schedule: what each task is for, when it ran, how that went, and when it runs next. **Run now** starts one early.
+**Tasks**, under **Admin** in the menu, lists everything it does on a schedule: what each task is for, when it ran, how that went, and when it runs next. **Run now** starts one early.
 
 Services that work are checked every 15 minutes. One that has a problem is checked every 5 minutes until it works again.
 
@@ -186,12 +192,16 @@ Changes count from then on. What's on the Blacklist already keeps its dates. **U
 
 ## When repairs are paused
 
-When a file can't be read any more, Cachearr replaces it. When many fail within an hour, something bigger is probably wrong, such as a mount that's down. Cachearr then pauses repairs, replaces nothing and blames no release.
+When a file can't be read any more, Cachearr replaces it. When many fail within an hour, something bigger is probably wrong, such as a mount that's down. Cachearr then pauses repairs, searches for nothing new and blames no release.
+
+**Backups keep things playing.** During the pause, a movie or episode that can't be read switches to its backup, if Cachearr has one and it can be read. A file that's playing is left alone. The first file is kept, and File Health shows how many have switched. To turn this off, go to **Settings**, then **Timing**, and clear **Use backups during a pause**.
 
 An hour later it reads all of the failed files again:
 
 - **Most can be read:** repairs go on by themselves, and only the files that still fail are replaced.
-- **Too many still fail:** repairs stay paused, and Cachearr asks for your help. Check that your debrid service works and that the mount shows files. Once the files can be read again, repairs go on by themselves. To not wait, choose **Repair them anyway** on the File Health page. Cachearr then reads them once more right away, and starts to replace the ones that fail again.
+- **Too many still fail:** repairs stay paused, and Cachearr asks for your help. Check that your debrid service works and that the mount shows files. Once the files can be read again, repairs go on by themselves. To not wait, choose **Repair them anyway** on the File Health page, under **Admin**. Cachearr then reads them once more right away, and starts to replace the ones that fail again.
+
+**If Decypharr refuses files at once,** File Health says so and names the mount. Decypharr can remember a failed check until it's restarted, even when the files are fine. Restart it when nobody is watching, because that stops what's playing. Cachearr then reads the files again by itself.
 
 "Many" means at least 5 files from 3 releases, and either 20 files or more than 1 in 20 of all your files.
 
@@ -241,9 +251,9 @@ Each quality profile says how many points are good enough (80 to start with). Un
 
 ## Wanted and Blacklist
 
-**Wanted** lists every movie and episode that's out but has no file yet, with the reason, and when Cachearr looks next. **Search now** looks for one right away. Titles that aren't out yet are in the Calendar.
+**Wanted**, a tab of the Requests page, lists every movie and episode that's out but has no file yet, with the reason, and when Cachearr looks next. **Search now** looks for one right away. Titles that aren't out yet are in the Calendar.
 
-**Blacklist** lists the releases Cachearr leaves alone:
+**Blacklist**, under **Admin**, lists the releases Cachearr leaves alone:
 
 - Ones whose file couldn't be read, for 1 day the first time, then 3 days, then 180 days. An admin can change those under Timing.
 - Ones someone reported as wrong.

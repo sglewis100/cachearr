@@ -53,7 +53,10 @@ type diary struct {
 	key   string
 	fail  *bool
 	fresh adapter.Values
+	rest  *time.Time
 }
+
+func (d *diary) Rest() time.Time { return *d.rest }
 
 func (*diary) Check(context.Context) adapter.Health { return adapter.Health{State: adapter.OK} }
 func (d *diary) Renewed() adapter.Values            { return d.fresh }
@@ -91,6 +94,7 @@ type rig struct {
 	ann, ben *auth.User
 	got      []string
 	fail     bool
+	rest     time.Time
 }
 
 func setup(t *testing.T) *rig {
@@ -113,7 +117,7 @@ func setup(t *testing.T) *rig {
 	}
 	own.Register(adapter.Definition{Kind: adapter.Tracker, Type: "diary", Name: "Diary", Fields: []adapter.Field{{Key: "url", Label: "Address", Type: adapter.URL, Required: true}, {Key: "key", Label: "Key", Type: adapter.Secret, Required: true}},
 		New: func(v adapter.Values) (adapter.Service, error) {
-			return &diary{got: &r.got, fail: &r.fail, key: v["key"]}, nil
+			return &diary{got: &r.got, fail: &r.fail, rest: &r.rest, key: v["key"]}, nil
 		}})
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	q, hub, users := jobs.New(d, log), live.New(), auth.New(d, box)
@@ -432,6 +436,58 @@ func TestTrackers(t *testing.T) {
 	r.must(r.Disconnect(ctx, r.ann, "diary"))
 	if m, _ := r.Mine(ctx, r.ann); len(m.Trackers) != 0 {
 		t.Error("it's still there")
+	}
+}
+
+// What doesn't fit in one go follows two minutes later, unless the tracker wants to be left alone.
+func TestBacklog(t *testing.T) {
+	r := setup(t)
+	ctx := t.Context()
+	r.now = time.Now() // as the job queue goes by the real time
+	r.must(r.Connect(ctx, r.ann, "diary", adapter.Values{"url": "http://diary:80", "key": "ann"}))
+	r.sync()
+	_, err := r.db.Exec("DELETE FROM jobs") // nothing runs them here
+	r.must(err)
+	many := func(from, n int) (v adapter.Viewings) {
+		for i := range n {
+			id := from + i
+			v.Plays = append(v.Plays, adapter.Play{Key: fmt.Sprint("k", id), Item: fmt.Sprint(id), What: adapter.Watched{TMDB: id, Title: fmt.Sprint("Film ", id), Length: 5400}, At: r.now.Unix(), Position: 5400, Seconds: -1, Finished: true})
+		}
+		return v
+	}
+	r.tell(0, many(1000, batch*batches+5))
+	if len(r.got) != batch*batches {
+		t.Error("one go sent", len(r.got))
+	}
+	m, err := r.Mine(ctx, r.ann)
+	r.must(err)
+	if x := m.Trackers[0]; x.Waiting != 5 || x.Resting || x.NextAt < r.now.Unix()+100 || x.NextAt > time.Now().Unix()+125 {
+		t.Errorf("then it shows as %+v", x)
+	}
+	r.got = nil
+	r.must(r.goOn(ctx))
+	if len(r.got) != 5 {
+		t.Error("the second go sent", len(r.got))
+	}
+
+	// It says after the first batch that it's enough for today.
+	r.got, r.rest = nil, r.now.Add(5*time.Hour)
+	r.tell(0, many(5000, batch+50))
+	if m, err = r.Mine(ctx, r.ann); err != nil || len(r.got) != batch {
+		t.Error(err, len(r.got))
+	}
+	if x := m.Trackers[0]; x.Waiting != 50 || !x.Resting || x.Trouble != "" || x.NextAt != r.rest.Unix() {
+		t.Errorf("while it rests it shows as %+v", x)
+	}
+	r.sync()
+	r.must(r.goOn(ctx))
+	if len(r.got) != batch {
+		t.Error("it was sent more while it rests")
+	}
+	r.rest, r.now = time.Time{}, r.now.Add(6*time.Hour)
+	r.sync()
+	if m, err = r.Mine(ctx, r.ann); err != nil || len(r.got) != batch+50 || m.Trackers[0].Resting || m.Trackers[0].NextAt != 0 {
+		t.Errorf("the next day: %v %d %+v", err, len(r.got), m.Trackers[0])
 	}
 }
 

@@ -9,8 +9,8 @@ import { listed } from "./words";
 
 type Toggle = { id: string; name: string; options: { value: string; name: string }[] };
 type List = { id: string; kind: Kind | ""; name: string; toggles: Toggle[] };
-type Mine = List & { on: boolean; choice: Record<string, string>; own?: boolean; by?: string };
-type Overview = Rights & { lists: Mine[]; ready: boolean; titles: boolean; linked: boolean; trouble?: string };
+type MyList = List & { on: boolean; choice: Record<string, string>; own?: boolean; by?: string };
+type Overview = Rights & { lists: MyList[]; ready: boolean; titles: boolean; linked: boolean; trouble?: string };
 type Titles = { items: Title[]; at: number; trouble?: string };
 type Collection = { id: string; name: string; poster: string; total: number; have: number };
 type Opened = Collection & Rights & { items: Title[]; trouble?: string };
@@ -20,15 +20,18 @@ const kindName = (k: Kind | "") => (k === "movie" ? "Movies" : k === "show" ? "T
 const tabs = [{ path: "/lists", name: "Lists" }, { path: "/lists/collections", name: "Collections" }, { path: "/lists/awards", name: "Awards" }];
 
 export function Lists({ path, me, go }: Go & { path: string }) {
+  const [kind, setKind] = useOrder("lists-kind", "");
   const [, , part = "", a = "", b = ""] = path.split("/");
-  const one = part && !["collections", "awards"].includes(part);
-  if (one) return <OneList key={part} id={part} me={me} go={go} />;
+  const own = !["collections", "awards"].includes(part); // the Lists tab, with all of them or the one that's picked
   if (part === "collections" && a) return <OneCollection key={a} id={a} me={me} go={go} />;
   return (
     <>
-      <header className="head"><div><h1>Lists</h1></div></header>
-      <Tabs label="Lists" tabs={tabs} now={part ? `/lists/${part}` : "/lists"} go={go} />
-      {!part ? <All me={me} go={go} /> : part === "collections" ? <Collections go={go} /> : <Awards award={a} year={Number(b)} me={me} go={go} />}
+      <header className="head"><div><h1>Lists</h1></div>{own && <a href="/profile/lists" onClick={follow("/profile/lists", go)}>Choose your lists</a>}</header>
+      <div className="lists-tabs">
+        <Tabs label="Lists" tabs={tabs} now={own ? "/lists" : `/lists/${part}`} go={go} />
+        {own && <div className="segments" role="radiogroup" aria-label="Show">{(["", "movie", "show"] as const).map((k) => <label key={k}><input type="radio" name="kinds" checked={kind === k} onChange={() => setKind(k)} /><span>{kindName(k) || "All"}</span></label>)}</div>}
+      </div>
+      {own ? <Mine id={part} kind={kind as Kind | ""} me={me} go={go} /> : part === "collections" ? <Collections go={go} /> : <Awards award={a} year={Number(b)} me={me} go={go} />}
     </>
   );
 }
@@ -76,33 +79,37 @@ const Wait = ({ rights }: { rights: Rights }) => (rights.may === "request" && ri
 
 const Loading = ({ children }: { children: ReactNode }) => <p role="status"><span className="spinner" aria-hidden="true" />{children}</p>;
 
-function useKinds() {
-  const [kind, setKind] = useOrder("lists-kind", "");
-  return [kind, <div key="kinds" className="segments" role="radiogroup" aria-label="Show">{(["", "movie", "show"] as const).map((k) => <label key={k}><input type="radio" name="kinds" checked={kind === k} onChange={() => setKind(k)} /><span>{kindName(k) || "All"}</span></label>)}</div>] as const;
-}
-
-function All({ me, go }: Go) {
+// The lists a person has on: every one in a row of its own, or the one that's picked as a whole page.
+function Mine({ id, kind, me, go }: Go & { id: string; kind: Kind | "" }) {
   const { data, error, reload } = useApi<Overview>("/api/lists", "lists requests integrations");
-  const [kind, kinds] = useKinds();
+  const fits = (l: MyList) => !kind || !l.kind || l.kind === kind;
+  const one = data?.lists.find((l) => l.id === id), gone = !!one && !fits(one);
+  useEffect(() => { if (gone) go("/lists"); }, [gone]);
   if (error) return <Problem>{error}</Problem>;
   if (!data) return <Loading>Getting your lists.</Loading>;
-  const on = data.lists.filter((l) => l.on), shown = on.filter((l) => !kind || !l.kind || l.kind === kind);
-  const admin = can(me, "integrations.manage");
+  const on = data.lists.filter((l) => l.on), shown = on.filter(fits);
+  const admin = can(me, "integrations.manage"), more = { rights: data, me, go, onChange: () => void reload() };
+  const choices = one && !shown.includes(one) ? [one, ...shown] : shown;
+  const pick = <select className="pick" aria-label="Choose a list" value={one?.id ?? ""} onChange={(e) => go(e.target.value ? `/lists/${e.target.value}` : "/lists")}>
+    <option value="">Show All</option>{choices.map((l) => <option key={l.id} value={l.id}>{l.name}{l.kind && ` (${kindName(l.kind)})`}</option>)}
+  </select>;
+  if (id && !one) return <div className="empty"><h2>List not found</h2><p>An admin may have turned it off.</p><button onClick={() => go("/lists")}>Show all lists</button></div>;
   return (
     <>
       {!data.ready && <section className="setup"><h2>Charts come from MDBList</h2><p>{admin ? "Connect it with a free key, and this page shows what's popular, streaming and coming. Collections and awards work without it." : "An admin can connect it. Collections and awards work without it."}</p>{admin && <button onClick={() => go("/settings/services/metadata")}>Open Services</button>}</section>}
       {!data.titles && <SetupNote me={me} missing="Add TMDB under Services. Titles, posters and collections come from it." what="titles and posters" go={go} />}
-      {data.lists.length > 0 && <div className="lists-bar">{kinds}<a href="/profile/lists" onClick={follow("/profile/lists", go)}>Choose your lists</a></div>}
       <Wait rights={data} />
       {data.trouble && <Problem>Your own lists: {data.trouble}</Problem>}
-      {data.lists.length > 0 && !shown.length && <div className="empty"><h2>{on.length ? `No lists of ${kindName(kind as Kind)}` : "All your lists are turned off"}</h2><p>Turn them on under Lists in My Profile.</p></div>}
-      {shown.map((l) => <Row key={l.id} list={l} rights={data} me={me} go={go} onChange={() => void reload()} />)}
+      {one ? !gone && <Whole key={one.id} list={one} pick={pick} {...more} /> : <>
+        {data.lists.length > 0 && !shown.length && <div className="empty"><h2>{on.length ? `No lists of ${kindName(kind)}` : "All your lists are turned off"}</h2><p>Turn them on under Lists in My Profile.</p></div>}
+        {shown.map((l, n) => <Row key={l.id} list={l} pick={n ? undefined : pick} {...more} />)}
+      </>}
     </>
   );
 }
 
 // The options of a list, as its own site has them. The last choice stays for the next visit.
-function Toggles({ list, onChange }: { list: Mine; onChange: () => Promise<unknown> }) {
+function Toggles({ list, onChange }: { list: MyList; onChange: () => Promise<unknown> }) {
   const [choice, setChoice] = useState(list.choice);
   const act = useAction();
   if (!list.toggles.length) return null;
@@ -122,10 +129,10 @@ function Toggles({ list, onChange }: { list: Mine; onChange: () => Promise<unkno
   );
 }
 
-const Heading = ({ l }: { l: Mine }) => <>{l.name}{l.kind && <span className="muted"> {kindName(l.kind)}</span>}{l.own && <span className="muted"> {l.by ? `by ${l.by}` : "Your own"}</span>}</>;
+const Heading = ({ l }: { l: MyList }) => <>{l.name}{l.kind && <span className="muted"> {kindName(l.kind)}</span>}{l.own && <span className="muted"> {l.by ? `by ${l.by}` : "Your own"}</span>}</>;
 
 // One list on the page. It's only read once it's nearly on screen.
-function Row({ list, rights, me, go, onChange }: Go & { list: Mine; rights: Rights; onChange: () => void }) {
+function Row({ list, pick, rights, me, go, onChange }: Go & { list: MyList; pick?: ReactNode; rights: Rights; onChange: () => void }) {
   const [near, setNear] = useState(false);
   const at = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -136,7 +143,7 @@ function Row({ list, rights, me, go, onChange }: Go & { list: Mine; rights: Righ
   const { data, error, reload } = useApi<Titles>(near ? `/api/lists/${list.id}` : "", "lists requests");
   return (
     <section ref={at} className="list">
-      <div className="list-head"><h2><a href={`/lists/${list.id}`} onClick={follow(`/lists/${list.id}`, go)}><Heading l={list} /></a></h2>{!!data && data.items.length > 20 && <a href={`/lists/${list.id}`} aria-label={`See all ${data.items.length} of ${list.name}, ${kindName(list.kind)}`} onClick={follow(`/lists/${list.id}`, go)}>See all {data.items.length}</a>}</div>
+      <div className="list-head"><h2><a href={`/lists/${list.id}`} onClick={follow(`/lists/${list.id}`, go)}><Heading l={list} /></a></h2><div className="list-side">{!!data && data.items.length > 20 && <a href={`/lists/${list.id}`} aria-label={`See all ${data.items.length} of ${list.name}, ${kindName(list.kind)}`} onClick={follow(`/lists/${list.id}`, go)}>See all {data.items.length}</a>}{pick}</div></div>
       <Toggles list={list} onChange={reload} />
       {error && <Problem>{error}</Problem>}
       {data?.trouble && <Trouble t={data} />}
@@ -149,38 +156,34 @@ function Row({ list, rights, me, go, onChange }: Go & { list: Mine; rights: Righ
 const Trouble = ({ t }: { t: Titles }) => <Problem>{t.trouble}{t.at > 0 && ` This is the list from ${moment(t.at)}.`}</Problem>;
 const Back = ({ to, name, go }: { to: string; name: string; go: (p: string) => void }) => <p><a href={to} onClick={follow(to, go)}>Back to {name}</a></p>;
 
-function OneList({ id, me, go }: Go & { id: string }) {
-  const over = useApi<Overview>("/api/lists", "lists requests integrations");
-  const { data, error, reload } = useApi<Titles>(`/api/lists/${id}`, "lists requests");
+// One list, with as many of its titles in a row as fit.
+function Whole({ list, pick, rights, me, go, onChange }: Go & { list: MyList; pick: ReactNode; rights: Rights; onChange: () => void }) {
+  const { data, error, reload } = useApi<Titles>(`/api/lists/${list.id}`, "lists requests");
   const [f, setF] = useState(everyTitle);
-  const list = over.data?.lists.find((l) => l.id === id);
-  if (over.error) return <Problem>{over.error}</Problem>;
-  if (over.data && !list) return <div className="empty"><h1>List not found</h1><p>An admin may have turned it off.</p><button onClick={() => go("/lists")}>Open Lists</button></div>;
-  if (!over.data || !list) return <Loading>Getting the list.</Loading>;
+  const [open, setOpen] = useState(false);
+  const used = [f.genre, f.from || f.to, f.absent].filter(Boolean).length;
   const titles = data?.items ?? [], shown = sift(titles, f), change = (x: Partial<typeof f>) => setF({ ...f, ...x });
   const genres = [...new Set(titles.flatMap((t) => t.genres ?? []))].sort();
   return (
-    <>
-      <Back to="/lists" name="Lists" go={go} />
-      <header className="head"><div><h1><Heading l={list} /></h1></div></header>
+    <section className="list">
+      <div className="list-head"><h2><Heading l={list} /></h2><div className="list-side">{pick}</div></div>
       <Toggles list={list} onChange={reload} />
-      <Wait rights={over.data} />
       {error && <Problem>{error}</Problem>}
       {data?.trouble && <Trouble t={data} />}
       {!data && !error && <Loading>Getting the list.</Loading>}
       {titles.length > 0 && <section className="browse" aria-label="Filter this list">
-        <div className="filters">
-          <Input label="Search this list" type="search" value={f.text} onChange={(text) => change({ text })} />
+        <div className="list-find"><Input label="Search this list" type="search" value={f.text} onChange={(text) => change({ text })} /><button aria-expanded={open} onClick={() => setOpen(!open)}>Filters{used ? ` (${used})` : ""}</button></div>
+        {open && <div className="browse-more">
           {genres.length > 1 && <Choice label="Genre" value={f.genre} onChange={(genre) => change({ genre })} options={[{ value: "", label: "All" }, ...genres.map((g) => ({ value: g, label: g }))]} />}
           <Input label="From year" type="number" value={f.from} onChange={(from) => change({ from })} />
           <Input label="To year" type="number" value={f.to} onChange={(to) => change({ to })} />
-        </div>
-        <Check label="Only what isn't in the library" checked={f.absent} onChange={(absent) => change({ absent })} />
+          <Check label="Only what isn't in the library" checked={f.absent} onChange={(absent) => change({ absent })} />
+        </div>}
         <div className="browse-count"><p role="status" className="muted">{shown.length === titles.length ? `${titles.length} titles` : `${shown.length} of ${titles.length} titles`}</p>{shown.length !== titles.length && <button onClick={() => setF(everyTitle)}>Clear filters</button>}</div>
       </section>}
       {data && !titles.length && !data.trouble && <p className="muted">This list is empty right now.</p>}
-      <Cards titles={shown} label={list.name} rights={over.data} me={me} go={go} onChange={() => { void reload(); void over.reload(); }} />
-    </>
+      <Cards titles={shown} label={list.name} rights={rights} me={me} go={go} onChange={() => { void reload(); onChange(); }} />
+    </section>
   );
 }
 
@@ -321,11 +324,11 @@ function Year({ path, me, go }: Go & { path: string }) {
 // A person's own lists page: what's on it, and in which order.
 export function MyLists({ go }: Go) {
   const { data, error, reload } = useApi<Overview>("/api/lists");
-  const [mine, setMine] = useState<Mine[]>();
+  const [mine, setMine] = useState<MyList[]>();
   const [saved, setSaved] = useState(false);
   const act = useAction();
   const list = mine ?? data?.lists;
-  const save = async (next: Mine[]) => {
+  const save = async (next: MyList[]) => {
     setMine(next); // show it at once, and go back if saving fails
     setSaved(false);
     if (await act.run(() => api("PUT", "/api/me/lists", { order: next.map((l) => ({ id: l.id, on: l.on })) }))) setSaved(true); else { setMine(undefined); void reload(); }

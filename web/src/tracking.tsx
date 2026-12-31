@@ -4,10 +4,10 @@ import { RemoveViewing, sentText } from "./history";
 import { can } from "./movies";
 import { AdapterField, Check, Choice, Confirm, Dialog, Input, Problem, StatusMark, useAction } from "./ui";
 import { called, plural, remark, type History, type Viewing } from "./viewing";
-import { person, when } from "./words";
+import { person, soon, when } from "./words";
 
 type Place = { id: string; name: string; type: string; accounts: string[]; limited: boolean; syncedAt: number; trouble: string };
-type Tracker = { type: string; name: string; account: string; settings: Record<string, string>; secretsSet: string[]; trouble: string; sentAt: number; waiting: number; unknown: number; older: number; undated: number };
+type Tracker = { type: string; name: string; account: string; settings: Record<string, string>; secretsSet: string[]; trouble: string; sentAt: number; waiting: number; unknown: number; older: number; undated: number; nextAt: number; resting: boolean };
 type Offer = { type: string; name: string; description: string; fields: Field[]; code: boolean; closed?: string };
 type Mine = { on: boolean; marks: boolean; servers: Place[]; trackers: Tracker[]; offers: Offer[] };
 
@@ -90,7 +90,7 @@ function TrackerRow({ t, offer, reload, onEdit }: { t: Tracker; offer?: Offer; r
     <li className="tracker">
       <div className="way">
         <strong>{t.name}</strong>
-        <div className="muted">{(t.account || t.settings.url) && <p>{t.account || t.settings.url}</p>}{facts && <p>{facts[0]!.toUpperCase() + facts.slice(1)}</p>}{t.trouble && <p className="problem">{t.trouble}</p>}</div>
+        <div className="muted">{(t.account || t.settings.url) && <p>{t.account || t.settings.url}</p>}{facts && <p>{facts[0]!.toUpperCase() + facts.slice(1)}</p>}{t.waiting > 0 && t.nextAt > 0 && <p>{t.resting ? `${t.name} limits how much it takes in a day, and leaves some for your other apps. It goes on ${soon(t.nextAt)}.` : `${t.waiting > 1 ? "They're" : "It's"} sent ${soon(t.nextAt)}.`}</p>}{t.trouble && <p className="problem">{t.trouble}</p>}</div>
       </div>
       <div className="way-actions">
         <StatusMark state={t.trouble ? "warning" : "ok"} />

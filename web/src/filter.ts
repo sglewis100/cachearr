@@ -58,6 +58,22 @@ export const apply = (list: Entry[], f: Filter) => list.filter((e) => matches(e,
 // How many of the filters behind the Filters button are in use.
 export const extras = (f: Filter) => f.genres.length + [f.from || f.to, f.length, f.quality, f.hdr, f.size, f.service, f.chosen, f.by, f.rating, f.score].filter(Boolean).length;
 
+// What's being looked at: movies, shows, or both.
+export type Kinds = "movies" | "shows" | "titles";
+
+// fit drops the choices that these titles don't have, because nobody could see why nothing matches.
+export function fit(f: Filter, what: Kinds, manage: boolean, list: Entry[]): Filter {
+  const out = { ...f, genres: f.genres.filter((g) => list.some((e) => e.genres.includes(g))) }, files = what === "movies" && manage;
+  if (what !== "movies") out.length = out.hdr = "";
+  if (!files) out.size = out.chosen = "";
+  if (!files && (out.sort === "size" || out.sort === "score")) out.sort = none.sort;
+  if (!manage) { out.score = ""; if (out.status === "better") out.status = ""; }
+  if (!list.some((e) => e.rating === out.rating)) out.rating = "";
+  if (!list.some((e) => e.addedBy === out.by)) out.by = "";
+  if (!list.some((e) => (e.files ?? (e.file ? [e.file] : [])).some((x) => x.service === out.service))) out.service = "";
+  return out;
+}
+
 // A link to a list can carry filters, such as /movies?status=ready.
 export function asked(query: string): Filter | undefined {
   const q = new URLSearchParams(query), f: Filter = { ...none };

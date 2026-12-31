@@ -43,7 +43,7 @@ Cachearr contacts only the services below, and only if you use them. As with any
 | **TheTVDB, OMDb** | Your key, and public ID numbers. Only if you add a key |
 | **MDBList** for lists | Your server's key for it, and which lists to show. For someone's own lists, that person's key |
 | **Notifications** (email, ntfy, Apprise) | The message, and the address or topic it goes to |
-| **Trackers** (MDBList, Scrob, Yamtrack) | Your key for it, and the ID numbers of what you finished with the time. Only the ones you connect yourself |
+| **Trackers** (MDBList, Simkl, Scrob, Yamtrack) | Your key or sign-in for it, and the ID numbers of what you finished with the time. Only the ones you connect yourself |
 | **Backups** you store elsewhere | An encrypted copy of Cachearr's data, which only your backup password opens |
 | **Apps you give an API key**, such as scripts or AI apps | Whatever they ask for, within what that key allows |
 

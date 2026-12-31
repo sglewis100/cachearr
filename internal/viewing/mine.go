@@ -100,6 +100,12 @@ func (s *Service) Mine(ctx context.Context, u *auth.User) (*Mine, error) {
 		if err := s.db.QueryRowContext(ctx, "SELECT COALESCE(SUM(v.at>0),0),COALESCE(SUM(v.at=0),0) "+older+" AND v.at<?3", u.ID, t.Type, t.Since).Scan(&t.Older, &t.Undated); err != nil {
 			return nil, err
 		}
+		if t.Waiting > 0 && !t.broken {
+			if t.NextAt, err = s.next(ctx, t); err != nil {
+				return nil, err
+			}
+			t.Resting = t.tries == 0 && t.next > s.Now().Unix()
+		}
 	}
 	m.Offers, err = s.offers(ctx, u)
 	return m, err

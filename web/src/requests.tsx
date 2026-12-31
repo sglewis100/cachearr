@@ -6,7 +6,7 @@ import { can, Face, Facts, Poster, Quality, type Info } from "./movies";
 import { allAmounts, amounts, ShowFacts, type Info as ShowInfo } from "./shows";
 import { same, SaveLine, useUnsaved } from "./unsaved";
 import { person, requestState } from "./words";
-import { Check, Choice, Dialog, Input, moment, Problem, useAction } from "./ui";
+import { Check, Choice, Dialog, Head, Input, moment, Problem, useAction } from "./ui";
 
 export type Kind = "movie" | "show";
 export type Request = { id: string; kind: Kind; tmdbId: number; title: string; year: number; poster: string; get: string; status: "pending" | "approved" | "declined"; state: "" | "ready" | "looking" | "waiting" | "later" | "removed"; reason: string; titleId: string; createdAt: number; decidedAt: number; decidedBy: string; decidedName?: string; decidedId?: string; userId?: string; username: string; name: string; mine: boolean };
@@ -68,8 +68,8 @@ export function Requests({ me, go }: { me: User; go: (p: string) => void }) {
   const close = () => { setOpen(undefined); void reload(); };
   return (
     <>
-      <header className="head"><div><h1>Requests</h1>{data && data.limit > 0 && <p>You've used {data.used} of your {data.limit} requests for this week.</p>}</div>
-        {data && <div className="buttons">{approver && waiting > 0 && <button className="primary" aria-haspopup="dialog" onClick={() => setEvery(true)}>Approve all</button>}<button className={approver ? undefined : "primary"} onClick={() => setAsking(true)}>Request a title</button></div>}</header>
+      <Head title="Requests" about={data && data.limit > 0 && `You've used ${data.used} of your ${data.limit} requests for this week.`}>
+        {data && <div className="buttons">{approver && waiting > 0 && <button className="primary" aria-haspopup="dialog" onClick={() => setEvery(true)}>Approve all</button>}<button className={approver ? undefined : "primary"} onClick={() => setAsking(true)}>Request a title</button></div>}</Head>
       {error && <Problem>{error}</Problem>}
       {data && !found.length && !filtered && <div className="empty"><h2>No requests yet</h2><p>{approver ? "When someone requests a movie or show, you can approve or decline it here." : "Ask for a movie or show, and you'll see here when it's ready to watch."}</p></div>}
       {!!data?.list.length && <section className="browse" aria-label="Search and filter requests">

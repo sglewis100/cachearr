@@ -897,7 +897,7 @@ func (s *Service) keepOne(ctx context.Context, tx execer, actor string, t *title
 	const cols = "service_id,service,hash,title,target,size,score,points,manual,added,linked_at,ok_at,looked_at,check_at"
 	vals := []any{o.serviceID, o.service, o.hash, o.release, o.target, o.size, x.score, string(b), true, false, now, now, now, now + 24*3600}
 	if t.kind == naming.Movies {
-		if err := s.demote(ctx, tx, "copies", "movie_id", t.id, release.Ref{}, o.serviceID, keep); err != nil {
+		if err := s.demote(ctx, tx, "copies", "movie_id", t.id, release.Ref{}, o.serviceID, keep, false); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, "INSERT INTO copies(movie_id,"+cols+") VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", append([]any{t.id}, vals...)...); err != nil {
@@ -915,7 +915,7 @@ func (s *Service) keepOne(ctx context.Context, tx execer, actor string, t *title
 	for _, e := range x.es {
 		r := e.ref()
 		refs = append(refs, r)
-		if err := s.demote(ctx, tx, "episode_copies", "show_id", t.id, r, o.serviceID, keep); err != nil {
+		if err := s.demote(ctx, tx, "episode_copies", "show_id", t.id, r, o.serviceID, keep, false); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, "INSERT INTO episode_copies(show_id,season,number,"+cols+",parts) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", append(append([]any{t.id, r.Season, r.Number}, vals...), packed(x.parts))...); err != nil {

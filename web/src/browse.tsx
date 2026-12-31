@@ -1,18 +1,19 @@
 import { useEffect, useMemo, useState } from "react";
-import { apply, asked, extras, matches, none, type Entry, type Filter } from "./filter";
+import { apply, asked, extras, fit, matches, none, type Entry, type Filter, type Kinds } from "./filter";
 import { Check, Choice, Input } from "./ui";
 
 const any = (label: string, ...o: [string, string][]) => [{ value: "", label }, ...o.map(([value, label]) => ({ value, label }))];
 
 // The search bar and filters above a list of titles. Choices last until the browser tab is closed.
-// With find, a search can go on outside the library, also when something here matches.
-export function Browse({ what, entries, onShown, find, verb = "add", manage }: { what: string; entries: Entry[]; onShown: (ids: string[]) => void; find?: (text: string) => void; verb?: "add" | "request"; manage: boolean }) {
+// With finds, a search can go on outside the library, also when something here matches. The choices stay when
+// going from movies to shows, as far as they make sense there.
+export function Browse({ what, entries, onShown, finds, manage }: { what: Kinds; entries: Entry[]; onShown: (ids: string[]) => void; finds: { label: string; run: (text: string) => void }[]; manage: boolean }) {
   const files = what === "movies" && manage; // a show has many files, so filters about one don't apply
-  const [f, setF] = useState<Filter>(() => { const link = asked(location.search); if (link) return link; try { return { ...none, ...JSON.parse(sessionStorage.getItem("browse." + what) ?? "{}") }; } catch { return none; } });
+  const [f, setF] = useState<Filter>(() => { const link = asked(location.search); if (link) return link; try { return fit({ ...none, ...JSON.parse(sessionStorage.getItem("browse") ?? "{}") }, what, manage, entries); } catch { return none; } });
   const [open, setOpen] = useState(() => extras(f) > 0);
   const set = (x: Partial<Filter>) => setF({ ...f, ...x });
   const shown = useMemo(() => apply(entries, f), [entries, f]);
-  useEffect(() => { sessionStorage.setItem("browse." + what, JSON.stringify(f)); }, [f]);
+  useEffect(() => { sessionStorage.setItem("browse", JSON.stringify(f)); }, [f]);
   // The filters can change from here on, so the address stops naming them.
   useEffect(() => { if (location.search) history.replaceState(null, "", location.pathname); }, []);
   useEffect(() => onShown(shown.map((e) => e.id)), [shown]);
@@ -47,7 +48,7 @@ export function Browse({ what, entries, onShown, find, verb = "add", manage }: {
       <div className="browse-count">
         <p role="status" className="muted">{shown.length === entries.length ? `${entries.length} ${entries.length === 1 ? what.replace(/s$/, "") : what}` : shown.length ? `${shown.length} of ${entries.length} ${what}` : `No ${what} match.`}</p>
         {(f.text || f.status || n > 0) && <button onClick={() => setF({ ...none, sort: f.sort })}>Clear search and filters</button>}
-        {find && f.text.trim() && <button className={shown.length ? undefined : "primary"} aria-haspopup="dialog" onClick={() => find(f.text.trim())}>Search and {verb}</button>}
+        {f.text.trim() && finds.map((x) => <button key={x.label} className={shown.length ? undefined : "primary"} aria-haspopup="dialog" onClick={() => x.run(f.text.trim())}>{x.label}</button>)}
       </div>
     </section>
   );

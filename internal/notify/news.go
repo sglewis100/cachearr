@@ -165,6 +165,8 @@ func (s *Service) read(ctx context.Context, tx *sql.Tx, e event) ([]item, error)
 			return []item{{kind: "paused", title: "Repairs are paused", text: e.detail + " Something bigger is probably wrong, such as a mount that's down, so Cachearr is leaving your files alone. It soon reads them again, and goes on by itself if most of them are fine.", path: "/files", by: "Paused by " + e.who()}}, nil
 		case "help":
 			return []item{{kind: "paused", title: "Repairs need your help", text: e.detail + " Cachearr read them again after the pause. Check your debrid service and the mount, then choose what to do on the File Health page.", path: "/files", by: "Paused by " + e.who()}}, nil
+		case "stood_in":
+			return []item{{kind: "paused", title: "Backups took over", text: "While repairs are paused, " + e.detail, path: "/files", by: "Switched by " + e.who()}}, nil
 		case "continued":
 			return []item{{kind: "paused", title: "Repairs started again", text: "Most files can be read again. " + e.detail, path: "/files", by: "Started again by " + e.who()}}, nil
 		case "recovered", "resumed":

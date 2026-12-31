@@ -4,7 +4,7 @@ import { has } from "./filter";
 import { NextLook } from "./health";
 import { can, date } from "./movies";
 import { code } from "./shows";
-import { Choice, follow, Input, moment, Problem, useAction } from "./ui";
+import { Choice, follow, Head, Input, moment, Problem, useAction } from "./ui";
 
 export type Missing = { kind: "movie" | "episode"; id: string; title: string; year: number; season: number; number: number; name?: string; aired?: string; working: boolean; note: string; searchedAt: number; nextAt: number };
 type Group = { key: string; show: boolean; id: string; title: string; year: number; list: Missing[] };
@@ -35,7 +35,7 @@ export function Wanted({ me, go }: { me: User; go: (p: string) => void }) {
   const count = [movies && `${movies} ${movies === 1 ? "movie" : "movies"}`, episodes && `${episodes} ${episodes === 1 ? "episode" : "episodes"} of ${all.length - movies} ${all.length - movies === 1 ? "show" : "shows"}`].filter(Boolean).join(" and ");
   return (
     <>
-      <header className="head"><div><h1>Wanted</h1><p>What's out and wanted, but has no file yet. Cachearr keeps looking for it by itself.</p></div></header>
+      <Head title="Wanted" about="What's out and wanted, but has no file yet. Cachearr keeps looking for it by itself." />
       {error && <Problem>{error}</Problem>}
       {data?.length === 0 && <div className="empty"><h2>Nothing is missing</h2><p>Titles that aren't out yet are in the Calendar.</p></div>}
       {!!data?.length && <section className="browse" aria-label="Search and filter what's missing"><div className="filters">

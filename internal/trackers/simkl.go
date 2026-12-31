@@ -17,7 +17,7 @@ const Simkl = "simkl"
 
 // simklID is Cachearr's registration with Simkl. It isn't a secret: every copy of Cachearr uses the same one.
 // Without it, Simkl isn't offered.
-const simklID = ""
+const simklID = "27ce05acc9d575b98e1090e11ad478c2cd60e3b2c46079718d2ae41537a217b0"
 
 func simklApp(dev map[string]string) string {
 	if dev[Simkl] != "" {
@@ -33,7 +33,11 @@ type simkl struct {
 	c      *remote.Client
 	app    string
 	values adapter.Values
+	rest   time.Time
 }
+
+// Rest is when to go on, once Simkl has had enough for now.
+func (s *simkl) Rest() time.Time { return s.rest }
 
 func newSimkl(dev map[string]string, app string, v adapter.Values) *simkl {
 	at := "https://api.simkl.com"
@@ -46,6 +50,7 @@ func newSimkl(dev map[string]string, app string, v adapter.Values) *simkl {
 			r.Header.Set("Authorization", "Bearer "+t)
 		}
 	})
+	s.c.HTTP.Transport = &paced{http.DefaultTransport, func(t time.Time) { s.rest = t }}
 	return s
 }
 

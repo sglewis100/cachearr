@@ -2,7 +2,7 @@ import { useState } from "react";
 import { api, useApi } from "./api";
 import { anyNews, findNews, type News } from "./filter";
 import type { NoticeKind } from "./notices";
-import { Choice, follow, Input, moment, Problem, useAction } from "./ui";
+import { Choice, follow, Head, Input, moment, Problem, useAction } from "./ui";
 
 export function useUnread() {
   return useApi<{ count: number }>("/api/inbox/unread", "notices users").data?.count ?? 0;
@@ -25,7 +25,7 @@ export function Notifications({ go }: { go: (p: string) => void }) {
   const labels = new Map(data?.kinds.map((k) => [k.id, k.label]));
   return (
     <>
-      <header className="head"><div><h1>Notifications</h1><p>News from the last 90 days. Choose what you see here, and what's sent to you, in My Profile.</p></div></header>
+      <Head title="Notifications" about="News from the last 90 days. Choose what you see here, and what's sent to you, in My Profile." />
       {error && <Problem>{error}</Problem>}
       {data && !items.length && <div className="empty"><h2>No notifications yet</h2><p>News about your library and requests will appear here.</p></div>}
       {items.length > 0 && <>

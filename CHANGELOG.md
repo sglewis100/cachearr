@@ -4,6 +4,19 @@ What changed in each version of Cachearr, newest first.
 
 > **Why can't I download versions before 0.8.5?** They were made while Cachearr was private, and they lack the safer setup and sign-in that came with 0.8.5. Their images and downloads were removed so that nobody installs one by accident. The notes below stay for reference, and the older code is still in the repository's commit history.
 
+## 0.9.4 (2026-12-30)
+
+- **A shorter menu:** nine items instead of fifteen. Every page is still there, and old links and bookmarks still work.
+  - **Library** replaces Movies and TV Shows. Choose Movies, TV Shows or both at the top.
+  - **Requests** also has Wanted, as a second tab.
+  - **Admin** has Notifications, File Health, Blacklist, Activity and Tasks. People who can't open it keep Notifications in the menu.
+- **Simkl:** mark what you finish as watched on Simkl too. Connect it in My Profile, under Tracking, with a code. Cachearr stays within the limits of a free account.
+- **Long histories reach trackers sooner:** the next part goes after 2 minutes instead of up to 15, and My Profile shows how many titles are waiting.
+- **Backups while repairs are paused:** movies and episodes that can't be read switch to a backup that can. You can turn this off in Settings, under Timing. See [When repairs are paused](docs/guide.md#when-repairs-are-paused).
+- **A hint when Decypharr needs a restart:** File Health says so when a mount refuses files without reading them.
+- **Lists:** pick one list to fill the page with its titles, or show all of them in rows. The page now uses the full width of the screen.
+- Selected text has a color that suits the theme, and a double-click on a button no longer selects words in the window it opens.
+
 ## 0.9.3 (2026-12-30)
 
 - **Lists:** a new page to find something to watch, with one button to open, add or request each title. See [Lists](docs/guide.md#lists).

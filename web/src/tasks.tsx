@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, useApi } from "./api";
 import { pageName } from "./services";
-import { follow, Problem, useAction } from "./ui";
+import { follow, Head, Problem, useAction } from "./ui";
 import { length, soon, when } from "./words";
 
 export type Task = { id: string; now: boolean; every: number; when: string; running: boolean; at: number; state: "" | "ok" | "error"; text: string; page?: string; next: number };
@@ -59,7 +59,7 @@ export function Tasks({ go }: { go: (p: string) => void }) {
   const known = data?.filter((t) => about[t.id]);
   return (
     <>
-      <header className="head"><div><h1>Tasks</h1><p>What Cachearr does in the background, and how it last went.</p></div></header>
+      <Head title="Tasks" about="What Cachearr does in the background, and how it last went." />
       {error && <Problem>{error}</Problem>}
       {known && <>
         <section><h2>Run Any Time</h2>{table("Run any time", known.filter((t) => t.now))}</section>

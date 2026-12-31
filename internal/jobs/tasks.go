@@ -120,6 +120,21 @@ func (q *Queue) record(ctx context.Context, typ string, o *outcome, failed error
 	return err
 }
 
+// Next is when a job of this type runs, or 0 if it's running or none is planned.
+func (q *Queue) Next(ctx context.Context, typ string) (int64, error) {
+	var at, busy int64
+	err := q.db.QueryRowContext(ctx, "SELECT COALESCE(MIN(CASE WHEN status='queued' THEN run_at END),0)/1000,COALESCE(SUM(status='running'),0) FROM jobs WHERE type=? AND status IN ('queued','running')", typ).Scan(&at, &busy)
+	if err != nil || busy > 0 {
+		return 0, err
+	}
+	if at > 0 {
+		return at, nil
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.due[typ], nil
+}
+
 // Tasks returns every recurring job by its type.
 func (q *Queue) Tasks(ctx context.Context) (map[string]Task, error) {
 	rows, err := q.db.QueryContext(ctx, "SELECT type,at,state,text,page,0 FROM tasks UNION ALL SELECT type,0,'','','',1 FROM jobs WHERE status IN ('queued','running') AND dedupe_key=type||?", asked)

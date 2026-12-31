@@ -1018,7 +1018,7 @@ func (b *Backup) candidate() *candidate {
 }
 
 // switchMovie puts a backup in the place of a movie's broken file. It returns false if none works.
-func (s *Service) switchMovie(ctx context.Context, m *Movie, hash string) (bool, error) {
+func (s *Service) switchMovie(ctx context.Context, m *Movie, hash, event string) (bool, error) {
 	b, err := s.takeOver(ctx, m.ID, release.Ref{}, hash)
 	if b == nil || err != nil {
 		return false, err
@@ -1027,11 +1027,11 @@ func (s *Service) switchMovie(ctx context.Context, m *Movie, hash string) (bool,
 	if err != nil {
 		return false, err
 	}
-	return true, s.place(ctx, &tools{set: set}, m, b.candidate(), b.target, b.Size, b.added, request{}, "movie.switched")
+	return true, s.place(ctx, &tools{set: set}, m, b.candidate(), b.target, b.Size, b.added, request{}, event)
 }
 
 // switchOver does the same for the episodes of a search. Those left still need one.
-func (h *hunt) switchOver(ctx context.Context) error {
+func (h *hunt) switchOver(ctx context.Context, event string) error {
 	type group struct {
 		b      *Backup
 		names  []string
@@ -1069,7 +1069,7 @@ func (h *hunt) switchOver(ctx context.Context) error {
 	h.t = &tools{set: set}
 	for _, key := range order {
 		g := byRelease[key]
-		if err := h.place(ctx, g.b.candidate(), "", g.names, g.groups, g.about, g.b.added, "show.switched"); err != nil {
+		if err := h.place(ctx, g.b.candidate(), "", g.names, g.groups, g.about, g.b.added, event); err != nil {
 			return err
 		}
 	}
@@ -1077,8 +1077,9 @@ func (h *hunt) switchOver(ctx context.Context) error {
 }
 
 // demote keeps a copy that's being replaced as a backup, if it still works and is on another service.
-// The new copy's service needs no backup any more.
-func (s *Service) demote(ctx context.Context, tx execer, table, owner, id string, ref release.Ref, service string, keep bool) error {
+// The new copy's service needs no backup any more. With ill, one that can't be read right now is kept too, along
+// with what's known about that, because a pause isn't over yet and it may be fine after all.
+func (s *Service) demote(ctx context.Context, tx execer, table, owner, id string, ref release.Ref, service string, keep, ill bool) error {
 	where, args := owner+"=?", []any{id}
 	if table == "episode_copies" {
 		where, args = where+" AND season=? AND number=?", append(args, ref.Season, ref.Number)
@@ -1089,10 +1090,14 @@ func (s *Service) demote(ctx context.Context, tx execer, table, owner, id string
 		more, more2 = ",parts,sure,named", ",parts,MIN(sure,1),named"
 		where += " AND doubt=''" // what may be the wrong episode is no backup
 	}
-	if keep {
+	fine := "AND health=''"
+	if ill {
+		fine, more, more2 = "", more+",health,trouble,since", more2+",health,trouble,since"
+	}
+	if keep || ill {
 		_, err = tx.ExecContext(ctx, fmt.Sprintf(`INSERT INTO backups(title_id,season,number,service_id,service,hash,title,target,size,score,points,added,ok_at,looked_at,check_at,passes%s)
-			SELECT %s,%d,%d,service_id,service,hash,title,target,size,score,points,added,ok_at,looked_at,check_at,passes%s FROM %s WHERE %s AND current=1 AND health='' AND service_id<>'' AND service_id NOT IN (SELECT id FROM integrations WHERE type='usenet') AND service_id<>?
-			ON CONFLICT(title_id,season,number,service_id) DO NOTHING`, more, owner, ref.Season, ref.Number, more2, table, where), append(slices.Clone(args), service)...)
+			SELECT %s,%d,%d,service_id,service,hash,title,target,size,score,points,added,ok_at,looked_at,check_at,passes%s FROM %s WHERE %s AND current=1 %s AND service_id<>'' AND service_id NOT IN (SELECT id FROM integrations WHERE type='usenet') AND service_id<>?
+			ON CONFLICT(title_id,season,number,service_id) DO NOTHING`, more, owner, ref.Season, ref.Number, more2, table, where, fine), append(slices.Clone(args), service)...)
 	}
 	_, err1 := tx.ExecContext(ctx, "UPDATE "+table+" SET current=0 WHERE "+strings.TrimSuffix(where, " AND doubt=''"), args...)
 	_, err2 := tx.ExecContext(ctx, "DELETE FROM backups WHERE title_id=? AND season=? AND number=? AND service_id=?", id, ref.Season, ref.Number, service)

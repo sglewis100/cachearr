@@ -3,7 +3,7 @@ import { api, useApi, type User } from "./api";
 import { CheckAll } from "./folder";
 import { can } from "./movies";
 import { episodePath } from "./shows";
-import { Check, Choice, Confirm, Dialog, follow, Input, moment, Problem, useAction } from "./ui";
+import { Check, Choice, Confirm, Dialog, follow, Head, Input, moment, Problem, useAction } from "./ui";
 import { same, SaveLine, useUnsaved } from "./unsaved";
 import { listed, pace } from "./words";
 
@@ -12,9 +12,12 @@ type Choices = { check: boolean; days: number; repair: boolean; backups: "none" 
 type Upgrades = { files: number; spares: number; waiting: number; due: number; done: number; now: string; next: number; trouble: string };
 type Cover = { files: number; covered: number; missing: number; services: { name: string; count: number }[]; now: string; next: number; shared: string[]; possible: boolean; trouble: string[] };
 export type Backup = { service: string; title: string; size: number; score: number; same: boolean; readAt: number };
-export type Files = { settings: Choices; total: number; read: number; at: number; trouble: string; paused: boolean; pausedAt: number; reason: string; again: number; every: number; problems: Bad[]; doubts: { id: string; title: string; part: string; text: string }[]; backups: Cover; upgrades: Upgrades };
+export type Files = { settings: Choices; total: number; read: number; at: number; trouble: string; paused: boolean; pausedAt: number; reason: string; again: number; every: number; switched: number; stuck: { name: string; files: number }[]; problems: Bad[]; doubts: { id: string; title: string; part: string; text: string }[]; backups: Cover; upgrades: Upgrades };
 
 export const faults: Record<Bad["state"], [string, string]> = { suspect: ["Checking again", "warning"], broken: ["Broken", "error"], wrong: ["Reported wrong", "error"] };
+
+// Whether repairs wait for a person, for the menu.
+export const useStuck = (look: boolean) => { const f = useApi<Files>(look ? "/api/files" : "", "health").data; return !!f?.paused && !f.again; };
 
 // Shown on this page and on the home page while repairs are stopped.
 export function Paused({ files, me, reload }: { files: Files; me: User; reload: () => Promise<unknown> }) {
@@ -24,21 +27,27 @@ export function Paused({ files, me, reload }: { files: Files; me: User; reload: 
     <section className="setup" role="alert">
       <h2>{files.again ? "Automatic repairs are paused" : "Automatic repairs need your help"}</h2>
       {files.again
-        ? <p>{files.reason} That usually means trouble with a debrid service or the mount, not with the files, so Cachearr hasn't replaced anything or blamed any release. {files.again * 1000 > Date.now() ? `It reads all of them again on ${moment(files.again)}` : "It's reading all of them again now"}. If most are fine then, it goes on by itself and replaces only the rest. If too many still fail, it asks for your help.</p>
-        : <p>{files.reason} Cachearr read all of them again after the pause, and too many still fail. It hasn't replaced anything or blamed any release. Check that your debrid service works and that the mount shows files. Repairs start again by themselves once most files can be read.</p>}
+        ? <p>{files.reason} That usually means trouble with a debrid service or the mount, not with the files, so Cachearr isn't searching for replacements or blaming any release. {files.again * 1000 > Date.now() ? `It reads all of them again on ${moment(files.again)}` : "It's reading all of them again now"}. If most are fine then, it goes on by itself and replaces only the rest. If too many still fail, it asks for your help.</p>
+        : <p>{files.reason} Cachearr read all of them again after the pause, and too many still fail. It isn't searching for replacements or blaming any release. Check that your debrid service works and that the mount shows files. Repairs start again by themselves once most files can be read.</p>}
+      {files.switched > 0 && <p>{files.switched === 1 ? "1 movie or episode plays" : `${files.switched} movies and episodes play`} from a backup in the meantime.</p>}
+      <Restart stuck={files.stuck} />
       {can(me, "system.manage") && <button onClick={() => setAsking(true)}>Repair them anyway</button>}
       {asking && <Confirm title="Repair them anyway?" text="Cachearr will check them once more and immediately begin to replace them if they fail again. Failed releases will be temporarily blacklisted." action="Start repairs" plain onConfirm={async () => { await api("POST", "/api/files/resume"); await reload(); }} onClose={() => setAsking(false)} />}
     </section>
   );
 }
 
+// Decypharr can refuse files at once that are fine at the debrid service.
+const Restart = ({ stuck }: { stuck: Files["stuck"] }) => stuck.length > 0 && <>{stuck.map((x) => <p key={x.name}><strong>Try restarting Decypharr for the mount {x.name}.</strong> It refused {x.files} files at once, without reading them. Decypharr can remember a failed check until it's restarted, even when the files are fine.</p>)}<p>A restart stops anything that's playing from that mount, so wait until nobody is watching. Cachearr reads the files again by itself afterward.</p></>;
+
 export function FileHealth({ me, go }: { me: User; go: (p: string) => void }) {
   const { data: f, error, reload } = useApi<Files>("/api/files", "health");
   if (!f) return error ? <Problem>{error}</Problem> : null;
   return (
     <>
-      <header className="head"><div><h1>File Health</h1><p>Cachearr reads a little of every linked file now and then, to find broken ones before you do.</p></div></header>
+      <Head title="File Health" about="Cachearr reads a little of every linked file now and then, to find broken ones before you do." />
       <Paused files={f} me={me} reload={reload} />
+      {!f.paused && f.stuck.length > 0 && <section className="setup"><h2>A mount refuses files</h2><Restart stuck={f.stuck} /></section>}
       <section>
         <h2>Checks</h2>
         {!f.settings.check ? <p className="muted">Checks are off, so broken files aren't noticed.</p>

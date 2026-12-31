@@ -1,6 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, useApi, type Activity, type LibrarySettings, type User } from "./api";
-import { Browse } from "./browse";
 import { inOrder, type Entry } from "./filter";
 import { type Backup, BackupList, faults, FileState, Fix, type Coming, type Look, Looking, NextLook, OnItsWay, backupsFound } from "./health";
 import { Preview } from "./preview";
@@ -9,9 +8,9 @@ import { Interactive } from "./find";
 import { Retitle } from "./retitle";
 import { useRefresh } from "./refresh";
 import { Log, orders } from "./log";
-import { Added, can, Copied, date, Face, gb, Name, Points, Poster, Quality, Releases, Scores, SetupNote, Shelf, tongue, type Result, type ScoresOf } from "./movies";
+import { Added, can, Copied, date, Face, gb, Name, Points, Poster, Quality, Releases, Scores, Shelf, tongue, type Result, type ScoresOf } from "./movies";
 import { Ask } from "./requests";
-import { SeenMark, useSeen } from "./seen";
+import { useSeen } from "./seen";
 import { Check, Choice, Confirm, Dialog, Input, moment, Problem, useAction } from "./ui";
 import { listed, outcome, tally, upcoming, counts } from "./words";
 import { Suspects, type Suspect } from "./wrong";
@@ -36,37 +35,11 @@ export const episodePath = (show: string, named: string) => { const m = /^S(\d+)
 const wordsFor = (name: string, season: Season, number: number) => !season.number ? [name, season.episodes.find((e) => e.number === number)?.title].filter(Boolean).join(" ") : `${name} ${number ? code({ season: season.number, number }) : `S${String(season.number).padStart(2, "0")}`}`;
 const seasonName = (n: number) => (n ? `Season ${n}` : "Specials");
 
-export function Shows({ me, go }: { me: User; go: (p: string) => void }) {
-  const { data, error } = useApi<Listed[]>("/api/shows", "shows");
-  const set = useApi<LibrarySettings>("/api/settings/library", "integrations");
-  const [adding, setAdding] = useState(() => new URLSearchParams(location.search).get("add") ?? undefined); // what to search for, "" to start with nothing
-  useEffect(() => { if (adding) history.replaceState(null, "", location.pathname); }, []);
-  const [shown, setShown] = useState<string[]>();
-  const manage = can(me, "library.manage"), seen = new Set(useSeen()?.shows);
-  const entries = useMemo(() => data?.map((s): Entry => ({ id: s.id, title: s.info.title, names: [s.info.originalTitle ?? "", ...(s.info.aliases ?? []), ...(s.info.networks ?? []), ...(s.info.creators ?? []), ...(s.info.cast ?? []).map((p) => p.name)], year: s.info.year, minutes: s.info.runtime ?? 0,
-    genres: s.info.genres ?? [], rating: s.info.rating ?? "", votes: s.info.score ?? 0, status: s.missing ? "missing" : s.ready ? "ready" : s.unaired ? "unreleased" : "unwanted", added: s.createdAt, addedBy: s.addedBy, broken: s.broken > 0, better: s.better > 0, files: s.files,
-    has: [s.ready && "ready", s.missing && "missing", s.unaired && "unreleased", !s.missing && !s.ready && !s.unaired && "unwanted"].filter((x) => !!x) as string[] })) ?? [], [data]);
-  const byId = new Map(data?.map((s) => [s.id, s]));
-  const ask = !manage && can(me, "requests.create");
-  const add = <button className="primary" disabled={!set.data || set.data.missingShows.includes("TMDB")} onClick={() => setAdding("")}>{ask ? "Request a show" : "Add show"}</button>;
-  return (
-    <>
-      <header className="head"><div><h1>TV Shows</h1></div>{(manage || ask) && !!data?.length && add}</header>
-      {error && <Problem>{error}</Problem>}
-      {manage && set.data?.missingShows && <SetupNote me={me} missing={set.data.missingShows} what="shows" go={go} />}
-      {data?.length === 0 && <div className="empty"><h2>No shows yet</h2><p>{manage ? "Add one, and Cachearr will find the best cached copy of each episode, then pick up new ones after they air." : "They'll appear here once they've been added."}</p>{(manage || ask) && add}</div>}
-      {entries.length > 0 && <Browse what="shows" entries={entries} onShown={setShown} manage={manage} verb={ask ? "request" : "add"} find={(manage || ask) && set.data && !set.data.missingShows.includes("TMDB") ? setAdding : undefined} />}
-      <ul className="posters">
-        {shown?.flatMap((id) => byId.get(id) ?? []).map((s) => (
-          <li key={s.id}><a href={`/shows/${s.id}`} onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); go(`/shows/${s.id}`); }}>
-            <Poster info={s.info} size="w342" />{seen.has(s.id) && <SeenMark />}<strong>{s.info.title}</strong><span className="muted">{s.info.year || "Year unknown"}</span><span className="counts">{counts(s).map(([text, tone]) => <span key={text} className={`status ${tone}`}>{text}</span>)}</span>
-          </a></li>
-        ))}
-      </ul>
-      {adding !== undefined && (ask ? <Ask kind="show" find={adding} go={go} onClose={() => setAdding(undefined)} /> : <AddShow profile={set.data?.profile ?? "best4k"} find={adding} go={go} onClose={() => setAdding(undefined)} />)}
-    </>
-  );
-}
+export const showEntries = (list: Listed[]): Entry[] => list.map((s) => ({ id: s.id, title: s.info.title, names: [s.info.originalTitle ?? "", ...(s.info.aliases ?? []), ...(s.info.networks ?? []), ...(s.info.creators ?? []), ...(s.info.cast ?? []).map((p) => p.name)], year: s.info.year, minutes: s.info.runtime ?? 0,
+  genres: s.info.genres ?? [], rating: s.info.rating ?? "", votes: s.info.score ?? 0, status: s.missing ? "missing" : s.ready ? "ready" : s.unaired ? "unreleased" : "unwanted", added: s.createdAt, addedBy: s.addedBy, broken: s.broken > 0, better: s.better > 0, files: s.files,
+  has: [s.ready && "ready", s.missing && "missing", s.unaired && "unreleased", !s.missing && !s.ready && !s.unaired && "unwanted"].filter((x) => !!x) as string[] }));
+
+export const ShowState = ({ s }: { s: Listed }) => <span className="counts">{counts(s).map(([text, tone]) => <span key={text} className={`status ${tone}`}>{text}</span>)}</span>;
 
 export const amounts = [
   { value: "all", label: "All episodes, and new ones as they air" }, { value: "latest", label: "The latest season, and new ones as they air" },
