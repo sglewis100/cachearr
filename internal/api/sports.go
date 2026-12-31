@@ -62,7 +62,7 @@ func (s *Server) sportRoutes() []route {
 		{"GET", "/api/sports/events", auth.ViewLibrary, on(func(_ http.ResponseWriter, r *request) (any, error) {
 			q := r.URL.Query()
 			pages, _ := strconv.Atoi(q.Get("pages"))
-			x, err := s.Library.SportEvents(r.Context(), q.Get("view"), library.SportFilter{Sport: q.Get("sport"), League: q.Get("league"), Words: q.Get("q")}, pages)
+			x, err := s.Library.SportEvents(r.Context(), q.Get("view"), library.SportFilter{Sport: q.Get("sport"), League: q.Get("league"), Program: q.Get("program"), Words: q.Get("q"), Year: q.Get("year"), Oldest: q.Get("order") == "oldest"}, pages)
 			if err != nil {
 				return nil, err
 			}
@@ -133,15 +133,6 @@ func (s *Server) sportRoutes() []route {
 		{"DELETE", "/api/sports/leagues/{id}", auth.ManageLibrary, on(func(_ http.ResponseWriter, r *request) (any, error) {
 			return done{true}, s.Library.Unfollow(r.Context(), r.user.Username, id(r), r.URL.Query().Get("team"))
 		})},
-		{"GET", "/api/sports/leagues/{id}/past", auth.ViewLibrary, on(func(_ http.ResponseWriter, r *request) (any, error) {
-			skip, _ := strconv.Atoi(r.URL.Query().Get("skip"))
-			x, err := s.Library.PastSports(r.Context(), r.PathValue("id"), skip)
-			if err != nil {
-				return nil, err
-			}
-			plainEvents(r, x.Events...)
-			return x, nil
-		})},
 		{"POST", "/api/sports/leagues/{id}/refresh", auth.ManageLibrary, on(func(_ http.ResponseWriter, r *request) (any, error) {
 			return done{true}, s.Library.RefreshLeague(r.Context(), id(r))
 		})},
@@ -169,6 +160,20 @@ func (s *Server) sportRoutes() []route {
 				return nil, err
 			}
 			return done{true}, s.Library.SetProgram(r.Context(), r.user.Username, id(r), b)
+		})},
+		{"POST", "/api/sports/programs/{id}/archives", auth.ManageLibrary, on(func(_ http.ResponseWriter, r *request) (any, error) {
+			b, err := read[struct {
+				Year  string `json:"year"`
+				Ahead bool   `json:"ahead"`
+			}](r)
+			if err != nil {
+				return nil, err
+			}
+			n, err := s.Library.GetProgram(r.Context(), r.user.Username, id(r), b.Year, b.Ahead)
+			return map[string]int{"count": n}, err
+		})},
+		{"DELETE", "/api/sports/programs/{id}/archives", auth.ManageLibrary, on(func(_ http.ResponseWriter, r *request) (any, error) {
+			return done{true}, s.Library.StopProgram(r.Context(), id(r))
 		})},
 		{"DELETE", "/api/sports/programs/{id}", auth.ManageLibrary, on(func(_ http.ResponseWriter, r *request) (any, error) {
 			return done{true}, s.Library.DeleteProgram(r.Context(), r.user.Username, id(r))

@@ -5,7 +5,7 @@ export type SportFile = { part: string; service: string; hash: string; title: st
 export type SportEvent = {
   id: string; leagueId: string; league: string; sport: string; programId: string; program: string; name: string; day: string; starts: number; ends: number; venue: string; home: string; away: string;
   status: "skipped" | "waiting" | "wanted" | "working" | "available" | "stopped"; note: string; byHand: number; always: boolean; alwaysProgram: boolean; profile: string; parts: string; expects: string[]; files: SportFile[];
-  score: number; counted: number; appears: "movie" | "show"; hasResult: boolean; searchedAt: number; nextAt: number; misses: number; pictures: boolean; added: number;
+  score: number; counted: number; appears: "movie" | "show"; hasResult: boolean; searchedAt: number; nextAt: number; misses: number; pictures: boolean; added: number; archived: boolean;
 };
 export type Program = { id: string; league: string; name: string; heading: string; own: boolean; rule: string; weekly: boolean; action: Action; always: boolean; appears: "movie" | "show"; parts: string; cards: boolean; score: number; ready: number; events: number; example: string };
 export type Action = "grab" | "teams" | "optional" | "skip";

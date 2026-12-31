@@ -19,10 +19,11 @@ import (
 const (
 	shortRead = 6 * time.Hour
 	fullRead  = 7 * 24 * time.Hour
+	pastRead  = 90 * 24 * time.Hour
 )
 
 // readSports brings the schedules of what's followed up to date: the days around today a few times a day, and all
-// of it once a week.
+// of it once a week. What combat sports had before that is read once, and again every few months.
 func (s *Service) readSports(ctx context.Context) error {
 	c, err := s.schedules()
 	if err != nil {
@@ -107,7 +108,7 @@ func (s *Service) readLeague(ctx context.Context, c *sportarr.Client, l *Followi
 	case full:
 		past, most := at(-365), 40
 		if !games {
-			past, most = at(-5*365), 15
+			past, most = longAgo(now), 15
 		}
 		err = errors.Join(add(l.ID, "", past, at(-1), true, most), add(l.ID, "", at(-1), "", false, 40))
 	default:
@@ -121,6 +122,29 @@ func (s *Service) readLeague(ctx context.Context, c *sportarr.Client, l *Followi
 		return err
 	}
 	if _, err := s.db.ExecContext(ctx, "UPDATE sport_leagues SET read_at=?,full_at=CASE WHEN ? THEN ?1 ELSE full_at END,note='' WHERE id=?", now.Unix(), full, l.ID); err != nil {
+		return err
+	}
+	if err := s.sortLeague(ctx, l.ID); err != nil || !l.collected() || l.historyAt > now.Add(-pastRead).Unix() {
+		return err
+	}
+	return s.readHistory(ctx, c, l)
+}
+
+// readHistory reads what a league had before the part of its schedule that's read every week.
+func (s *Service) readHistory(ctx context.Context, c *sportarr.Client, l *Following) error {
+	until := longAgo(s.Now().UTC())
+	var first sql.NullString // later than that where a busy league's recent years didn't fit in one reading
+	if err := s.db.QueryRowContext(ctx, "SELECT MIN(day) FROM sport_events WHERE league_id=? AND gone=0 AND day>=?", l.ID, until).Scan(&first); err != nil {
+		return err
+	}
+	got, _, err := c.Events(ctx, l.ID, "", "", max(until, first.String), false, 200)
+	if err != nil {
+		return err
+	}
+	if err := s.keepEvents(ctx, l, got, "", "", false); err != nil {
+		return err
+	}
+	if _, err := s.db.ExecContext(ctx, "UPDATE sport_leagues SET history_at=? WHERE id=?", s.Now().Unix(), l.ID); err != nil {
 		return err
 	}
 	return s.sortLeague(ctx, l.ID)
@@ -289,7 +313,7 @@ func (s *Service) sortLeague(ctx context.Context, id string) error {
 	defer rows.Close()
 	var list []*sportRow
 	var plain []sports.Event
-	pairs := 0
+	pairs, old := 0, longAgo(s.Now().UTC())
 	for rows.Next() {
 		e := &sportRow{}
 		if err := rows.Scan(&e.ID, &e.Name, &e.Season, &e.Round, &e.Day, &e.Starts, &e.Home, &e.Away, &e.program, &e.status, &e.note, &e.ends, &e.next, &e.off, &e.always, &e.had, &e.byHand, &e.counted, &e.linked); err != nil {
@@ -320,7 +344,7 @@ func (s *Service) sortLeague(ctx context.Context, id string) error {
 			}
 		}
 	} else {
-		names = sports.Programs(plain, rule)
+		names = l.sorted(list, plain, rule, old)
 	}
 	own := slices.DeleteFunc(slices.Clone(l.Programs), func(p *Program) bool { return !p.Own || p.re == nil })
 	for n, e := range plain { // a person's own come first, and the longer name among them
@@ -403,14 +427,14 @@ func (s *Service) sortLeague(ctx context.Context, id string) error {
 			}
 		case e.off && e.byHand <= 0:
 			status, note, next = "skipped", "Postponed or cancelled.", 0
-		case !wanted || over && !always && !e.had && e.byHand == 0 && e.Day < l.Begin:
+		case !wanted || over && !always && !e.had && e.byHand == 0 && e.Day < l.Begin, over && status == "skipped" && !e.always && !e.had && e.byHand == 0 && e.Day < old:
 			if status = "skipped"; e.byHand == 0 {
 				note = ""
 			}
 			next = 0
 		case !over:
 			status, note, next = "waiting", "", e.ends
-		case !always && e.Day < since:
+		case !always && e.byHand != asked && e.Day < since:
 			if status != "stopped" {
 				note = fmt.Sprintf("No longer looking: %s have passed.", plural(lost, "day"))
 			}
@@ -433,6 +457,38 @@ func (s *Service) sortLeague(ctx context.Context, id string) error {
 	}
 	s.hub.Publish(SportTopic)
 	return nil
+}
+
+// sorted finds each event's program. Old ones never change what recent ones are sorted into: they go into the
+// same programs where they fit, and keep the one they have, as their files are filed under it.
+func (l *Following) sorted(list []*sportRow, plain []sports.Event, rule sports.League, old string) []string {
+	if sports.ByHand(rule) || !l.collected() {
+		return sports.Programs(plain, rule)
+	}
+	n := slices.IndexFunc(plain, func(e sports.Event) bool { return e.Day < old }) // the latest come first
+	if n < 1 {
+		return sports.Programs(plain, rule)
+	}
+	names := sports.Programs(plain[:n], rule)
+	there := map[string]bool{}
+	for _, x := range names {
+		there[x] = true
+	}
+	had := map[string]string{}
+	for _, p := range l.Programs {
+		if !p.Own {
+			had[p.ID] = p.Name
+		}
+	}
+	for x, name := range sports.Programs(plain, rule)[n:] {
+		if keep := had[list[n+x].program]; keep != "" {
+			name = keep
+		} else if !there[name] {
+			name = sports.Loose(plain[n+x])
+		}
+		names = append(names, name)
+	}
+	return names
 }
 
 // usual is what happens with a program as long as nobody chose, going by how the league is followed.

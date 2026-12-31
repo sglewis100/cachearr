@@ -111,6 +111,7 @@ export const words: Record<string, (e: Activity) => string> = {
   "library.renaming": (e) => `started renaming ${e.subject}`,
   "library.unrenaming": (e) => `started giving ${e.subject} their old names back`,
   "settings.sports_changed": () => "changed the sports settings",
+  "sport.archives": (e) => `asked for old events of ${e.subject}: ${e.detail}`,
   "sport.followed": (e) => `followed ${e.subject}${e.detail ? `: ${e.detail}` : ""}`,
   "sport.unfollowed": (e) => `stopped following ${e.subject}${e.detail ? ` in ${e.detail}` : ""}`,
   "sport.changed": (e) => `changed what to get of ${e.subject}${e.detail ? `: ${e.detail}` : ""}`,

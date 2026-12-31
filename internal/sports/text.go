@@ -2,6 +2,8 @@ package sports
 
 import (
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -84,10 +86,16 @@ var (
 	dmy     = regexp.MustCompile(`\b(\d\d) (\d\d) (20\d\d)\b`)
 	aYear   = regexp.MustCompile(`\b(20\d\d|19\d\d)\b`)
 	compact = regexp.MustCompile(`\b(20\d\d)([01]\d)([0-3]\d)\b`)
+
+	oldYMD     = regexp.MustCompile(`\b(19\d\d) (\d\d) (\d\d)\b`)
+	oldDMY     = regexp.MustCompile(`\b(\d\d) (\d\d) (19\d\d)\b`)
+	oldCompact = regexp.MustCompile(`\b(19\d\d)([01]\d)([0-3]\d)\b`)
 )
 
 // dates finds every date in a flat name. One with a day and month that could be either way round gives both.
-func dates(text string) map[string]bool {
+func dates(text string) map[string]bool { return datesIn(text, ymd, dmy, compact) }
+
+func datesIn(text string, ymd, dmy, compact *regexp.Regexp) map[string]bool {
 	out := map[string]bool{}
 	add := func(y, m, d string) {
 		if _, err := time.Parse(time.DateOnly, y+"-"+m+"-"+d); err == nil {
@@ -107,6 +115,43 @@ func dates(text string) map[string]bool {
 		}
 	}
 	return out
+}
+
+// Finds reports whether a name has all the words someone typed, or the start of them. Small numbers count as a whole,
+// and may be in Roman numerals: "wrestlemania 3" is WrestleMania III, but not WrestleMania 13.
+func Finds(name string, words []string) bool {
+	have := strings.Fields(sameNumber(strings.ReplaceAll(flat(name), "#", "")))
+	for _, w := range strings.Fields(strings.ReplaceAll(flat(strings.Join(words, " ")), "#", "")) {
+		n := number(w)
+		small := n > 0 && w[0] <= '9'
+		if !slices.ContainsFunc(have, func(h string) bool {
+			return n > 0 && number(h) == n || !small && (n > 0 && strings.HasPrefix(h, w) || n == 0 && strings.Contains(h, w))
+		}) {
+			return false
+		}
+	}
+	return true
+}
+
+// number reads a number below 50, in digits or in Roman numerals. It's 0 for anything else.
+func number(w string) int {
+	if w == "x" || w == "v" || isRoman(w) {
+		return arabic(w)
+	}
+	if n, err := strconv.Atoi(w); err == nil && len(w) < 3 && n < 50 {
+		return n
+	}
+	return 0
+}
+
+// sameNumber adds the usual number to WrestleManias that were given another one.
+func sameNumber(text string) string {
+	for k, v := range map[string]string{"wrestlemania 2000": "16", "wrestlemania x seven": "17", "wrestlemania x8": "18"} {
+		if has(text, k) {
+			return text + " " + v
+		}
+	}
+	return text
 }
 
 func years(text string) map[string]bool {

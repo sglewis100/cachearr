@@ -83,6 +83,17 @@ func wwe() (out []row) {
 	return
 }
 
+// ByHand reports whether a league's programs were sorted by hand.
+func ByHand(l League) bool { return tables[l.Name] != nil }
+
+// Loose is the program of an event that's no part of any other.
+func Loose(e Event) string {
+	if versus.MatchString(e.Name) {
+		return Matchups
+	}
+	return OneOffs
+}
+
 func session(name string) string {
 	name = strings.TrimSpace(century.ReplaceAllString(hidden.ReplaceAllString(name, ""), ""))
 	if m := sessions.FindStringSubmatch(name); m != nil {

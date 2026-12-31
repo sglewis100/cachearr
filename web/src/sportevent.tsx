@@ -3,7 +3,7 @@ import { api, useApi, type Activity, type User } from "./api";
 import { Confidence } from "./confidence";
 import { Log } from "./log";
 import { can, gb, Points, Releases, type Result } from "./movies";
-import { art, Art, counted, leaguePath, PictureButton, Segments } from "./sports";
+import { art, Art, counted, leaguePath, PictureButton, Segments, lastArchive } from "./sports";
 import { OwnQuality } from "./sportleague";
 import { clock, dayOf, lacking, level, longDay, stateOf, type SportEvent } from "./sportwords";
 import { Check, Confirm, Dialog, follow, moment, Problem, useAction } from "./ui";
@@ -21,8 +21,9 @@ export function EventPage({ id, me, go }: { id: string; me: User; go: (p: string
   const manage = can(me, "library.manage"), act = useAction();
   const results = useApi<Found[]>(manage && open === "results" ? `${path}/results` : "", "sports");
   useEffect(() => { if (e) document.title = `${e.name} · Cachearr`; }, [e?.name]);
-  const list = e && e.ends * 1000 >= Date.now() ? "/sports/events" : "/sports/past";
-  const back = <a className="back" href={list} onClick={follow(list, go)}>Back to {list === "/sports/past" ? "Past" : "Upcoming"}</a>;
+  const list = e && e.ends * 1000 >= Date.now() ? "/sports/events" : e?.archived ? "/sports/archives" : "/sports/past";
+  const to = list === "/sports/archives" ? list + lastArchive() : list;
+  const back = <a className="back" href={to} onClick={follow(to, go)}>Back to {list === "/sports/archives" ? "Archives" : list === "/sports/past" ? "Past" : "Upcoming"}</a>;
   if (!e) return error ? <>{back}<Problem>{error}</Problem></> : null;
   const [word, tone] = stateOf(e), parts = e.expects.length > 1, left = lacking(e), working = e.status === "working", over = e.ends * 1000 < Date.now(), done = asked > 0 && !working && e.searchedAt >= asked;
   const save = (x: Partial<Pick<Details, "always" | "profile" | "parts">>) => act.run(async () => { await api("PUT", path, { always: e.always, profile: e.profile, parts: e.parts, ...x }); await reload(); });
@@ -64,7 +65,7 @@ export function EventPage({ id, me, go }: { id: string; me: User; go: (p: string
         <ul className="looks">{e.three ? e.expects.map((p) => <li key={p}><Art src={src(p)} title={`${e.name}, ${p}`} /><strong>{e.name} - {p}</strong></li>) : <li><Art src={src()} title={e.name} /><strong>{e.name}</strong><span className="muted">Plays {listed(e.expects.map((_, n) => `Pt. ${n + 1}`))} in a row</span></li>}</ul></section>}
       {manage && e.files.length > 0 && <section><h2>{e.files.length === 1 ? "Current File" : "Current Files"}</h2>{e.files.map((f) => <div className="sport-file" key={f.hash + f.part}><p className="release">{f.title}</p><p className="muted">{f.part && `${partName(e, f.part)}. `}{gb(f.size)} on {f.service}, linked {moment(f.linkedAt)}{f.manual ? ", chosen by hand" : ""}</p>
         <details><summary>Score Facts: {f.score} points</summary><Points points={f.points} score={f.score} /></details></div>)}</section>}
-      {e.programId && <section><h2>Confidence</h2><p><Confidence id={e.programId} low={e.score} /></p>
+      {e.programId && !e.archived && <section><h2>Confidence</h2><p><Confidence id={e.programId} low={e.score} /></p>
         {over && !e.counted && e.until * 1000 > Date.now() && <p>{parts ? "The main card" : "A cached file"} has until {moment(e.until)} to turn up. If it does, {e.program} {up === e.score ? `stays at ${up}` : `goes up to ${up}`}. If not, it {down === e.score ? `stays at ${down}` : `goes down to ${down}`}.</p>}
         {!over && <p className="muted">Confidence is {level(e.score)}. {game ? "The recording" : "It"} usually turns up within 3 days, if it does at all.</p>}</section>}
       {open === "results" && <Dialog read title={`Search Results for ${e.name}`} onClose={() => setOpen(undefined)}>

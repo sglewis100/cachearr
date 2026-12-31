@@ -108,7 +108,11 @@ What's under **Sports**:
 
 - **Browse** has what's ready or being looked for. Choose a sport or a league, or **Group by sport**.
 - **Upcoming** has what's scheduled.
-- **Past** has everything that's over in what you follow. Choose **Get** for a single event you want, however old.
+- **Past** has what's over in what you follow. Choose **Get** for a single event you want.
+- **Archives** has wrestling, boxing and MMA from more than five years ago, as far back as the schedule goes, such as every WrestleMania since 1985. It has a search of its own, by name, year, league and program. Nothing in it is looked for until you ask:
+  - **One event:** choose **Get** beside it.
+  - **A whole program:** choose a league and a program, then **Get all**. Cachearr looks once for each event you don't have, the recent ones too, and can keep looking for new ones as they happen. It takes them in turns, up to 120 an hour, so new events still come first. **Stop looking** takes back what hasn't had its turn.
+  - What it finds is in **Browse** with everything else.
 - **Following** has your leagues, teams and fighters. Open one to choose what to get from it.
 
 Good to know:
@@ -117,7 +121,7 @@ Good to know:
 - **Programs** sort a league's events by name, such as a weekly show or a big event. For each, choose to get all, only games of your teams, optional, or none. **Define a program** adds your own.
 - **Fight cards** are separate events for early prelims, prelims and main card, or one event in parts. You choose in Settings, or for each program.
 - **Scores and winners are hidden** unless an admin turns them on.
-- **Lost files** are replaced for 90 days after an event, unless you change that or mark it **Always search**.
+- **Lost files** are replaced for 90 days after an event, unless you change that or mark it **Always search**. One from the archives is only replaced if it's marked.
 - **Not there yet for sports:** backup copies, upgrades to a better copy, notifications, and use through the API or MCP server. Sports never go to your trackers.
 
 Schedules come from [Sportarr](https://sportarr.net), with data from [TheSportsDB](https://www.thesportsdb.com). Cachearr includes no pictures of its own, and downloads them only for what you follow.

@@ -619,37 +619,23 @@ func TestPastEvents(t *testing.T) {
 	}
 	a := newArena(t, list, fake.Release{Title: "UFC.320.PPV.1080p.WEB.h264-VERUM", Hash: hash("a"), Size: 8e9, Cached: true})
 	l := a.follow(Follow{ID: "lg-000079"})
-	page := func(skip int) (ids []string, more bool) {
-		p, err := a.PastSports(t.Context(), "lg-000079", skip)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, e := range p.Events {
-			ids = append(ids, e.ID)
-		}
-		return ids, p.More
-	}
-	first, more := page(0)
-	if len(first) != 50 || !slices.Equal(first[:4], []string{"ev-1", "ev-0", "ev-9", "old-00"}) || !more {
-		t.Fatal(len(first), first, more)
-	}
-	rest, more := page(50)
-	if len(rest) != 13 || rest[0] != "old-47" || rest[12] != "old-59" || more {
-		t.Fatal(len(rest), rest, more)
-	}
-	// The same from every league at once, more at a time, and narrowed down.
 	for _, c := range []struct {
 		f     SportFilter
 		pages int
 		want  int
 		more  bool
-	}{{SportFilter{}, 1, 50, true}, {SportFilter{}, 2, 63, false}, {SportFilter{Words: "Oldest"}, 1, 1, false}, {SportFilter{Sport: "Combat", League: "lg-000079"}, 2, 63, false}, {SportFilter{Sport: "Soccer"}, 1, 0, false}, {SportFilter{League: "lg-1"}, 1, 0, false}} {
-		if x, err := a.SportEvents(t.Context(), "past", c.f, c.pages); err != nil || len(x.Events) != c.want || x.More != c.more || len(x.Leagues) != 1 || x.Leagues[0].Sport != "Combat" {
+	}{{SportFilter{}, 1, 50, true}, {SportFilter{}, 2, 63, false}, {SportFilter{Words: "Oldest"}, 1, 1, false}, {SportFilter{Sport: "Combat", League: "lg-000079"}, 2, 63, false}, {SportFilter{Sport: "Soccer"}, 1, 0, false}, {SportFilter{League: "lg-1"}, 1, 0, false},
+		{SportFilter{Year: "2026"}, 1, 3, false}, {SportFilter{Words: "fight night 200"}, 2, 1, false}} {
+		if x, err := a.SportEvents(t.Context(), "past", c.f, c.pages); err != nil || len(x.Events) != c.want || x.More != c.more || len(x.Leagues) != 1 || x.Leagues[0].Sport != "Combat" || !slices.Equal(x.Years, []string{"2026", "2025", "2024"}) && c.f.Sport != "Soccer" && c.f.League != "lg-1" {
 			t.Errorf("%+v %+v %v", c, x, err)
 		}
 	}
-	if ids, more := page(63); len(ids) != 0 || more {
-		t.Error(ids, more)
+	first, _ := a.SportEvents(t.Context(), "past", SportFilter{}, 1)
+	if e := first.Events; e[0].ID != "ev-1" || e[1].ID != "ev-0" || e[2].ID != "ev-9" || e[3].ID != "old-00" {
+		t.Error(e[0].ID, e[1].ID, e[2].ID, e[3].ID)
+	}
+	if last, _ := a.SportEvents(t.Context(), "past", SportFilter{Oldest: true}, 1); last.Events[0].ID != "old-59" || last.Events[1].ID != "old-58" || last.Total != 63 {
+		t.Error(last.Events[0].ID, last.Total)
 	}
 	if e := a.event("ev-0"); e.Status != "skipped" {
 		t.Fatal(e.Status, l.Begin)
@@ -662,6 +648,148 @@ func TestPastEvents(t *testing.T) {
 	}
 	if e := a.event("ev-9"); e.Status != "skipped" {
 		t.Error("only the one asked for should be looked for", e.Status)
+	}
+}
+
+// What a combat league had long ago is listed too, and changes nothing about what's looked for or how it's sorted.
+func TestHistory(t *testing.T) {
+	list := append(fights(), fake.SportEvent("lg-000079", "first", "UFC 1 The Beginning", "1993-11-12", "", "", ""))
+	for n := range 5 {
+		list = append(list, fake.SportEvent("lg-000079", fmt.Sprintf("new-%d", n), fmt.Sprintf("UFC %d New vs Newer", 310+n), "2025-03-07", "22:00", "", ""))
+	}
+	for n := range 8 {
+		on := fmt.Sprintf("2012-0%d-10", n+1)
+		list = append(list, fake.SportEvent("lg-000079", fmt.Sprintf("fox-%d", n), fmt.Sprintf("UFC on FOX %d Some vs One", n+1), on, "22:00", "", ""), fake.SportEvent("lg-000079", fmt.Sprintf("night-%d", n), fmt.Sprintf("UFC %d This vs That", 150+n), on, "22:00", "", ""))
+	}
+	a := newArena(t, list, fake.Release{Title: "UFC.1.The.Beginning.1993.WEBRip.H264-Wiz", Hash: hash("a"), Size: 3e9, Cached: true}, fake.Release{Title: "UFC 1-100 in High Definition [1993-2009, MMA, HDTVRip 720p]", Hash: hash("b"), Size: 9e9, Cached: true})
+	l := a.follow(Follow{ID: "lg-000079"})
+	x, err := a.SportEvents(t.Context(), "archives", SportFilter{Words: "beginning 1993"}, 1)
+	if err != nil || len(x.Events) != 1 || x.Events[0].Program != "UFC" || len(x.Reading) != 0 || !slices.Equal(x.Years, []string{"2012", "1993"}) || !x.Events[0].Archived {
+		t.Fatalf("%+v %v", x, err)
+	}
+	if x, _ := a.SportEvents(t.Context(), "past", SportFilter{}, 1); len(x.Events) != 7 || x.Events[0].Archived {
+		t.Error("old events belong in the archives only:", len(x.Events))
+	}
+	if e := a.event("fox-3"); e.Program != sports.Matchups && e.Program != sports.OneOffs {
+		t.Error("a program of long ago only adds to the list of choices:", e.Program)
+	}
+	if e := a.event("night-3"); e.Program != "UFC" {
+		t.Error(e.Program)
+	}
+	// Always search is about the last years, not about everything since 1993.
+	for _, p := range l.Programs {
+		if err := a.SetProgram(t.Context(), "sam", p.ID, ProgramOptions{Name: p.Name, Action: "grab", Always: true, Appears: p.Appears}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if e := a.event("ev-0"); e.Status != "wanted" {
+		t.Error("an event from this year:", e.Status)
+	}
+	for _, id := range []string{"first", "night-3", "fox-3"} {
+		if e := a.event(id); e.Status != "skipped" {
+			t.Error(id, e.Status)
+		}
+	}
+	if err := a.SearchEvent(t.Context(), "sam", "first", ""); err != nil {
+		t.Fatal(err)
+	}
+	if e := a.seek("first"); e.Status != "available" || len(e.Files) != 1 || !strings.Contains(e.Files[0].Release, "Beginning") {
+		t.Error(e.Status, e.Note, e.Files)
+	}
+	// A later reading of the schedule leaves the old ones alone, also when they can't be read again.
+	a.w.Set(func(w *fake.World) { w.Schedule = fights() })
+	a.now = a.now.AddDate(0, 4, 0)
+	a.read()
+	if e := a.event("first"); e.Status != "available" || e.Program != "UFC" {
+		t.Error(e.Status, e.Program)
+	}
+	if x, _ := a.SportEvents(t.Context(), "archives", SportFilter{Year: "2012"}, 1); len(x.Events) != 16 {
+		t.Error("old events went:", len(x.Events))
+	}
+}
+
+// Asking for a whole program gets what isn't here yet, one search each, and what's still to come.
+func TestWholeProgram(t *testing.T) {
+	list := fights()
+	for n := range 8 {
+		list = append(list, fake.SportEvent("lg-000079", fmt.Sprintf("old-%d", n), fmt.Sprintf("UFC %d This vs That", 150+n), fmt.Sprintf("2012-0%d-10", n+1), "22:00", "", ""), fake.SportEvent("lg-000079", fmt.Sprintf("new-%d", n), fmt.Sprintf("UFC %d New vs Newer", 310+n), "2025-03-07", "22:00", "", ""))
+	}
+	a := newArena(t, list, fake.Release{Title: "UFC.150.This.vs.That.720p.WEB.h264", Hash: hash("a"), Size: 3e9, Cached: true}, fake.Release{Title: "UFC.151.This.vs.That.720p.WEB.h264", Hash: hash("b"), Size: 3e9, Cached: true})
+	a.follow(Follow{ID: "lg-000079"})
+	if err := a.SearchEvent(t.Context(), "sam", "old-0", ""); err != nil {
+		t.Fatal(err)
+	}
+	had := a.seek("old-0")
+	if had.Status != "available" {
+		t.Fatal(had.Status, had.Note)
+	}
+	look := func() *ArchiveProgram {
+		x, err := a.SportEvents(t.Context(), "archives", SportFilter{League: "lg-000079"}, 1)
+		if err != nil || len(x.Programs) != 1 || x.Total != 8 {
+			t.Fatalf("%+v %v", x, err)
+		}
+		return x.Programs[0]
+	}
+	p := look()
+	if p.Name != "UFC" || p.Events != 8 || p.Ready != 1 || p.Queued != 0 || !p.Ahead {
+		t.Fatalf("%+v", p)
+	}
+	off := ProgramOptions{Action: "skip", Appears: "movie"}
+	if err := a.SetProgram(t.Context(), "sam", p.ID, off); err != nil {
+		t.Fatal(err)
+	}
+	before := look()
+	n, err := a.GetProgram(t.Context(), "sam", p.ID, "2012", false)
+	if err != nil || n != 7 {
+		t.Fatal("what's here isn't asked for again:", n, err)
+	}
+	if p := look(); p.Queued != 7 || p.Ahead || p.Left != before.Left-7 {
+		t.Errorf("%+v", p)
+	}
+	if err := a.sportsDue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if e := a.event("old-1"); e.Status != "wanted" {
+		t.Error("its age must not stop it before its turn:", e.Status, e.Note)
+	}
+	if e := a.seek("old-1"); e.Status != "available" || e.ByHand != 1 {
+		t.Error(e.Status, e.ByHand)
+	}
+	if e := a.seek("old-2"); e.Status != "stopped" || e.ByHand != 1 {
+		t.Error("one search each:", e.Status, e.ByHand)
+	}
+	if err := a.StopProgram(t.Context(), p.ID); err != nil {
+		t.Fatal(err)
+	}
+	if p := look(); p.Queued != 0 || p.Ready != 2 {
+		t.Errorf("%+v", p)
+	}
+	if e := a.event("old-5"); e.Status != "skipped" {
+		t.Error(e.Status)
+	}
+	if e := a.event("ev-2"); e.Status != "skipped" {
+		t.Error("new ones are off:", e.Status)
+	}
+	if n, err := a.GetProgram(t.Context(), "sam", p.ID, "", true); err != nil || n < 12 {
+		t.Fatal("without a year, recent ones count too:", n, err)
+	}
+	if e := a.event("ev-2"); e.Status != "waiting" {
+		t.Error("new ones should be looked for:", e.Status)
+	}
+	if e := a.event("old-0"); len(e.Files) != 1 || e.Files[0].Hash != had.Files[0].Hash {
+		t.Error("the file that was there should stay")
+	}
+	// Events that are only kept for a while: what came from the archives stays.
+	set, _ := a.SportSettings(t.Context())
+	set.Keep = 30
+	if _, err := a.SaveSportSettings(t.Context(), "sam", set); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.removeOld(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if e := a.event("old-0"); e.Status != "available" {
+		t.Error(e.Status, e.Note)
 	}
 }
 

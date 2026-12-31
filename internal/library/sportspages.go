@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -52,6 +53,7 @@ type SportEvent struct {
 	Misses    int          `json:"misses"`
 	Pictures  bool         `json:"pictures"` // there may be one
 	Added     int64        `json:"added"`    // when its latest file came
+	Archived  bool         `json:"archived"`
 
 	season, result, poster, thumb, fanart, logo string
 	event                                       sports.Event
@@ -67,7 +69,7 @@ func (s *Service) sportEvents(ctx context.Context, where string, args ...any) ([
 		return nil, err
 	}
 	defer rows.Close()
-	out, at := []*SportEvent{}, map[string]*SportEvent{}
+	out, at, old := []*SportEvent{}, map[string]*SportEvent{}, longAgo(s.Now().UTC())
 	for rows.Next() {
 		e := &SportEvent{Files: []*SportFile{}}
 		var country, others, round string
@@ -78,6 +80,7 @@ func (s *Service) sportEvents(ctx context.Context, where string, args ...any) ([
 		}
 		e.HasResult = e.result != ""
 		e.Pictures = e.poster+e.thumb+e.fanart+e.logo != ""
+		e.Archived = e.Sport == "Combat" && e.Day < old
 		e.event = sports.Event{ID: e.ID, Name: e.Name, Season: e.season, Round: round, Day: e.Day, Starts: e.Starts, Home: e.Home, Away: e.Away}
 		rule := sports.League{Name: e.League, Sport: e.Sport, Country: country}
 		json.Unmarshal([]byte(others), &rule.Others)
@@ -246,7 +249,12 @@ func (s *Service) SportResults(ctx context.Context, id string) ([]SportResult, e
 type SportList struct {
 	Events  []*SportEvent `json:"events"`
 	Leagues []SportChoice `json:"leagues"` // to choose from
+	Years   []string      `json:"years"`
 	More    bool          `json:"more"`
+	Total   int           `json:"total"`
+	Reading []string      `json:"reading"` // leagues whose older events are still on their way
+
+	Programs []*ArchiveProgram `json:"programs"` // of the chosen league, in the archives
 }
 
 type SportChoice struct {
@@ -256,104 +264,80 @@ type SportChoice struct {
 }
 
 // SportFilter narrows a list of events. What's empty doesn't count.
-type SportFilter struct{ Sport, League, Words string }
-
-func (f SportFilter) where() (where string, args []any) {
-	if f.Sport != "" {
-		where, args = where+" AND l.sport=?", append(args, f.Sport)
-	}
-	if f.League != "" {
-		where, args = where+" AND l.id=?", append(args, f.League)
-	}
-	for _, w := range strings.Fields(f.Words) {
-		where, args = where+` AND (e.name LIKE ? ESCAPE '\' OR l.name LIKE ? ESCAPE '\')`, append(args, "%"+likePrefix(w), "%"+likePrefix(w))
-	}
-	return where, args
+type SportFilter struct {
+	Sport, League, Program, Words, Year string
+	Oldest                              bool // first
 }
 
 // SportEvents lists the first pages of what's coming up, over, being looked for, ready, or no longer looked for.
+// What's over in a combat sport goes from past to archives after some years. A league followed for its teams only has
+// theirs in both.
 func (s *Service) SportEvents(ctx context.Context, view string, f SportFilter, pages int) (*SportList, error) {
-	status, ok := map[string]string{"past": "", "coming": "e.status='waiting'", "looking": "e.status IN ('wanted','working')", "ready": "e.status='available'", "stopped": "e.status='stopped'"}[view]
+	status, ok := map[string]string{"past": "e.off=0 AND e.ends<=?1", "archives": "e.off=0 AND e.ends<=?1", "coming": "e.status='waiting'", "looking": "e.status IN ('wanted','working')", "ready": "e.status='available'", "stopped": "e.status='stopped'"}[view]
 	if !ok {
-		return nil, integrations.FieldErrors{"view": "Choose coming, past, looking, ready or stopped."}
+		return nil, integrations.FieldErrors{"view": "Choose coming, past, archives, looking, ready or stopped."}
 	}
 	all, err := s.leagues(ctx, "")
 	if err != nil {
 		return nil, err
 	}
-	out, most := &SportList{Leagues: []SportChoice{}}, 50*min(max(pages, 1), 100)
+	out, at := &SportList{Events: []*SportEvent{}, Leagues: []SportChoice{}, Years: []string{}, Reading: []string{}, Programs: []*ArchiveProgram{}}, map[string]*Following{}
 	for _, l := range all {
-		out.Leagues = append(out.Leagues, SportChoice{l.ID, l.Name, l.Sport})
+		out.Leagues, at[l.ID] = append(out.Leagues, SportChoice{l.ID, l.Name, l.Sport}), l
+		if view == "archives" && l.collected() && l.historyAt == 0 && l.Note == "" && (f.League == "" || f.League == l.ID) {
+			out.Reading = append(out.Reading, l.Name)
+		}
 	}
-	if view == "past" {
-		out.Events, out.More, err = s.past(ctx, all, f, 0, most)
-		return out, err
+	order := " ORDER BY e.day DESC,e.ends DESC,e.name,e.id"
+	if view == "coming" || f.Oldest {
+		order = " ORDER BY e.day,e.ends,e.name,e.id"
 	}
-	order := " ORDER BY e.ends DESC,e.name"
-	if view == "coming" {
-		order = " ORDER BY e.ends,e.name"
-	}
-	where, args := f.where()
-	if out.Events, err = s.sportEvents(ctx, status+where+order+" LIMIT ?", append(args, most+1)...); err != nil {
-		return nil, err
-	}
-	if out.More = len(out.Events) > most; out.More {
-		out.Events = out.Events[:most]
-	}
-	return out, nil
-}
-
-// PastEvents are some of what's over in a league, the latest first.
-type PastEvents struct {
-	Events []*SportEvent `json:"events"`
-	More   bool          `json:"more"`
-}
-
-// PastSports lists 50 events of a league that are over.
-func (s *Service) PastSports(ctx context.Context, id string, skip int) (*PastEvents, error) {
-	l, err := s.league(ctx, id)
+	rows, err := s.db.QueryContext(ctx, "SELECT e.id,e.league_id,e.name,e.home,e.away,e.day,e.program_id FROM sport_events e WHERE e.gone=0 AND ?1>0 AND "+status+order, s.Now().Unix())
 	if err != nil {
 		return nil, err
-	}
-	out := &PastEvents{}
-	out.Events, out.More, err = s.past(ctx, []*Following{l}, SportFilter{League: id}, skip, 50)
-	return out, err
-}
-
-// past lists what's over, whatever was decided about it. A league followed for its teams only has theirs.
-func (s *Service) past(ctx context.Context, leagues []*Following, f SportFilter, skip, most int) ([]*SportEvent, bool, error) {
-	at := map[string]*Following{}
-	for _, l := range leagues {
-		at[l.ID] = l
-	}
-	where, args := f.where()
-	const order = " ORDER BY e.day DESC,e.ends DESC,e.name,e.id"
-	rows, err := s.db.QueryContext(ctx, "SELECT e.id,e.league_id,e.name,e.home,e.away FROM sport_events e JOIN sport_leagues l ON l.id=e.league_id WHERE e.gone=0 AND e.off=0 AND e.ends<=?"+where+order, append([]any{s.Now().Unix()}, args...)...)
-	if err != nil {
-		return nil, false, err
 	}
 	defer rows.Close()
 	var ids []any
+	years, words, old := map[string]bool{}, strings.Fields(f.Words), longAgo(s.Now().UTC())
 	for rows.Next() {
 		var e sports.Event
-		var league string
-		if err := rows.Scan(&e.ID, &league, &e.Name, &e.Home, &e.Away); err != nil {
-			return nil, false, err
+		var league, program string
+		if err := rows.Scan(&e.ID, &league, &e.Name, &e.Home, &e.Away, &e.Day, &program); err != nil {
+			return nil, err
 		}
-		if l := at[league]; l != nil && (!l.OnlyTeams || l.ours(&e) != "") {
+		l := at[league]
+		if l == nil || f.Sport != "" && l.Sport != f.Sport || f.League != "" && l.ID != f.League || f.Program != "" && program != f.Program || (view == "past" || view == "archives") && (l.OnlyTeams && l.ours(&e) == "" || (l.collected() && e.Day < old) != (view == "archives")) {
+			continue
+		}
+		year := e.Day[:min(4, len(e.Day))]
+		years[year] = true
+		if (f.Year == "" || f.Year == year) && (view == "archives" && sports.Finds(e.Name+" "+l.Name+" "+year, words) || view != "archives" && holds(e.Name+" "+l.Name, words)) {
 			ids = append(ids, e.ID)
 		}
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-		return nil, false, err
+		return nil, err
 	}
-	ids = ids[min(max(skip, 0), len(ids)):]
-	more := len(ids) > most
-	if ids = ids[:min(most, len(ids))]; len(ids) == 0 {
-		return []*SportEvent{}, false, nil
+	out.Years = slices.AppendSeq(out.Years, maps.Keys(years))
+	slices.Sort(out.Years)
+	slices.Reverse(out.Years)
+	out.Total = len(ids)
+	if l := at[f.League]; view == "archives" && l != nil && l.collected() {
+		if out.Programs, err = s.archivePrograms(ctx, l, f.Year); err != nil {
+			return nil, err
+		}
 	}
-	out, err := s.sportEvents(ctx, "e.id IN ("+strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")+")"+order, ids...)
-	return out, more, err
+	most := 50 * min(max(pages, 1), 200)
+	out.More = len(ids) > most
+	if ids = ids[:min(most, len(ids))]; len(ids) > 0 {
+		out.Events, err = s.sportEvents(ctx, "e.id IN ("+strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")+")"+order, ids...)
+	}
+	return out, err
+}
+
+func holds(name string, words []string) bool {
+	name = strings.ToLower(name)
+	return !slices.ContainsFunc(words, func(w string) bool { return !strings.Contains(name, strings.ToLower(w)) })
 }
 
 // ShelfItem is a poster in the library: a show of sports, or one event.

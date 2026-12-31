@@ -54,6 +54,7 @@ type Spec struct {
 	session  string
 	pre      bool // the event is itself a show before another one
 	head     string
+	old      bool // from the archives, where releases go by other names
 }
 
 var (
@@ -95,7 +96,10 @@ func fighters(name string) []string {
 
 // Describe turns an event into what to look for. weekly says that its program is a show.
 func Describe(e Event, l League, weekly bool) *Spec {
-	s := &Spec{event: e, league: l, tags: called(l), days: map[string]bool{}, Parts: []string{Whole}}
+	s := &Spec{event: e, league: l, tags: called(l), days: map[string]bool{}, Parts: []string{Whole}, old: l.Sport == "Combat" && e.Day != "" && e.Day < archives}
+	if s.old && l.Name == "WWE" {
+		s.tags = append(s.tags, "wwf") // its name until May 2002
+	}
 	name := strings.TrimSpace(hidden.ReplaceAllString(e.Name, ""))
 	if e.Day != "" {
 		s.days[e.Day], s.year = true, e.Day[:4]
@@ -174,12 +178,19 @@ func Describe(e Event, l League, weekly bool) *Spec {
 			s.fighters = fighters(m[3])
 		}
 		switch {
-		case l.Sport == "Combat" && m != nil && len(s.fighters) == 2:
+		case l.Sport == "Combat" && m != nil && (len(s.fighters) == 2 || s.old && tables[l.Name] == nil && slices.Contains(s.tags, flat(m[1]))): // the first cards have no fighters in their name
 			s.kind, s.number, s.head, s.near = aCard, m[2], s.untag(flat(m[1])), true
 			s.Queries = []string{strings.TrimSpace(m[1]) + " " + m[2], title(strings.Join(s.fighters, " "))}
+			if len(s.fighters) < 2 {
+				s.Queries = []string{name, strings.TrimSpace(m[1]) + " " + m[2] + " " + s.year}
+			}
 			if l.Name == "UFC" {
 				s.near = false
-				if s.Parts = []string{Prelims, MainCard}; s.head == "" {
+				switch { // what was shown before the main card, over the years
+				case s.year != "" && s.year < "2011":
+				case s.head != "" || s.year != "" && s.year < "2014":
+					s.Parts = []string{Prelims, MainCard}
+				default:
 					s.Parts = []string{EarlyPrelims, Prelims, MainCard}
 				}
 			}
@@ -195,11 +206,14 @@ func Describe(e Event, l League, weekly bool) *Spec {
 			text := flat(name)
 			s.pre = any(text, preShow) != "" // some leagues list these as events of their own
 			for _, w := range significant(century.ReplaceAllString(s.untag(text), "")) {
-				if isRoman(w) {
+				if isRoman(w) || s.old && l.Name == "WWE" && (w == "v" || w == "x") {
 					s.number = fmt.Sprint(arabic(w))
 				} else {
 					s.words = append(s.words, w)
 				}
+			}
+			if x := sameNumber(text); x != text && s.old && l.Name == "WWE" {
+				s.words, s.number = []string{"wrestlemania"}, x[strings.LastIndex(x, " ")+1:]
 			}
 			q := name
 			if !strings.HasPrefix(strings.ToLower(q), strings.ToLower(tag)) && any(text, s.tags) == "" {
@@ -209,9 +223,40 @@ func Describe(e Event, l League, weekly bool) *Spec {
 				q += " " + s.year
 			}
 			s.Queries = []string{q}
+			if l.Name == "WWE" && s.old {
+				s.Queries = s.older(name, q)
+			}
 		}
 	}
 	return s
+}
+
+const (
+	archives = "2016"       // events before this may match by the names and numbers of old releases, later ones never do
+	wwf      = "2002-05-06" // when it became WWE
+)
+
+// Events that nobody else has, so a release may leave out whose they are.
+var unmistakable = []string{"wrestlemania", "summerslam", "survivor series"}
+
+// older gives the searches for a big event from before 2016, whose releases go by several names.
+func (s *Spec) older(name, usual string) []string {
+	text := flat(name)
+	n := number(s.number)
+	for _, w := range s.words {
+		if n == 0 {
+			n = number(w)
+		}
+	}
+	switch {
+	case has(text, "wrestlemania") && n > 0:
+		return []string{fmt.Sprintf("WrestleMania %d %s", n, s.year), "WrestleMania " + strings.ToUpper(numeral(n)) + " " + s.year}
+	case any(text, unmistakable) != "":
+		return []string{strings.TrimSpace(strings.ReplaceAll(name, s.year, "")) + " " + s.year}
+	case s.event.Day < wwf:
+		return []string{usual, strings.Replace(usual, "WWE ", "WWF ", 1)}
+	}
+	return []string{usual}
 }
 
 // show describes one of a weekly show.
@@ -227,7 +272,22 @@ func (s *Spec) show(name, subtitle, tag, day string) {
 			s.sub = append(s.sub, w)
 		}
 	}
+	if s.league.Name == "WWE" && s.old && s.event.Day < wwf {
+		tag = "WWF"
+	}
 	s.Queries = []string{tag + " " + title(strings.Join(s.words, " ")) + " " + day}
+}
+
+func numeral(n int) (out string) {
+	for _, x := range []struct {
+		n int
+		s string
+	}{{40, "xl"}, {10, "x"}, {9, "ix"}, {5, "v"}, {4, "iv"}, {1, "i"}} {
+		for ; n >= x.n; n -= x.n {
+			out += x.s
+		}
+	}
+	return
 }
 
 func title(s string) string {
@@ -386,9 +446,18 @@ func (s *Spec) Match(name string) (part, why string) {
 
 func list(m map[string]bool) string { return strings.Join(slices.Sorted(maps.Keys(m)), " or ") }
 
+// dates finds the dates in a name, for the archives also those of the last century.
+func (s *Spec) dates(text string) map[string]bool {
+	got := dates(text)
+	if s.old && len(got) == 0 {
+		got = datesIn(text, oldYMD, oldDMY, oldCompact)
+	}
+	return got
+}
+
 // wrongDay says so if the name has dates, and none of them fits.
 func (s *Spec) wrongDay(text string) string {
-	got := dates(text)
+	got := s.dates(text)
 	if len(got) == 0 || s.dated(got) {
 		return ""
 	}
@@ -421,7 +490,7 @@ func (s *Spec) matchShow(text string) string {
 	if slices.Equal(s.words, []string{"raw"}) && has(text, "raw talk") {
 		return "It's Raw Talk, not Raw."
 	}
-	got := dates(text)
+	got := s.dates(text)
 	if len(got) == 0 {
 		return "The name has no date, so it could be any week."
 	}
@@ -441,11 +510,19 @@ func (s *Spec) hasWord(text, w string) bool {
 	case "sunday":
 		return any(text, []string{w, "night 2", "night two", "day 2", "part 2"}) != ""
 	}
-	return has(text, w)
+	n := number(w)
+	return has(text, w) || s.old && n > 0 && w[0] <= '9' && hasNumeral(text, n)
+}
+
+func hasNumeral(text string, n int) bool {
+	return slices.ContainsFunc(strings.Fields(text), func(w string) bool { return isRoman(w) && arabic(w) == n })
 }
 
 func (s *Spec) matchBig(text, raw string) string {
-	if any(text, s.tags) == "" {
+	if s.old && s.league.Name == "WWE" {
+		text = sameNumber(text)
+	}
+	if any(text, s.tags) == "" && (!s.old || s.league.Name != "WWE" || any(text, unmistakable) == "") {
 		return "It isn't " + s.league.Name + "."
 	}
 	for _, w := range s.words {
@@ -453,7 +530,11 @@ func (s *Spec) matchBig(text, raw string) string {
 			return "It's another event."
 		}
 	}
-	for _, w := range []string{"tailgate", "backlash", "nxt"} { // names that go with another event's
+	others := []string{"tailgate", "backlash", "nxt"}
+	if s.old {
+		others = append(others, "marquee matches", "all access", "wwe 24")
+	}
+	for _, w := range others { // names that go with another event's
 		if has(text, w) && !has(flat(s.event.Name), w) && !has(flat(s.league.Name), w) {
 			return "It's another event (" + w + ")."
 		}
@@ -476,7 +557,7 @@ func (s *Spec) matchBig(text, raw string) string {
 			}
 		}
 	}
-	digits := slices.ContainsFunc(s.words, func(w string) bool { return strings.Trim(w, "0123456789") == "" }) || s.number != "" && has(text, s.number)
+	digits := slices.ContainsFunc(s.words, func(w string) bool { return strings.Trim(w, "0123456789") == "" }) || s.number != "" && (has(text, s.number) || s.old && hasNumeral(text, number(s.number)))
 	if len(years(text)) == 0 && !digits {
 		return "The name has no year, so it could be any of them."
 	}
@@ -515,7 +596,7 @@ func (s *Spec) cardPart(text string) (string, string) {
 }
 
 func (s *Spec) matchCard(text string) (string, string) {
-	named := every(text, s.fighters)
+	named := len(s.fighters) > 0 && every(text, s.fighters)
 	head := s.head
 	if head != "" && s.league.Name != "" && any(text, s.tags) == "" && !named {
 		return "", "It isn't " + s.league.Name + "."
@@ -539,10 +620,13 @@ func (s *Spec) matchCard(text string) (string, string) {
 		if n := at(text, t); n >= 0 {
 			next := strings.Fields(text[n+len(t):])
 			if len(next) > 0 && len(next[0]) <= 4 && strings.Trim(next[0], "0123456789") == "" && !(len(next[0]) == 4 && next[0][:2] == "20") && !(len(next) > 2 && len(next[2]) == 4 && next[2][:2] == "20" && len(next[0]) == 2) {
-				if next[0] != s.number {
+				if next[0] != s.number && (!s.old || strings.TrimLeft(next[0], "0") != s.number) {
 					return "", "It's another event (" + strings.ToUpper(t) + " " + next[0] + ")."
 				}
 				numbered = true
+				if s.old && len(next) > 1 && len(next[1]) < 4 && strings.Trim(next[1], "0123456789") == "" && !(len(next) > 3 && len(next[3]) == 4 && strings.Trim(next[3], "0123456789") == "") {
+					return "", "It's a pack of several events."
+				}
 			}
 		}
 	}
@@ -609,7 +693,7 @@ func (s *Spec) matchGame(text, raw string) string {
 	if w := any(text, []string{"women", "womens", "wsl", "ladies"}); w != "" && !women && !strings.Contains(flat(s.event.Name), "women") {
 		return "It's the women's game."
 	}
-	got := dates(text)
+	got := s.dates(text)
 	if len(got) == 0 {
 		return "The name has no date, so it could be another game of these teams."
 	}

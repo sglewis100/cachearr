@@ -3,7 +3,7 @@ import { api, useApi, type Profile, type User } from "./api";
 import { Confidence, Meter, Reasons } from "./confidence";
 import { can } from "./movies";
 import { has } from "./filter";
-import { art, PictureButton, Segments } from "./sports";
+import { art, PictureButton, Segments, type Listing } from "./sports";
 import { aboutScores, actions, inDays, stateOf, lengths, longDay, dayOf, ruleFor, starts, type Action, type League, type Program, type SportEvent, type Team, type Why } from "./sportwords";
 import { Check, Choice, Confirm, Dialog, follow, Input, moment, Problem, useAction } from "./ui";
 import { same, SaveLine, useUnsaved } from "./unsaved";
@@ -99,7 +99,7 @@ function Programs({ l, games, manage, reload, go }: Part & { go: (p: string) => 
         return <div className="program-group" key={name}>{(name || groups.length > 1) && <div className="between"><div><h3>{name || "Programs"}</h3><p className="muted">{list.length === 1 ? "1 program" : `${list.length} programs`}, {list.reduce((n, p) => n + p.ready, 0).toLocaleString()} ready</p></div>{manage && list.length > 1 && pick(`What to do with ${name || "all programs"}`, list)}</div>}
           {small ? table(list) : <details><summary>Show all {list.length}</summary>{table(list)}</details>}</div>;
       })}</div>
-      <p className="muted">Always search keeps a program's older events too. Without it, Cachearr stops replacing a lost file {l.lost > 0 ? `${l.lost} days after the event` : "some time after the event, as chosen in Settings"}.</p>
+      <p className="muted">Always search keeps a program's older events too{l.sport === "Combat" && ", except those in the Archives"}. Without it, Cachearr stops replacing a lost file {l.lost > 0 ? `${l.lost} days after the event` : "some time after the event, as chosen in Settings"}.</p>
       {open && <ProgramDialog p={l.programs.find((p) => p.id === open.id) ?? open} busy={act.busy} error={act.error} onPut={(x) => put([open], x)} onEdit={() => { setAdding(open); setOpen(undefined); }} reload={reload} onClose={() => setOpen(undefined)} />}
       {past && <PastEvents l={l} go={go} onClose={() => setPast(false)} />}
       {adding && <Builder l={l} p={adding === true ? undefined : adding} onDone={reload} onClose={() => setAdding(undefined)} />}
@@ -127,27 +127,21 @@ function ProgramDialog({ p, busy, error, onPut, onEdit, reload, onClose }: { p: 
 
 // What's over already, 50 at a time, so one event can be had without following everything from back then.
 function PastEvents({ l, go, onClose }: { l: League; go: (p: string) => void; onClose: () => void }) {
-  const [pages, setPages] = useState(1), act = useAction();
+  const [pages, setPages] = useState(1), [text, setText] = useState(""), [q, setQ] = useState(""), act = useAction(), old = `/sports/archives?league=${encodeURIComponent(l.id)}`;
+  useEffect(() => { const t = setTimeout(() => { setQ(text.trim()); setPages(1); }, 250); return () => clearTimeout(t); }, [text]);
+  const { data, error } = useApi<Listing>(`/api/sports/events?${new URLSearchParams({ view: "past", league: l.id, q, pages: String(pages) })}`, "sports");
   const get = (e: SportEvent) => act.run(() => api("POST", `/api/sports/events/${e.id}/search`, { hash: "" }));
   return (
     <Dialog wide read title={`Past Events of ${l.name}`} onClose={onClose}>
-      <div className="stack"><p className="muted">Choose Get for any event you want. Cachearr looks for that one only.</p>
-        {act.error && <Problem>{act.error}</Problem>}
-        {Array.from({ length: pages }, (_, n) => <PastPage key={n} {...{ l, go, get }} skip={n * 50} busy={act.busy} last={n === pages - 1} onMore={() => setPages(pages + 1)} />)}</div>
+      <div className="stack"><p className="muted">Choose Get for any event you want. Cachearr looks for that one only.{l.sport === "Combat" && <> Events from more than five years ago are in the <a href={old} onClick={follow(old, go)}>Archives</a>.</>}</p>
+        <Input label="Find an event" type="search" value={text} onChange={setText} />
+        {(error || act.error) && <Problem>{error || act.error}</Problem>}
+        {!data && !error && <p role="status"><span className="spinner" aria-hidden="true" />Loading.</p>}
+        {data && inDays(data.events).map((d) => <Fragment key={d.day}><h3>{longDay(d.day)}{d.day.slice(0, 4) !== String(new Date().getFullYear()) ? "" : `, ${d.day.slice(0, 4)}`}</h3>
+          <ul className="rows">{d.events.map((e) => { const to = `/sports/events/${e.id}`, [word, tone] = stateOf(e); return <li key={e.id}><div><a href={to} onClick={follow(to, go)}><strong>{e.name}</strong></a>{e.program && e.program !== l.name && <p className="muted">{e.program}</p>}<div role="status">{e.status === "working" ? <p><span className="spinner" aria-hidden="true" />{e.note || "Searching."}</p> : e.searchedAt > 0 && e.status !== "available" && e.note && <p>{e.note}</p>}</div></div>
+            {e.status === "skipped" || e.status === "stopped" ? <div className="buttons"><button aria-label={`Get ${e.name}`} disabled={act.busy} onClick={() => get(e)}>{e.searchedAt > 0 ? "Try again" : "Get"}</button></div> : <span className={`status ${tone}`}>{word}</span>}</li>; })}</ul></Fragment>)}
+        {data && (data.more ? <div><button onClick={() => setPages(pages + 1)}>More</button></div> : <p className="muted">{q ? !data.total && "Nothing here matches." : data.total ? "That's the oldest in this list." : "Nothing in its schedule is over yet."}</p>)}</div>
     </Dialog>
-  );
-}
-
-function PastPage({ l, skip, go, get, busy, last, onMore }: { l: League; skip: number; go: (p: string) => void; get: (e: SportEvent) => void; busy: boolean; last: boolean; onMore: () => void }) {
-  const { data, error } = useApi<{ events: SportEvent[]; more: boolean }>(`/api/sports/leagues/${encodeURIComponent(l.id)}/past?skip=${skip}`, "sports");
-  if (!data) return error ? <Problem>{error}</Problem> : <p role="status"><span className="spinner" aria-hidden="true" />Loading.</p>;
-  return (
-    <>
-      {inDays(data.events).map((d) => <Fragment key={d.day}><h3>{longDay(d.day)}{d.day.slice(0, 4) !== String(new Date().getFullYear()) ? "" : `, ${d.day.slice(0, 4)}`}</h3>
-        <ul className="rows">{d.events.map((e) => { const to = `/sports/events/${e.id}`, [word, tone] = stateOf(e); return <li key={e.id}><div><a href={to} onClick={follow(to, go)}><strong>{e.name}</strong></a>{e.program && e.program !== l.name && <p className="muted">{e.program}</p>}<div role="status">{e.status === "working" ? <p><span className="spinner" aria-hidden="true" />{e.note || "Searching."}</p> : e.searchedAt > 0 && e.status !== "available" && e.note && <p>{e.note}</p>}</div></div>
-          {e.status === "skipped" || e.status === "stopped" ? <div className="buttons"><button aria-label={`Get ${e.name}`} disabled={busy} onClick={() => get(e)}>{e.searchedAt > 0 ? "Try again" : "Get"}</button></div> : <span className={`status ${tone}`}>{word}</span>}</li>; })}</ul></Fragment>)}
-      {last && (data.more ? <div><button onClick={onMore}>More</button></div> : <p className="muted">{data.events.length || skip ? "That's the oldest in the schedule." : "Nothing in its schedule is over yet."}</p>)}
-    </>
   );
 }
 

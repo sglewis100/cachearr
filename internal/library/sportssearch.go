@@ -42,14 +42,19 @@ func (s *Service) sportsDue(ctx context.Context) error {
 		return err
 	}
 	if _, err := s.db.ExecContext(ctx, `UPDATE sport_events SET status='stopped',next_at=0,note='No longer looking: '||(SELECT CASE WHEN l.lost<0 THEN ?1 ELSE l.lost END FROM sport_leagues l WHERE l.id=league_id)||' days have passed.'
-		WHERE status='wanted' AND always=0 AND NOT EXISTS (SELECT 1 FROM sport_programs p WHERE p.id=program_id AND p.always=1)
+		WHERE status='wanted' AND always=0 AND by_hand<>2 AND NOT EXISTS (SELECT 1 FROM sport_programs p WHERE p.id=program_id AND p.always=1)
 		AND ends<?2-86400*(SELECT CASE WHEN l.lost<0 THEN ?1 ELSE l.lost END+1 FROM sport_leagues l WHERE l.id=league_id)`, set.Lost, now.Unix()); err != nil {
 		return err
 	}
-	list, err := s.eventIDs(ctx, "SELECT id FROM sport_events WHERE gone=0 AND status IN ('wanted','available') AND next_at>0 AND next_at<=? ORDER BY ends DESC LIMIT 20", now.Unix())
+	list, err := s.eventIDs(ctx, "SELECT id FROM sport_events WHERE gone=0 AND status IN ('wanted','available') AND next_at>0 AND next_at<=? AND by_hand<>2 ORDER BY ends DESC LIMIT 20", now.Unix())
 	if err != nil {
 		return err
 	}
+	more, err := s.eventIDs(ctx, "SELECT id FROM sport_events WHERE gone=0 AND status='wanted' AND next_at>0 AND next_at<=? AND by_hand=2 ORDER BY ends DESC LIMIT ?", now.Unix(), inTurns)
+	if err != nil {
+		return err
+	}
+	list = append(list, more...)
 	for _, id := range list {
 		if err := s.queueEvent(ctx, sportRequest{ID: id}, 0); err != nil {
 			return err
@@ -377,6 +382,9 @@ func lacks0(list []string) string {
 
 // finishEvent settles an event after a search that got through.
 func (s *Service) finishEvent(ctx context.Context, e *SportEvent, l *Following, note string) error {
+	if _, err := s.db.ExecContext(ctx, "UPDATE sport_events SET by_hand=1 WHERE id=? AND by_hand=?", e.ID, asked); err != nil { // it had its turn
+		return err
+	}
 	lacks := e.lacks(l)
 	if len(e.Files) == 0 {
 		_, err := s.db.ExecContext(ctx, "UPDATE sport_events SET misses=misses+1 WHERE id=?", e.ID)
@@ -746,7 +754,7 @@ func (s *Service) removeOld(ctx context.Context) error {
 		return err
 	}
 	list, err := s.eventIDs(ctx, `SELECT DISTINCT e.id FROM sport_events e JOIN sport_files f ON f.event_id=e.id JOIN sport_leagues l ON l.id=e.league_id LEFT JOIN sport_programs p ON p.id=e.program_id
-		WHERE e.always=0 AND COALESCE(p.always,0)=0 AND CASE WHEN l.keep<0 THEN ?1 ELSE l.keep END>0 AND e.ends<?2-86400*CASE WHEN l.keep<0 THEN ?1 ELSE l.keep END`, set.Keep, s.Now().Unix())
+		WHERE e.always=0 AND COALESCE(p.always,0)=0 AND CASE WHEN l.keep<0 THEN ?1 ELSE l.keep END>0 AND NOT (l.sport='Combat' AND e.day<?3) AND e.ends<?2-86400*CASE WHEN l.keep<0 THEN ?1 ELSE l.keep END`, set.Keep, s.Now().Unix(), longAgo(s.Now().UTC())) // what's from the archives was asked for at that age
 	if err != nil {
 		return err
 	}

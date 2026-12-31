@@ -239,7 +239,7 @@ Betas have new features that need more testing. The setup script and `latest` al
    ```yaml
    services:
      cachearr:
-       image: ghcr.io/sglewis100/cachearr:1.0b1
+       image: ghcr.io/sglewis100/cachearr:1.0b2
    ```
 
 3. **Get it and restart:**

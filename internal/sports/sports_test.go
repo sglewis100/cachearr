@@ -53,6 +53,19 @@ func TestReleaseNames(t *testing.T) {
 			"WWE Raw 23.11.2026 [2026, Wrestling, WEB-DL/1080p/60fps, MKV/H.265]": Whole, "WWE.RAW.2026.11.23.1080p.NF.WEB-DL.MULTi.AAC2.0.H.264-SkY": Whole,
 			"WWE.RAW.2026.11.23.HDTV.720p.x264.Latino.EventosHQ": no, "WWE Monday Night RAW 2026 11 16 480p HDTV h264-Star [TJET]": no, "WWE.Friday.Night.SmackDown.2026.11.23.720p.WEB.H264-JFF": no,
 			"WWE.Raw.Talk.2026.11.23.720p.WEB": no}},
+		{ev("WrestleMania III", "1987-03-29"), wweL, false, map[string]string{
+			"WWE.WrestleMania.3.1987.720p.WEB.h264-HONOR[rartv]": Whole, "WWF PPV WrestleMania III: Bigger! Better! Badder [1987, Wrestling, 2 DVD9]": Whole, "WrestleMania III (1987) 720p BluRay-LAMA": Whole, "Wrestlemania 3 29/03/1987 - WebDL 720p": Whole,
+			"wwe wwf wrestlemania iii 1987 720p webdl x264 noneya mp4": Whole, "WWF Wrestlemania III [DVDrip ENG] TNT Village": Whole, "WWE.WrestleMania.IV.1988.720p.WEB": no, "WWE.WrestleMania.XIII.1997.720p": no}},
+		{ev("WrestleMania X Seven", "2001-04-01"), wweL, false, map[string]string{"WWE.WrestleMania.17.2001.720p.WEB": Whole, "WWF WrestleMania X-Seven 2001 DVDRip": Whole, "WWE WrestleMania XVII 2001": Whole, "WWE.WrestleMania.X8.2002.720p": no}},
+		{ev("WrestleMania X", "1994-03-20"), wweL, false, map[string]string{"WWE.WrestleMania.10.1994.720p.WEB": Whole, "WWF WrestleMania X 1994": Whole, "WWE WrestleMania XI 1995": no}},
+		{ev("WrestleMania 13", "1997-03-23"), wweL, false, map[string]string{"WWE.WrestleMania.XIII.1997.720p.WEB": Whole, "WWE.WrestleMania.13.1997.720p.WEB": Whole, "WWE.WrestleMania.12.1996.720p.WEB": no}},
+		{ev("Royal Rumble", "1992-01-19"), wweL, false, map[string]string{"WWE Royal Rumble 1992 Xvid DMS": Whole, "BBQ USA S02E01 The Royal Rumble Of BBQ 1080p WEB h264-CBFM": no, "WWE Marquee Matches E01 1992 Royal Rumble 720p WEB h264-HEEL": no}},
+		{ev("RAW #192", "1997-01-06"), wweL, true, map[string]string{"WWF.Monday.Night.Raw.1997.01.06.PDTV.XviD-OMiCRON": Whole, "WWF Monday Night Raw 1997 01 13 PDTV XviD-OMiCRON": no, "WWF Raw Is War + PPV Complete Year 1997 [1997, Wrestling, TVRip]": no}},
+		{ev("UFC 1 The Beginning", "1993-11-12"), ufc, false, map[string]string{
+			"UFC.1.The.Beginning.1993.WEBRip.H264-Wiz[TGx]": Whole, "UFC 1: The Beginning [1993, MMA, DVD5]": Whole, "UFC 1: The Beginning / Main Card [12.11.1993, MMA, IPTVRip 1080p/60fps, MP4/H.264, ENG]": Whole,
+			"UFC 1-100 in High Definition [1993-2009, MMA, HDTVRip 720p, BDRip 720p]": no, "Tournois.UFC.1.2.3.4.5_ENG_xvid_1993": no, "UFC.334.Gane.vs.Hokit.1080p.WEB.h264-VERUM": no, "Best Of Early UFC 1993-1998": no, "UFC Pack : 1-25 [1993-2000, MMA, IPTVRip 1080p]": no}},
+		// None of that counts for recent events.
+		{ev("WrestleMania 42 Sunday", "2026-04-19"), wweL, false, map[string]string{"WrestleMania.42.Sunday.2026.1080p": no, "WWE.WrestleMania.XLII.Sunday.2026.1080p": no, "WWE.WrestleMania.42.Sunday.2026.1080p": Whole}},
 		{ev("Crown Jewel", "2026-11-07"), wweL, false, map[string]string{
 			"WWE.Crown.Jewel.2026.1080p.WEB.H.264-HEEL": Whole, "WWE.Countdown.to.Crown.Jewel.2026.1080p.WEB.H.264-HEEL": no, "WWE.Crown.Jewel.2026.Post.Show.1080p.WEB.H.264-HEEL": no,
 			"WWE.Crown.Jewel.2025.1080p.WEB.H.264-HEEL": no, "WWE.Crown.Jewel.1080p": no}},
@@ -222,5 +235,28 @@ func TestFormula1IsSearchedBothWays(t *testing.T) {
 	q := Describe(Event{Name: "Abu Dhabi Grand Prix Qualifying", Day: "2026-12-05"}, f1, true).Queries
 	if len(q) != 2 || q[0] != "Formula1 2026 Abu Dhabi Grand Prix Qualifying" || q[1] != "Formula 1 2026 Abu Dhabi Qualifying" {
 		t.Errorf("%q", q)
+	}
+}
+
+func TestFinds(t *testing.T) {
+	for _, c := range []struct {
+		name, words string
+		want        bool
+	}{{"WrestleMania III WWE 1987", "wrestlemania 3", true}, {"WrestleMania III WWE 1987", "wrestlemania iii", true}, {"WrestleMania XIII WWE", "wrestlemania iii", false}, {"WrestleMania 13 WWE", "wrestlemania 3", false}, {"WrestleMania 13 WWE", "wrestlemania xiii", true},
+		{"WrestleMania XX WWE", "wrestlem x", true}, {"WrestleMania X Seven WWE", "wrestlemania 17", true}, {"WrestleMania 2000 WWE", "wrestlemania 16", true}, {"RAW #1505 WrestleMania RAW", "raw 15", false}, {"RAW #1505 WrestleMania RAW", "raw 1505", true}, {"RAW #1505", "raw 150", true},
+		{"New Year's Evil", "new years", true}, {"UFC Fight Night 294 Procházka vs Stirling", "prochazka", true}, {"Vince Night", "vi", true}, {"UFC 1 The Beginning", "ufc 1", true}, {"UFC 10 The Tournament", "ufc 1", false}} {
+		if got := Finds(c.name, strings.Fields(c.words)); got != c.want {
+			t.Errorf("%q in %q: %v", c.words, c.name, got)
+		}
+	}
+	old := Describe(ev("WrestleMania III", "1987-03-29"), wweL, false)
+	if !slices.Equal(old.Queries, []string{"WrestleMania 3 1987", "WrestleMania III 1987"}) {
+		t.Error(old.Queries)
+	}
+	if q := Describe(ev("RAW #192", "1997-01-06"), wweL, true).Queries; q[0] != "WWF Raw 1997 01 06" {
+		t.Error(q)
+	}
+	if q := Describe(ev("WrestleMania 42 Sunday", "2026-04-19"), wweL, false).Queries; !slices.Equal(q, []string{"WWE WrestleMania 42 Sunday 2026"}) {
+		t.Error(q)
 	}
 }

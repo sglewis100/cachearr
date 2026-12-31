@@ -153,11 +153,13 @@ type Following struct {
 	Low        int         `json:"low"` // the scores of what's on
 	High       int         `json:"high"`
 
-	others  []string
-	logo    string
-	start   int
-	fullAt  int64
-	created int64
+	others []string
+	logo   string
+	start  int
+	fullAt int64
+
+	historyAt int64
+	created   int64
 }
 
 type SportTeam struct {
@@ -206,7 +208,7 @@ func (l *Following) program(id string) *Program {
 
 // leagues reads what's followed, with teams and programs but without counts.
 func (s *Service) leagues(ctx context.Context, where string, args ...any) ([]*Following, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id,name,sport,country,others,logo,start,only_teams,every,playoffs,who,mixed,medals,begin,profile,length,highlights,keep,lost,feed,read_at,full_at,note,created_at
+	rows, err := s.db.QueryContext(ctx, `SELECT id,name,sport,country,others,logo,start,only_teams,every,playoffs,who,mixed,medals,begin,profile,length,highlights,keep,lost,feed,read_at,full_at,history_at,note,created_at
 		FROM sport_leagues `+where+` ORDER BY name COLLATE NOCASE`, args...)
 	if err != nil {
 		return nil, err
@@ -217,7 +219,7 @@ func (s *Service) leagues(ctx context.Context, where string, args ...any) ([]*Fo
 		l := &Following{Teams: []SportTeam{}, Programs: []*Program{}}
 		var others string
 		if err := rows.Scan(&l.ID, &l.Name, &l.Sport, &l.Country, &others, &l.logo, &l.start, &l.OnlyTeams, &l.Every, &l.Playoffs, &l.Who, &l.Mixed, &l.Medals, &l.Begin, &l.Profile, &l.Length, &l.Highlights,
-			&l.Keep, &l.Lost, &l.Feed, &l.ReadAt, &l.fullAt, &l.Note, &l.created); err != nil {
+			&l.Keep, &l.Lost, &l.Feed, &l.ReadAt, &l.fullAt, &l.historyAt, &l.Note, &l.created); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(others), &l.others); err != nil {
