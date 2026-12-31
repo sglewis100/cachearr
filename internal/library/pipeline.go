@@ -984,7 +984,7 @@ func (s *Service) place(ctx context.Context, t *tools, m *Movie, c *candidate, t
 	if err := s.link(ctx, t.set, m, target, &fileFacts{c.r.Title, target, c.service.Name, false}, before.facts()); err != nil {
 		return err
 	}
-	points, _ := json.Marshal(c.v.Points)
+	points, _ := json.Marshal(append([]release.Point{}, c.v.Points...))
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err

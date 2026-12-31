@@ -4,6 +4,10 @@ What changed in each version of Cachearr, newest first.
 
 > **Why can't I download versions before 0.8.5?** They were made while Cachearr was private, and they lack the safer setup and sign-in that came with 0.8.5. Their images and downloads were removed so that nobody installs one by accident. The notes below stay for reference, and the older code is still in the repository's commit history.
 
+## Next beta
+
+- **Fixed:** a movie's page didn't open, and a show's could fail too, after you matched a release that Cachearr would have ruled out. Pages already affected open again after the update.
+
 ## 1.0b1 (2026-12-31)
 
 The first beta of 1.0. To try it, see [Try a beta](docs/install.md#try-a-beta). `latest` stays on 0.9.4 until 1.0 is ready. Make a backup first (Settings, under App Backups), because an older version can't open the newer database.

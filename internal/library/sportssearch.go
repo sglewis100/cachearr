@@ -524,7 +524,7 @@ func (s *Service) placeEvent(outer context.Context, e *SportEvent, l *Following,
 	defer stop()
 	before := slices.Clone(e.Files)
 	now := s.Now()
-	points, _ := json.Marshal(c.v.Points)
+	points, _ := json.Marshal(append([]release.Point{}, c.v.Points...))
 	var fresh []*SportFile
 	for _, x := range some {
 		fresh = append(fresh, &SportFile{Part: x.part, serviceID: c.service.ID, Service: c.service.Name, Hash: c.r.Hash, Release: c.r.Title, target: filepath.Join(dir, x.file.Name), Size: x.file.Size, Score: c.score, Points: points, Manual: q.Hash != "", LinkedAt: now.Unix()})

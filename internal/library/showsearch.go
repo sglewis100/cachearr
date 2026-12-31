@@ -1186,7 +1186,7 @@ func (h *hunt) place(ctx context.Context, c *candidate, dir string, names []stri
 			linked = append(linked, e)
 		}
 	}
-	points, _ := json.Marshal(c.v.Points)
+	points, _ := json.Marshal(append([]release.Point{}, c.v.Points...))
 	tx, err := h.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
